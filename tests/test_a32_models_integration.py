@@ -115,7 +115,7 @@ def test_retargeter_loads_each_hands_own_calibration(model_id, side):
     before = {hand: profile.path("keypoints", hand).read_bytes() for hand in ("left", "right")}
     expected = yaml.safe_load(before[side])["keypoints"]
     solver = profile.create_retargeter(side)
-    assert solver.keypoint_path == profile.path("keypoints", side)
+    assert solver.config.keypoints_path == profile.path("keypoints", side)
     actual = {point.id: point.to_dict() for point in solver.fk.keypoints.keypoints}
     assert actual == {point["id"]: point for point in expected}
     assert before == {hand: profile.path("keypoints", hand).read_bytes() for hand in ("left", "right")}

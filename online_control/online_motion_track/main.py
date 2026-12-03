@@ -129,7 +129,7 @@ class WebSession:
             raise ValueError("A3.2 碰撞模式不可用，请检查依赖与模型资源")
         if collision_mode == "mink" and not mink_available(model_id):
             raise ValueError("Mink 未安装或缺少模型，请安装 requirements-full.txt")
-        self.pipeline = MediaPipeHandPipeline(side, collision_mode, model_id=model_id, retarget_options={"kinematics_backend": "numpy"})
+        self.pipeline = MediaPipeHandPipeline(side, collision_mode, model_id=model_id)
         self.lock = threading.Lock()
         self.closed = False
         self.last_seen = time.monotonic()
@@ -246,8 +246,11 @@ class WebSession:
         with self.lock:
             if not self.closed:
                 self.closed = True
-                if self.recorder:
-                    self.recorder.close(reason="web_session_stopped")
+                try:
+                    if self.recorder:
+                        self.recorder.close(reason="web_session_stopped")
+                finally:
+                    self.pipeline.session.retargeter.close()
 
 
 def mink_available(model_id=MODEL_ID):
@@ -1381,7 +1384,7 @@ def main():
     parser.add_argument("--allowed-host", action="append", default=[])
     parser.add_argument("--max-sessions", type=int, default=4)
     parser.add_argument("--collision-mode", choices=("off", "mink"), default="off")
-    parser.add_argument("--check", action="store_true", help="Validate A3.2 with ID assets and left/right analytic solvers; exit")
+    parser.add_argument("--check", action="store_true", help="Validate A3.2 with ID assets and the left/right TsenseIRetarget SDK; exit")
     args = parser.parse_args()
     try:
         wuji_config = resolve_wuji_config(args.wuji_url, source=args.wuji_source,
@@ -1406,8 +1409,6 @@ def main():
             checked = WebSession(side, recording=False, model_id=model_id,
                                  collision_mode=args.collision_mode)
             solver = checked.pipeline.session.retargeter
-            if solver._analytic_kinematics is None:
-                raise RuntimeError("解析雅可比初始化失败：" + str(solver._analytic_kinematics_error))
             result = solver.retarget(solver.fk.compute(), include_artifacts=False)
             if not result.success or len(result.joint_values) != 20:
                 raise RuntimeError("Solver validation failed")
@@ -1415,7 +1416,7 @@ def main():
                 checked.pipeline.mink_guard.project(result.joint_values)
                 print(side, checked.pipeline.mink_guard.diagnostics)
             checked.close()
-        print("CHECK OK: A3.2 with ID assets, left/right analytic retarget; no camera/GPU server dependency", flush=True)
+        print(f"CHECK OK: A3.2 with ID assets, left/right TsenseIRetarget SDK {solver.config.sdk_version}", flush=True)
         return
     try:
         server = make_server(args.port, args.log_dir, public=args.public,

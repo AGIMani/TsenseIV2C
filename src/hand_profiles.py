@@ -65,18 +65,25 @@ class HandModelProfile:
                 "quality_status": data.get("quality_status", "Draft")}
 
     def create_retargeter(self, hand_side: str = "left"):
+        """Create one independent TsenseIRetarget SDK handle for this hand."""
+        from a32_kinematics.native_retarget import NativeRetargeter
+        self._check_retarget_assets()
+        return NativeRetargeter(self, hand_side)
+
+    def _check_retarget_assets(self):
+        reserved = {"robot_root", "urdf_path", "keypoints_path", "joint_names", "initial_joint_values"}
+        if reserved.intersection(self.retarget_options):
+            raise ValueError("retarget options must not override model assets")
+
+    def create_reference_retargeter(self, hand_side: str = "left"):
+        """Build the Python reference solver used by offline model-analysis tools."""
         from TsenseI_retargeting import TopoRetargetConfig, TopoRetargeter
         # V2 right assets share calibrated left solver. V3.2 has a true right
         # URDF and mirrored local points and can solve either side directly.
         solver_side = self.sides[hand_side].get("solver_side", hand_side)
         names = tuple(n for n in self.joint_limits(solver_side) if n not in self.fixed_joints)
-        # Asset selection belongs to the profile's sides, never solver tuning.
-        reserved = {"robot_root", "urdf_path", "keypoints_path", "joint_names", "initial_joint_values"}
-        if reserved.intersection(self.retarget_options):
-            raise ValueError("retarget options must not override model assets")
-        # Profiles also power offline preview and calibration. Use the same
-        # portable analytic backend as the web pipeline, without requiring an
-        # optional Pinocchio installation. An explicit profile choice wins.
+        self._check_retarget_assets()
+        # Keep offline reference calculations portable without Pinocchio.
         options = {"kinematics_backend": "numpy", **self.retarget_options}
         return TopoRetargeter(TopoRetargetConfig(
             robot_root=self.root, urdf_path=self.path("urdf", solver_side),
@@ -146,20 +153,14 @@ class HandModelSession:
             self.collision = self.profile.create_collision_filter(self.hand_side)
         return self.collision
 
-    def retarget(self, points_21, *, collision: bool = False) -> dict[str, float]:
-        import numpy as np
+    def ensure_retargeter(self):
         if self.retargeter is None:
             self.retargeter = self.profile.create_retargeter(self.hand_side)
-        points = np.array(points_21, dtype=float, copy=True)
-        shared_left = self.profile.sides[self.hand_side].get("solver_side") == "left" and self.hand_side == "right"
-        if shared_left:
-            points[:, 1] *= -1
-        result = self.retargeter.retarget(points, include_artifacts=False)
-        if not result.success:
-            raise RuntimeError(f"Retarget failed: {result.diagnostics}")
+        return self.retargeter
+
+    def retarget(self, points_21, *, collision: bool = False) -> dict[str, float]:
+        result = self.ensure_retargeter().retarget(points_21)
         values = {**result.joint_values, **self.profile.fixed_joints}
-        if shared_left:
-            values = {k.replace("left_hand_", "right_hand_", 1): v for k, v in values.items()}
         return self.set_pose(values, collision=collision)
 
     def send_to_hardware(self) -> None:

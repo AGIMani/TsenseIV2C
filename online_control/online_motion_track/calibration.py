@@ -1,6 +1,5 @@
-"""Per-browser calibration drafts using the desktop editor's solver and presets."""
+"""Per-browser A3.2 calibration drafts with live native retarget previews."""
 from copy import deepcopy
-from dataclasses import replace
 from datetime import datetime
 import hashlib
 import os
@@ -36,11 +35,10 @@ class CalibrationSession:
         self.model_id, self.side = model_id, side
         self.input_source, self.input_side = input_source, side
         self.profile = load_hand_profile(model_id)
-        profile = replace(self.profile, retarget_options={**self.profile.retarget_options, 'kinematics_backend': 'numpy'})
-        self.config = profile.create_retargeter(side).config
-        self.engine = PreviewSolver(self.config)
+        self.engine = PreviewSolver.for_profile(self.profile, side)
+        self.config = self.engine.solver.config
         self.zero_poses = self.engine.solver.fk.model.forward_kinematics({})
-        self.path = profile.path('keypoints', side)
+        self.path = self.profile.path('keypoints', side)
         self.lock = threading.RLock()
         self.closed = False
         self.created_at = self.last_seen = time.monotonic()
@@ -98,12 +96,17 @@ class CalibrationSession:
         try:
             self.result = self.engine.solve(self.input_points, self.data)
         except Exception:
-            self.engine = PreviewSolver(self.config)
+            self._reset_engine()
             raise
         return dict(pose={**self.result['joint_values'], **self.profile.fixed_joints},
                     result_points=self.result['points'].tolist(), input_points=self.input_points.tolist(),
                     solve_ms=self.result['elapsed_ms'],
                     delta=self.result['delta'] if np.isfinite(self.result['delta']) else None)
+
+    def _reset_engine(self):
+        previous = self.engine
+        self.engine = PreviewSolver.for_profile(self.profile, self.side)
+        previous.close()
 
     def description(self):
         return dict(model_id=self.model_id, side=self.side, mode='calibration',
@@ -170,7 +173,7 @@ class CalibrationSession:
                 # The expired solve can leave an IK warm start even if the
                 # draft arrays are restored. Build a fresh estimator for the
                 # next valid frame; do not re-solve the discarded observation.
-                self.engine = PreviewSolver(self.config)
+                self._reset_engine()
                 self.filter.reset()
 
             try:
@@ -250,3 +253,4 @@ class CalibrationSession:
         with self.lock:
             self.closed = True
             self.input_active = False
+            self.engine.close()

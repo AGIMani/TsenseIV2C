@@ -16,7 +16,7 @@ from online_control.online_motion_track.pipeline_v3_2.analyze_middle import exte
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_middle_extension_reaches_target_in_two_frames_with_stable_tail(side):
     profile = load_hand_profile("TsenseI_v3_2")
-    solver = profile.create_retargeter(side)
+    solver = profile.create_reference_retargeter(side)
     legacy = TopoRetargeter(replace(solver.config, lambda_smooth=2.5, lambda_reg=2.5,
                                   init_max_iters=1, topo_max_iters=2))
     limits = profile.joint_limits(side)

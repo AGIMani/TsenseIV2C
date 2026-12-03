@@ -52,7 +52,8 @@ def test_browser_points_drive_real_solver_and_recording(side, tmp_path):
         session.close()
     rows = [json.loads(line) for line in session.recorder.path.read_text(encoding="utf-8").splitlines()]
     assert rows[0]["camera_source"] == "browser-webcam"
-    assert rows[0]["retarget_config"]["lambda_reg"] == .1
+    assert rows[0]["retarget_config"]["backend"] == "tsensei-retarget"
+    assert rows[0]["retarget_config"]["sdk_version"] == "1.1.0"
     assert rows[-1]["frame_count"] == 7
     assert rows[1]["raw_world_points_21_m"] == world.tolist()
     assert rows[0]["actuation"]["hardware_enabled"] is False

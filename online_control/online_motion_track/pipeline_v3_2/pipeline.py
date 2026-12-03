@@ -58,7 +58,7 @@ def prepare_points(points, hand_side: str) -> np.ndarray:
 
     MANO wrist alignment is a proper rotation. V3.2 has separate left/right
     solvers, so the shared-left V2 pipeline's extra reflection is NOT applied.
-    TopoRetarget handles palm-width normalization itself.
+    The SDK consumes these wrist-frame metres and normalizes palm width.
     """
     arr = np.asarray(points, dtype=np.float64)
     if arr.shape != (21, 3) or not np.isfinite(arr).all():
@@ -88,7 +88,7 @@ class MediaPipeHandPipeline:
         if retarget_options:
             self.session.profile = replace(self.session.profile, retarget_options={
                 **self.session.profile.retarget_options, **retarget_options})
-        self.session.retargeter = self.session.profile.create_retargeter(hand_side)
+        self.session.ensure_retargeter()
         self.expected_label = expected_label or hand_side.title()
         self.collision_mode = collision_mode
         self.collision_bypass = False
@@ -137,12 +137,12 @@ class MediaPipeHandPipeline:
         try:
             retarget_pose = self.session.retarget(points, collision=False)
             target = compensate_command_pose(retarget_pose, self.session.limits)
-            target = guard.project(target) if guard else target
-            pose = self.session.set_pose(target)
             if guard:
-                solver = self.session.retargeter
-                solver.previous_q = np.array([pose[n] for n in solver.joint_names])
-                solver.previous_init_q = solver.previous_q.copy()
+                # Keep the SDK's observation history across collision corrections.
+                # The guard owns the safe command history; a blocked joint must
+                # not force the other fingers to restart IK on every frame.
+                target = guard.project(target)
+            pose = self.session.set_pose(target)
         except (ValueError, RuntimeError, FloatingPointError) as exc:
             self.session.pose = previous
             self.session.retargeter.reset()

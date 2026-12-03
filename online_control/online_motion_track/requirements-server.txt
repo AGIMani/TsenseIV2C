@@ -4,4 +4,4 @@ numpy==2.4.4
 scipy==1.17.1
 PyYAML==6.0.3
 daqp==0.8.7
-# Analytic Jacobians use the bundled NumPy backend; Pinocchio is not needed.
+# The tracking SDK supplies its native solver. DAQP is also used by the Python reference tools.

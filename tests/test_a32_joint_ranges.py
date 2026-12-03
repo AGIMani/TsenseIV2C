@@ -46,7 +46,8 @@ def test_new_limits_initial_pose_and_retarget_seed(model_id, side):
     for name, value in pose.items():
         assert value == 0.
     solver = profile.create_retargeter(side)
-    np.testing.assert_array_equal(solver.init_q, [pose[name] for name in solver.joint_names])
+    initialized = solver.retarget(solver.fk.compute(pose)).joint_values
+    assert initialized == pytest.approx(pose, abs=1e-12)
     assert device._backend is None
 
 

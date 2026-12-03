@@ -86,7 +86,8 @@ def test_log_distinguishes_retarget_collision_output_and_held_frames(tmp_path, m
     recorder.close()  # Idempotent cleanup.
     records = [json.loads(line) for line in recorder.path.read_text(encoding="utf-8").splitlines()]
     assert records[0]["calibration_yaml"]
-    assert records[0]["retarget_config"]["lambda_reg"] == pipeline.session.retargeter.config.lambda_reg
+    assert records[0]["retarget_config"]["pinch_enabled"] is True
+    assert records[0]["retarget_config"]["backend"] == "tsensei-retarget"
     assert records[0]["retarget_config"]["urdf_path"] == str(pipeline.session.retargeter.config.urdf_path)
     assert records[-1]["frame_count"] == 3
     good, lost, wrong = [row for row in records if row["type"] == "frame"]

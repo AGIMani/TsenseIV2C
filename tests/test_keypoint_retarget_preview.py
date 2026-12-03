@@ -23,7 +23,7 @@ from TsenseI_retargeting import TopoRetargeter
 @pytest.mark.parametrize('side', ['left', 'right'])
 def test_unsaved_calibration_matches_fresh_solver_including_link_and_palm_width(model, side, tmp_path):
     profile = load_hand_profile(model)
-    config = profile.create_retargeter(side).config
+    config = profile.create_reference_retargeter(side).config
     engine = PreviewSolver(config)
     data = yaml.safe_load(profile.path('keypoints', side).read_text())
     source = engine.solver.fk.compute({})
@@ -47,7 +47,7 @@ def test_unsaved_calibration_matches_fresh_solver_including_link_and_palm_width(
 
 def test_input_changes_drive_joints_and_invalid_input_recovers():
     profile = load_hand_profile('TsenseI_v3_2_withid')
-    engine = PreviewSolver(profile.create_retargeter('left').config)
+    engine = PreviewSolver(profile.create_reference_retargeter('left').config)
     data = yaml.safe_load(profile.path('keypoints').read_text())
     source = engine.solver.fk.compute({})
     first = engine.solve(source, data)

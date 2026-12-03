@@ -16,7 +16,7 @@ from utils import retarget_runtime as runtime
 
 
 def solver_for(model='TsenseI_v3_0', side='left', **options):
-    prototype = load_hand_profile(model).create_retargeter(side)
+    prototype = load_hand_profile(model).create_reference_retargeter(side)
     return TopoRetargeter(replace(prototype.config, kinematics_backend='numpy', **options))
 
 
@@ -286,7 +286,7 @@ def test_runtime_index_weight_update_is_independent(monkeypatch):
 @pytest.mark.parametrize('side', ['left', 'right'])
 def test_index_full_ratio_is_independent_in_solver(model, side):
     profile = load_hand_profile(model)
-    assert profile.create_retargeter(side).config.pinch_index_full_ratio == profile.retarget_options['pinch_index_full_ratio']
+    assert profile.create_reference_retargeter(side).config.pinch_index_full_ratio == profile.retarget_options['pinch_index_full_ratio']
     solver = solver_for(model, side, pinch_index_full_ratio=.3, pinch_full_ratio=.1)
     source = contact_input(solver)
     width = np.linalg.norm(source[5] - source[17])

@@ -109,7 +109,8 @@ try {
       terminate(){this.onmessage=null;}
     };
   },firstPreset.input_points);
-  await page.locator('#start').click();await page.waitForFunction(()=>document.querySelector('#input-status').textContent==='21 点实时输入');
+  await page.locator('#start').click();
+  await page.waitForFunction(()=>document.querySelector('#input-status').textContent.startsWith('21 点实时输入'));
   before=outputs.length;await page.locator('#calibration-x').fill('5');await page.locator('#calibration-x').press('Tab');
   await page.waitForFunction(()=>document.querySelector('#solve-status').textContent.includes('实时求解'));
   await page.waitForTimeout(350);assert(outputs.length>before);

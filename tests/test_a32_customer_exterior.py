@@ -60,6 +60,9 @@ class CustomerExteriorTests(unittest.TestCase):
         for folder, dirs, files in os.walk(ROOT):
             dirs[:] = [d for d in dirs if d not in (".git", ".venvs", "node_modules", ".work")]
             found.update(Path(folder) / name for name in files if name.lower().endswith((".urdf", ".xacro")))
+        # The native IK SDK ships two reference URDFs for calibration conversion.
+        sdk_models = ROOT / "vendor/tsensei-retarget/models"
+        found -= {sdk_models / f"{side}.urdf" for side in self.models}
         self.assertEqual(found, {ASSETS / "urdf" / f"TsenseI_hand_{side}_v3_2_withid.urdf" for side in self.models})
         for side in self.models:
             base = __import__('json').loads((ASSETS / f"source_package/{side}/config/base_frame.json").read_text())

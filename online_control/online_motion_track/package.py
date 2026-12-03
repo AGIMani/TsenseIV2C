@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import tarfile
 
 HERE = Path(__file__).resolve().parent
@@ -36,7 +37,8 @@ def files(*, full=False):
         path = ROOT / 'online_control/shared' / name
         yield path, 'app/' + path.relative_to(ROOT).as_posix()
     yield ROOT / 'online_control/__init__.py', 'app/online_control/__init__.py'
-    shared = ["src/hand_profiles.py", "src/config_path.py", "src/tracking/wuji_mediapipe.py",
+    shared = ["migration/ubuntu/install-retarget-sdk.sh",
+              "src/hand_profiles.py", "src/config_path.py", "src/tracking/wuji_mediapipe.py",
               "src/tracking/webxr.py", "src/tracking/cloudxr.py",
               "src/utils/__init__.py", "src/utils/control_log_catalog.py", "src/utils/control_session_recorder.py", "src/utils/mediapipe_frame.py", "src/utils/comm_diag.py",
               "src/utils/log_control.py", "src/utils/tracker_config.py", "src/utils/control_clock.py", "src/utils/motion_limits.py",
@@ -187,11 +189,23 @@ def build(destination, archive=False, *, full=False):
         for relative, data in payloads(full=full):
             checksums[relative] = hashlib.sha256(data).hexdigest()
             write(relative, data)
+        features = ["v3.2_withid", "a32_native_sdk", "tsensei_retarget_1.1.0"]
+        if full:
+            features.append("mink")
         write("manifest.json", json.dumps({"application": "TsenseI Hand Web",
-              "features": ["v3.2_withid", "a32_native_sdk", "mink"] if full else ["v3.2_withid", "a32_native_sdk"], "sha256": checksums}, indent=2).encode())
+              "features": features, "sha256": checksums}, indent=2).encode())
     finally:
         if bundle:
             bundle.close()
+    if not archive:
+        # Install from the publisher at deployment time. Local staging can reuse
+        # an already installed, verified SDK, including when the host is offline.
+        app_root = HERE / "app" if (HERE / "manifest.json").is_file() else ROOT
+        installed = app_root / "vendor/tsensei-retarget"
+        command = ["bash", destination / "app/migration/ubuntu/install-retarget-sdk.sh"]
+        if installed.is_dir():
+            command.append(installed)
+        subprocess.run(command, check=True)
     return destination
 
 

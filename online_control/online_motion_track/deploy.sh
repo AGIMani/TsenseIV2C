@@ -26,7 +26,7 @@ DATA=/var/lib/tsensei-hand-web
 UNIT=/etc/systemd/system/tsensei-hand-web.service
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y python3 python3-venv ca-certificates curl iproute2
+apt-get install -y python3 python3-venv ca-certificates curl git iproute2 libstdc++6 zlib1g
 python3 -c 'import sys; assert (3,11) <= sys.version_info[:2] < (3,14), "Use Python 3.11-3.13 (Ubuntu 24.04 / Debian 12,13)"'
 if ((CADDY)); then
   if ss -H -ltnp '( sport = :80 or sport = :443 )' | grep -v '"caddy"' | grep -q .; then

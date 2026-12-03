@@ -12,7 +12,7 @@ Internet is required to restore pinned Python packages and web assets.
 Install system prerequisites yourself if missing (the script will not use sudo):
   sudo apt update
   sudo apt install python3.12 python3.12-venv python3.12-dev build-essential \
-    cmake ninja-build pkg-config ca-certificates nodejs npm \
+    cmake ninja-build pkg-config ca-certificates git nodejs npm \
     libffi-dev libgl1 libegl1 libopengl0 libglib2.0-0t64 \
     libusb-1.0-0 libudev-dev usbutils
 HELP
@@ -66,6 +66,9 @@ for environment in "${environments[@]}"; do
       -r "$SCRIPT_DIR/requirements-$environment.txt"
   fi
   "$python_path" -m pip check
+  if [[ "$environment" == track ]]; then
+    bash "$SCRIPT_DIR/install-retarget-sdk.sh"
+  fi
   printf 'Ready: %s\n' "$venv_path"
 done
 if [[ "$mode" == track || "$mode" == all ]]; then

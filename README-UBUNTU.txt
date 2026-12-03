@@ -40,7 +40,7 @@ hand 原生 Ubuntu 网页版迁移包
 先安装系统依赖（需联网）：
   sudo apt update
   sudo apt install -y python3.12 python3.12-venv python3.12-dev build-essential cmake \
-    ninja-build ca-certificates pkg-config libffi-dev libgl1 libegl1 libopengl0 libglib2.0-0t64 \
+    ninja-build ca-certificates git pkg-config libffi-dev libgl1 libegl1 libopengl0 libglib2.0-0t64 \
     libusb-1.0-0 libudev-dev usbutils nodejs npm
 
 安装两套独立环境：
@@ -50,6 +50,21 @@ hand 原生 Ubuntu 网页版迁移包
 依赖需联网重新下载，这不是完全离线安装包。不要合并两套依赖清单。
 play 已移除 PySide6/shiboken6；当前动作编辑器仅接受对应手别的 A3.2 with ID 动作文件。
 不再提供桌面 GUI 启动器或 GUI 环境清单。重构范围与测试详见 migration/ubuntu/VALIDATION.txt。
+
+手势工作台的 A3.2 with ID 重定向使用 AGIMani/TsenseIRetarget 1.1.0
+Linux x86_64 动态库，固定提交 b3d4b8f394d6580776e361970c46c4ee7fccfe14。
+track/all 安装将 SDK 和配套数值库下载到 vendor/tsensei-retarget，并校验上游文件。
+已有 track 环境只需在项目根目录执行以下命令，再重启手势工作台：
+  bash migration/ubuntu/install-retarget-sdk.sh
+离线安装可在命令后附上已解压的同版本 SDK 目录。运行时从本地加载动态库，
+需要系统 libstdc++6 和 zlib1g，play 环境独立。验证两侧求解可运行：
+  bash migration/ubuntu/start-track.sh --check
+网页跟踪、实机跟踪子进程与标定预览都使用此库。每个会话单独加载所选手的
+21 点标定；编辑器保存后，新建跟踪会话即可使用。角度录制的 session_start
+包含 retarget_config.backend 和 sdk_version。SDK 默认开启对指吸引，可在
+hand_profile.yaml 的 retarget.pinch_enabled 切换。连续帧复用同一 SDK 句柄；
+启用 Mink 时，每帧求解结果都经过避碰检查，再交给后续控制。
+上游版本：https://github.com/AGIMani/TsenseIRetarget/tree/b3d4b8f394d6580776e361970c46c4ee7fccfe14
 
 A3.2/withid 已于 2026-10-10 更新到用户提供的 SDK 1.1.14，包括标定闭环
 角度/行程换算、拇指 MCP 16.95 mm 上限、电角度分类修正和 SELF 安培电流。
