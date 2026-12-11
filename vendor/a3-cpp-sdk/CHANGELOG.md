@@ -1,5 +1,56 @@
 # Changelog
 
+## 2.0.0
+
+- Linear angle to stroke uses the current left-hand linkage. Three curves: large for the four-finger MCPs (0–19.627779 mm), medium for every PIP and thumb MCP (0–16.939022 mm), small for DIP and thumb IP (0–12.437477 mm).
+- Pinky PIP uses the medium curve. The separate 0–11.761490 mm linkage is gone. `kPinkyPipPosMaxMm` is removed; slot #1 uses `kPipPosMaxMm`.
+- 0° is 0 mm and 90° is that linkage's stroke. Angles outside 0–90° use the nearer endpoint. Feedback inverts the same formula.
+- Host protocol is still proto 1.0. Firmware compatibility is unchanged from 1.1.x.
+
+## 1.1.22
+
+- `softPower` sends FUN `0x2D`. `kSoftPowerQuery` reads the load state, `kSoftPowerOff` drops torque and turns off the joint and finger 12 V rails, and `kSoftPowerOn` restores those rails. USB and Ethernet stay up. Restoring the rails does not re-enable the motors. The wait is 800 ms.
+- `setHandTargets` commits the 18 self slots and both external motors together. A non-finite input leaves both groups unchanged. `setJointAnglesDeg` uses it.
+- Linux USB writes are non-blocking, with a 1 s limit per frame. A frame that writes no bytes is retried and does not drop the link. A partial write or a hard error disconnects. `stopStream` cancels a blocked write.
+- Ethernet discovery documents the H7 static fallback `192.168.192.x/24` after about 8 seconds without a DHCP lease.
+
+## 1.1.21
+
+- `setTouchIqFeed` sends FUN `0x12`. H7 forwards it as three CAN `0x212` frames: NUM=8 on CAN1, CAN2 and CAN3. Each slot is a touch flag (0 or 1) and a signed IQ code, not amperes. There is no motor reply. CAN3 slot #17 is written to both node 2 and node 5.
+
+## 1.1.20
+
+- `queryMotorVersion` reads one motor over FUN `0x29`. Linear slots use the 12-byte version/bank/image reply. Rotary slots use image plus APP and BootLoader versions. The wait is 800 ms.
+- `readCurrentLimit` and `saveCurrentLimit` use FUN `0x2A`. A reply with a non-zero status fails the call and still fills `CurrentLimit`. The wait is 1500 ms. Position-loop current must be greater than 0 A and at most 5.62653 A.
+- `clearMitOvercurrent` sends FUN `0x28`. `0` is MIT1, `1` is MIT2, `kMitOcAll` is both. It returns when the frame is written.
+- Removed `openSpin` and FUN `0x25`. Telemetry still reports an open-loop overlay if a motor sends one.
+
+## 1.1.19
+
+- `BoardTelem` reads MIT1 and MIT2 register temperatures from the 14-byte board frame, in °C×100. Shorter frames leave `mit1_centi` and `mit2_centi` invalid.
+
+## 1.1.18
+
+- Joint index 3 is thumb DIP (slot #16). The thumb has no PIP. `Joint` names the 20 mechanism angles.
+- `setJointAnglesDeg` index 0 is MIT 1 (about 0–119.7°) and index 1 is MIT 0 (about 0–99.7°). Both are output-axis degrees passed to `setMit` with zero velocity and current feedforward. `setMit` still accepts ±180°.
+
+## 1.1.17
+
+- `zeroTouch()` collects for 3 seconds and stores the per-point maximum as the tactile baseline. `touch()` still returns the increment, with values below 0 clamped to 0.
+
+## 1.1.16
+
+- `zeroTouch()` saves a tactile baseline. `touch()` and `telemetrySnapshot()` then return the per-point increment, with values below 0 clamped to 0. `clearTouchZero()` drops the baseline. Nothing is sent to the H7. Disconnect clears it.
+- The HTML page calls those methods. It no longer subtracts a baseline in the browser.
+
+## Since 1.1.15
+
+- `enable`, `home`, `homeReset`, `setPosPid`, `setCurPid`, `setOtThresh` and `setCanSleep` wait up to 300 ms for the motor origin `0x02` that H7 forwards on the same USB FUN. Timeout text is `motor did not confirm with origin 0x02`.
+- `setCanSleep` / `setCanSleepSlot` send FUN `0x26` (CAN `0x226`). cmd 1 sleeps, cmd 2 wakes. The confirm is 4 bytes: bus, node, cmd, `0x02`.
+- `setOtThresh` confirm is FUN `0x27`, 3 bytes: bus, node, `0x02`.
+- CAN3 slot #17 is commanded as USB node 2. A confirm motor id of 5 matches that slot. Node 5 is rejected as a command address.
+- `openSpin` still returns when the frame is written and does not wait for a confirm.
+
 ## 1.1.15
 
 - Linear angle to stroke uses the linkage formula. Four curves: four-finger MCP (0–19.627779 mm), index/middle/ring PIP and thumb MCP (0–16.939022 mm), DIP and thumb DIP (0–12.437477 mm), pinky PIP (0–11.761490 mm).

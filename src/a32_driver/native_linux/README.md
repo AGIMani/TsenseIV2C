@@ -1,10 +1,8 @@
-# A3.2 Linux adapter — SDK 1.1.15, C ABI v2
+# A3.2 Linux adapter — SDK 2.0.0, C ABI v2
 
-The adapter statically links the unmodified SDK sources in
-`vendor/a3-cpp-sdk`. The user supplied `a3.2_cpp_sdk-main.zip` on 2026-10-12;
-`vendor/a3-cpp-sdk/sdk-source.json` records its SHA-256 and imported file hashes.
-The archive identifies version 1.1.15 and its GitHub ZIP comment records commit
-`fd676e5a3296e5e3ada2734d290acc443206e000`.
+The adapter links the bundled v2 SDK at commit `75068daa34c80b8692ea09bee6e94f0da377564b`.
+The upstream source hashes and local CAD angle limits are recorded separately in
+`vendor/a3-cpp-sdk/sdk-source.json`.
 
 The SDK provides packet encoding, CRC, telemetry decoding, actuator limits and
 an offline joint-angle conversion oracle. The project's POSIX USB/TCP transport,
@@ -19,11 +17,16 @@ From the project root on native Linux:
 bash src/a32_driver/build_native_linux.sh
 ```
 
-CMake, a C++17 compiler, pthreads and Python 3 are required. The build runs the
-SDK protocol/command tests and project offline TCP/PTY integration tests before
-atomically replacing `src/a32_driver/bin/liba32_native.so`. It does not access
-physical hardware. `A32_NATIVE_BUILD_DIR` selects a different build directory;
-`A32_NATIVE_LIBRARY` selects the Python runtime library.
+The base driver requires CMake, a C++17 compiler, pthreads and Python 3. With
+the track environment installed, the script also builds `a32_tracker` with
+C++20 and the Ruckig/MuJoCo libraries from that environment. Set `TRACK_PYTHON`
+to the track interpreter when the environment is in a custom location. A
+play-only installation builds and tests just `liba32_native.so`. Use
+`A32_BUILD_TRACKER=OFF` to select this mode explicitly (or configure CMake with
+`-DA32_BUILD_TRACKER=OFF`). Each selected binary is published to
+`src/a32_driver/bin` after its offline tests pass. `A32_NATIVE_BUILD_DIR`
+selects the build directory and `A32_NATIVE_LIBRARY` selects the Python
+runtime library.
 
 Stop control and restart each track/play service after updating: a running
 process retains its old loaded library and Python modules. The two Python
@@ -32,20 +35,24 @@ needed to rebuild this library after relocation.
 
 ## Project lifecycle contract
 
-- Connect starts RX and sends the SDK firmware query as optional metadata. It
+- Connect starts RX and sends the SDK firmware query for identification and rotary mode. It
   does not wait for firmware, reject its version, enable, home or send targets.
   This intentionally differs from the vendor `A3HandApi::connect*` handshake.
 - USB auto-selection requires exactly one H7 VID/PID `0483:5740`. Explicit paths
   also permit PTY tests. `TIOCEXCL`/`TIOCNXCL` enforce serial ownership; no DTR/RTS
   pulse is issued. TCP uses the supplied host and port, without subnet scans.
-- Writes handle partial writes and EINTR/EAGAIN with a 250 ms deadline. TCP uses
+- Position writes in the native tracker use a 4 ms backpressure deadline.
+  Other adapter users default to 250 ms. Writes handle partial frames and EINTR/EAGAIN. TCP uses
   `MSG_NOSIGNAL`; receive handles fragmented frames and checks device ID/CRC.
   TCP connect has a 1500 ms deadline after DNS resolution.
 - A finite complete target batch is required after each connection or local
   stop. Invalid batches leave all targets unchanged. Self targets use SDK caps:
-  slots 0/1/3/8/11/16: 0..12.44 mm; 4/9/12/17: 0..16.95 mm;
+  slots 0/3/8/11/16: 0..12.437477 mm; 1/4/9/12/17: 0..16.939022 mm;
   2/5/10/13: 0..19.63 mm; rotary 6/7/14/15: -20..20 degrees.
-  MIT targets use output-axis -180..180 degrees, with the SDK's 50:1 ratio.
+  External targets use output-axis -180..180 degrees. Firmware reports the
+  encoding in `rot_abs`: legacy MIT uses 50:1 and absolute rotary uses 1:1.
+  Until the reply arrives, external feedback is invalid and batches containing
+  nonzero external angles are rejected before writing.
 - `a32_stop_sending`, compatibility `a32_estop`, and `a32_enable_all(false)`
   only discard host targets. They never call vendor `estop` or send disable.
   Disconnect/destruction is also silent. These actions do not confirm a
@@ -59,7 +66,7 @@ needed to rebuild this library after relocation.
   boundaries and reports monotonic timestamps. This is not a hard realtime
   guarantee. `rx_hz`/`tx_hz` use adjacent packet/send timestamps.
 
-State reports `sdk_version=1.1.15` and
+State reports `sdk_version=2.0.0` and
 `native_implementation=a3-sdk-protocol-linux-abi2/1.0`. Existing ABI-v2 functions
 remain available. `a32_angles_to_actuators(const float*, float*)` is a stateless
 addition that invokes upstream `anglesDegToActuator` for all 20 joints without
@@ -88,7 +95,7 @@ serial ownership and stop/disconnect paths that emit no command.
 
 SDK calibrated closed-loop conversion changes actual linear travel for saved angles.
 Three actuator sizes share their respective calibrated curves; thumb MCP uses
-the medium 16.95 mm curve. The Python mapper and feedback inverse use these curves; CAD
+the medium 16.939022 mm curve, as does pinky PIP (slot 1). The Python mapper and feedback inverse use these curves; CAD
 assets, calibrated directions, thumb origins and MIT ratios remain unchanged.
 Real USB, physical motion, homing and sustained throughput require separate
 hardware verification.

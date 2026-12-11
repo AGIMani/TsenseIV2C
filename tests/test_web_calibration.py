@@ -15,25 +15,51 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'src'), str(ROOT / 'tools')]
 from online_control.online_motion_track.main import Application, make_server
 from online_control.online_motion_track.calibration import CalibrationSession
-from keypoint_preview_solver import PreviewSolver
-from hand_profiles import A30_MODEL_IDS, A32_MODEL_IDS
+from a32_kinematics.native_retarget import NativeRetargeter, SDK_ROOT
+from a32_kinematics.retarget_calibration import CalibrationMapping
+from TsenseI_retargeting.fk import RobotKeypointFK
+from TsenseI_retargeting.fk.types import RobotKeypointSet
+from hand_profiles import load_hand_profile
 from webxr import WEBXR_25_TO_MEDIAPIPE_21, WEBXR_HAND_JOINT_NAMES, WEBXR_PROTOCOL_SCHEMA
 
 
-@pytest.mark.parametrize('model', ('TsenseI_v3_2_withid',))
+@pytest.mark.parametrize('side', ('left', 'right'))
+def test_edited_shell_points_keep_the_same_wrist_relative_fk_in_sdk(side, tmp_path):
+    profile = load_hand_profile()
+    local = RobotKeypointFK(profile.path('urdf', side), profile.path('keypoints', side))
+    # Exercise both local base aliases, numerical edits and link reassignment.
+    local.keypoints.replace_keypoint(0, link=f'{side.title()}_hand_palm_link', local_xyz=(.02, -.01, .006))
+    local.keypoints.replace_keypoint(1, link='base_link', local_xyz=(-.015, .009, .055))
+    local.keypoints.replace_keypoint(8, link=f'{side}_hand_index_PIP_link', local_xyz=(.02, .01, -.01))
+    urdf = SDK_ROOT / 'models' / f'{side}.urdf'
+    mapping = CalibrationMapping(profile, side, urdf)
+    path = tmp_path / 'converted.yaml'
+    path.write_text(yaml.safe_dump(mapping.convert(local.keypoints)))
+    sdk = RobotKeypointFK(urdf, path)
+    pose = {joint: (low + high) * .35 for joint, (low, high) in profile.joint_limits(side).items()}
+    local_points = local.compute(pose)
+    sdk_points = sdk.compute({name: pose[alias] for name, alias in mapping.joint_names.items()})
+    np.testing.assert_allclose(sdk_points - sdk_points[0], local_points - local_points[0], atol=1e-12)
+
+
+@pytest.mark.parametrize('model', ('TsenseI_v3_2_withid', 'TsenseI_A3.2_withid_piano'))
 @pytest.mark.parametrize('side', ('left', 'right'))
 def test_models_use_same_zero_pose_and_unsaved_solver(model, side):
     session = CalibrationSession(side, model_id=model)
     original = session.path.read_bytes()
     try:
         np.testing.assert_array_equal(session.input_points, session.world_points())
-        assert session.engine.solver.config.kinematics_backend == 'numpy'
+        assert isinstance(session.engine.solver, NativeRetargeter)
         rows = deepcopy(session.data['keypoints'])
         rows[8]['local_xyz'][2] += .005
         rows[5]['local_xyz'][0] += .002
         result = session.update(dict(calibration_rows=rows, preset='pinch_index', edit_revision=4))
-        fresh = PreviewSolver(session.config).solve(result['input_points'], session.data)
-        np.testing.assert_allclose(list(result['pose'].values()), list(fresh['joint_values'].values()), atol=1e-10)
+        fresh = NativeRetargeter(session.profile, side, keypoints=RobotKeypointSet.from_dict(session.data))
+        try:
+            expected = fresh.retarget(result['input_points']).joint_values
+            np.testing.assert_allclose(list(result['pose'].values()), list(expected.values()), atol=1e-10)
+        finally:
+            fresh.close()
         assert result['edit_revision'] == 4 and result['preset']['target']
         assert session.path.read_bytes() == original
         assert not hasattr(session, 'control')

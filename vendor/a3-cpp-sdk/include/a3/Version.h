@@ -1,9 +1,9 @@
 #pragma once
 
-#define A3_SDK_VERSION_MAJOR 1
-#define A3_SDK_VERSION_MINOR 1
-#define A3_SDK_VERSION_PATCH 15
-#define A3_SDK_VERSION "1.1.15"
+#define A3_SDK_VERSION_MAJOR 2
+#define A3_SDK_VERSION_MINOR 0
+#define A3_SDK_VERSION_PATCH 0
+#define A3_SDK_VERSION "2.0.0"
 
 namespace a3 {
 

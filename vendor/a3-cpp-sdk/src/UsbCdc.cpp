@@ -1,8 +1,10 @@
 #include "a3/UsbCdc.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
@@ -30,6 +32,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/select.h>
 #include <termios.h>
@@ -396,12 +399,51 @@ bool UsbCdc::isOpen() const {
     return impl_->h != INVALID_HANDLE_VALUE;
 }
 
+SendStatus UsbCdc::sendFrame(const uint8_t *p, size_t n) {
+    return send(p, n) ? SendStatus::Ok : SendStatus::Failed;
+}
+
+void UsbCdc::cancelIo() {}
+
 #else
 
 struct UsbCdc::Impl {
     int fd = -1;
-    mutable std::mutex mu;
+    int wake_r = -1;
+    int wake_w = -1;
+    mutable std::mutex state_mu;
+    std::mutex send_mu;
+    std::mutex recv_mu;
+    std::condition_variable state_cv;
+    int inflight = 0;
+    bool closing = false;
+    bool broken = false;
+    std::atomic<bool> cancel{false};
+
+    struct Flight {
+        Impl *impl = nullptr;
+        explicit Flight(Impl *i) : impl(i) {}
+        ~Flight() {
+            std::lock_guard<std::mutex> lock(impl->state_mu);
+            if (impl->inflight > 0) --impl->inflight;
+            if (impl->inflight == 0) impl->state_cv.notify_all();
+        }
+        Flight(const Flight &) = delete;
+        Flight &operator=(const Flight &) = delete;
+    };
 };
+
+static void wake_writer(int fd) {
+    if (fd < 0) return;
+    const uint8_t b = 1;
+    while (::write(fd, &b, 1) < 0 && errno == EINTR) {}
+}
+
+static void drain_reader(int fd) {
+    if (fd < 0) return;
+    uint8_t buf[32];
+    while (::read(fd, buf, sizeof buf) > 0) {}
+}
 
 static bool tty_index_name(const std::string &n, const char *prefix) {
     const size_t plen = std::strlen(prefix);
@@ -558,75 +600,159 @@ bool UsbCdc::open() {
     ioctl(fd, TIOCMBIC, &rts);
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
     tcflush(fd, TCIOFLUSH);
+    int pipes[2] = {-1, -1};
+    if (::pipe(pipes) != 0) {
+        ::close(fd);
+        return false;
+    }
+    for (int end : pipes) {
+        const int flags = ::fcntl(end, F_GETFL, 0);
+        ::fcntl(end, F_SETFL, flags | O_NONBLOCK);
+    }
+    std::lock_guard<std::mutex> lock(impl_->state_mu);
     impl_->fd = fd;
+    impl_->wake_r = pipes[0];
+    impl_->wake_w = pipes[1];
+    impl_->closing = false;
+    impl_->broken = false;
+    impl_->cancel.store(false, std::memory_order_release);
     return true;
 }
 
 void UsbCdc::close() {
-    std::lock_guard<std::mutex> lock(impl_->mu);
+    std::unique_lock<std::mutex> lock(impl_->state_mu);
+    if (impl_->fd < 0 && impl_->wake_r < 0 && impl_->wake_w < 0) {
+        impl_->closing = false;
+        impl_->broken = false;
+        impl_->cancel.store(false, std::memory_order_release);
+        return;
+    }
+    impl_->closing = true;
+    impl_->cancel.store(true, std::memory_order_release);
+    const int wake_w = impl_->wake_w;
+    lock.unlock();
+    wake_writer(wake_w);
+    lock.lock();
+    impl_->state_cv.wait(lock, [&] { return impl_->inflight == 0; });
     if (impl_->fd >= 0) {
         ::close(impl_->fd);
         impl_->fd = -1;
     }
+    if (impl_->wake_r >= 0) {
+        ::close(impl_->wake_r);
+        impl_->wake_r = -1;
+    }
+    if (impl_->wake_w >= 0) {
+        ::close(impl_->wake_w);
+        impl_->wake_w = -1;
+    }
+    impl_->closing = false;
+    impl_->broken = false;
+    impl_->cancel.store(false, std::memory_order_release);
+}
+
+void UsbCdc::cancelIo() {
+    impl_->cancel.store(true, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(impl_->state_mu);
+    wake_writer(impl_->wake_w);
 }
 
 bool UsbCdc::send(const uint8_t *p, size_t n) {
-    std::lock_guard<std::mutex> lock(impl_->mu);
-    if (impl_->fd < 0) return false;
-    size_t off = 0;
-    const auto t0 = std::chrono::steady_clock::now();
-    while (off < n) {
-        const ssize_t w = ::write(impl_->fd, p + off, n - off);
-        if (w < 0) {
-            if (errno == EINTR) continue;
-            if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                const auto dt = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                    std::chrono::steady_clock::now() - t0)
-                                    .count();
-                if (dt > 1000) return false;
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                continue;
-            }
-            return false;
-        }
-        if (w == 0) return false;
-        off += static_cast<size_t>(w);
+    return sendFrame(p, n) == SendStatus::Ok;
+}
+
+SendStatus UsbCdc::sendFrame(const uint8_t *p, size_t n) {
+    if (n == 0) return SendStatus::Ok;
+    std::lock_guard<std::mutex> send_lock(impl_->send_mu);
+    int fd = -1;
+    int wake_r = -1;
+    {
+        std::lock_guard<std::mutex> lock(impl_->state_mu);
+        if (impl_->closing || impl_->broken || impl_->fd < 0) return SendStatus::Failed;
+        fd = impl_->fd;
+        wake_r = impl_->wake_r;
+        ++impl_->inflight;
     }
-    return true;
+    Impl::Flight guard(impl_.get());
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+    auto observe_cancel = [&](SendStatus st) {
+        if (st == SendStatus::Ok || impl_->cancel.load(std::memory_order_acquire))
+            impl_->cancel.store(false, std::memory_order_release);
+        return st;
+    };
+    size_t off = 0;
+    while (off < n) {
+        const ssize_t w = ::write(fd, p + off, n - off);
+        if (w > 0) {
+            off += static_cast<size_t>(w);
+            continue;
+        }
+        if (w < 0 && errno == EINTR) continue;
+        if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            const auto now = std::chrono::steady_clock::now();
+            bool stop = impl_->cancel.load(std::memory_order_acquire);
+            {
+                std::lock_guard<std::mutex> lock(impl_->state_mu);
+                stop = stop || impl_->closing || impl_->broken || impl_->fd != fd;
+            }
+            if (now >= deadline) return observe_cancel(off == 0 ? SendStatus::Unwritten : SendStatus::Failed);
+            if (stop) return observe_cancel(off == 0 ? SendStatus::Unwritten : SendStatus::Failed);
+            const int remain = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
+            pollfd pf[2]{};
+            pf[0].fd = fd;
+            pf[0].events = POLLOUT;
+            pf[1].fd = wake_r;
+            pf[1].events = POLLIN;
+            const int pr = ::poll(pf, wake_r >= 0 ? 2 : 1, remain > 0 ? remain : 0);
+            if (pr < 0 && errno == EINTR) continue;
+            if (wake_r >= 0 && (pf[1].revents & (POLLIN | POLLHUP | POLLERR))) drain_reader(wake_r);
+            continue;
+        }
+        return observe_cancel(SendStatus::Failed);
+    }
+    return observe_cancel(SendStatus::Ok);
 }
 
 size_t UsbCdc::recv(uint8_t *p, size_t n, int timeout_ms) {
-    std::lock_guard<std::mutex> lock(impl_->mu);
-    if (impl_->fd < 0 || n == 0) return 0;
-    if (timeout_ms > 0) {
-        fd_set rfds;
-        FD_ZERO(&rfds);
-        FD_SET(impl_->fd, &rfds);
-        timeval tv{};
-        tv.tv_sec = timeout_ms / 1000;
-        tv.tv_usec = (timeout_ms % 1000) * 1000;
-        const int r = ::select(impl_->fd + 1, &rfds, nullptr, nullptr, &tv);
-        if (r == 0) return 0;
-        if (r < 0) {
-            if (errno == EINTR) return 0;
-            ::close(impl_->fd);
-            impl_->fd = -1;
-            return 0;
-        }
+    std::lock_guard<std::mutex> recv_lock(impl_->recv_mu);
+    if (!p || n == 0) return 0;
+    int fd = -1;
+    int wake_r = -1;
+    {
+        std::lock_guard<std::mutex> lock(impl_->state_mu);
+        if (impl_->closing || impl_->broken || impl_->fd < 0) return 0;
+        fd = impl_->fd;
+        wake_r = impl_->wake_r;
+        ++impl_->inflight;
     }
-    const ssize_t rd = ::read(impl_->fd, p, n);
+    Impl::Flight guard(impl_.get());
+    if (timeout_ms > 0) {
+        pollfd pf[2]{};
+        pf[0].fd = fd;
+        pf[0].events = POLLIN;
+        pf[1].fd = wake_r;
+        pf[1].events = POLLIN;
+        int pr = 0;
+        do {
+            pr = ::poll(pf, wake_r >= 0 ? 2 : 1, timeout_ms);
+        } while (pr < 0 && errno == EINTR);
+        if (pr <= 0) return 0;
+        if (wake_r >= 0 && (pf[1].revents & (POLLIN | POLLHUP | POLLERR))) drain_reader(wake_r);
+        if ((pf[0].revents & POLLIN) == 0) return 0;
+    }
+    const ssize_t rd = ::read(fd, p, n);
     if (rd < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return 0;
-        ::close(impl_->fd);
-        impl_->fd = -1;
+        std::lock_guard<std::mutex> lock(impl_->state_mu);
+        impl_->broken = true;
         return 0;
     }
     return static_cast<size_t>(rd);
 }
 
 bool UsbCdc::isOpen() const {
-    std::lock_guard<std::mutex> lock(impl_->mu);
-    return impl_->fd >= 0;
+    std::lock_guard<std::mutex> lock(impl_->state_mu);
+    return impl_->fd >= 0 && !impl_->closing && !impl_->broken;
 }
 
 #endif

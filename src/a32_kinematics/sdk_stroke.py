@@ -1,10 +1,10 @@
-"""Pure Python counterpart of A3 SDK 1.1.15 ``Stroke.cpp``.
+"""Pure Python counterpart of A3 SDK 2.0.0 ``Stroke.cpp``.
 
-The 1.1.15 SDK uses four calibrated linkage curves and uniform lookup tables
+The 2.0.0 SDK uses three calibrated linkage curves and uniform lookup tables
 for both forward and feedback conversion.  This module mirrors that algorithm
 for offline previews and planning; it never opens a device or loads the native
 transport library. Joint limits follow the local 2026-11-16 CAD patch; the
-underlying four calibrated 0..90-degree linkage curves are unchanged.
+underlying three calibrated 0..90-degree linkage curves are unchanged.
 """
 from __future__ import annotations
 

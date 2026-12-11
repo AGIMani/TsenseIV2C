@@ -8,10 +8,16 @@ import sys
 from pathlib import Path
 import threading
 
-# ABI v2 exposes SDK 1.1's fixed 50:1 output-axis units on both MIT channels.
+# Both legacy MIT channels use 50:1. SDK v2 absolute rotary uses output degrees.
 # Physical channels: both restored to 50:1 at the user's request, 2026-09-29.
-SDK_MIT_GEAR_RATIO = 50.0
 MIT_GEAR_RATIOS = (50.0, 50.0)
+
+
+def annotate_rotary_mode(state):
+    ratios = (1., 1.) if state.get("firmware", {}).get("rot_abs") else MIT_GEAR_RATIOS
+    for row in state.get("mit", []):
+        row["gear_ratio"] = ratios[row["index"]]
+    state["mit_gear_ratios"] = list(ratios)
 
 
 class A32DriverError(RuntimeError):
@@ -136,12 +142,9 @@ class NativeHand:
     def set_targets(self, self_positions, mit_positions):
         if len(self_positions) != 18 or len(mit_positions) != 2:
             raise ValueError("A3.2 requires 18 self slots and 2 MIT channels")
-        # The DLL/SDK multiplies by 50 on the wire. Adapt once at this boundary
-        # so callers continue to supply physical output-axis degrees.
-        sdk_positions = [position * ratio / SDK_MIT_GEAR_RATIO
-                         for position, ratio in zip(mit_positions, MIT_GEAR_RATIOS)]
+        # Native v2 encodes output-axis degrees for the reported rotary mode.
         self._call("a32_set_targets", (ctypes.c_float * 18)(*self_positions),
-                   (ctypes.c_float * 2)(*sdk_positions))
+                   (ctypes.c_float * 2)(*mit_positions))
 
     def send_once(self):
         self._call("a32_send_once")
@@ -163,10 +166,9 @@ class NativeHand:
             return None
         if len(self_positions) != 18 or len(mit_positions) != 2:
             raise ValueError('A3.2 requires 18 self slots and 2 MIT channels')
-        sdk_positions = [p * ratio / SDK_MIT_GEAR_RATIO for p, ratio in zip(mit_positions, MIT_GEAR_RATIOS)]
         timing = _SendTiming()
         self._call('a32_send_targets', (ctypes.c_float*18)(*self_positions),
-                   (ctypes.c_float*2)(*sdk_positions), ctypes.byref(timing))
+                   (ctypes.c_float*2)(*mit_positions), ctypes.byref(timing))
         return {name: getattr(timing, name) for name, _ in timing._fields_}
 
     def enable_all(self, on=True):
@@ -191,18 +193,7 @@ class NativeHand:
             if not self._handle:
                 raise A32DriverError("Native A3 SDK object is closed")
             state = json.loads(self._text(self._dll.a32_state))
-            for row in state.get("mit", []):
-                ratio = MIT_GEAR_RATIOS[row["index"]]
-                for key in ("position", "velocity_rpm"):
-                    if row.get(key) is not None:
-                        row[key] *= SDK_MIT_GEAR_RATIO / ratio
-                row["gear_ratio"] = ratio
-            positions = state.get("targets", {}).get("mit_pos")
-            if positions is not None:
-                state["targets"]["mit_pos"] = [
-                    value * SDK_MIT_GEAR_RATIO / ratio if value is not None else None
-                    for value, ratio in zip(positions, MIT_GEAR_RATIOS)]
-            state["mit_gear_ratios"] = list(MIT_GEAR_RATIOS)
+            annotate_rotary_mode(state)
             return state
 
     def close(self):

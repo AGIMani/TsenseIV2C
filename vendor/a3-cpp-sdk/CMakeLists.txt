@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.15)
-project(a3-cpp-sdk VERSION 1.1.15 LANGUAGES CXX)
+project(a3-cpp-sdk VERSION 2.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,6 +14,7 @@ endif()
 option(A3_SDK_BUILD_SHARED "Build a3_sdk as a shared library" OFF)
 option(A3_SDK_BUILD_EXAMPLES "Build example programs and web bridge" ${A3_SDK_IS_TOPLEVEL})
 option(A3_SDK_BUILD_TESTS "Build protocol unit tests" ${A3_SDK_IS_TOPLEVEL})
+option(A3_SDK_INSTALL "Install a3_sdk headers and library" ON)
 
 if(MSVC)
     add_compile_options(/utf-8 /EHsc)
@@ -107,6 +108,7 @@ if(A3_SDK_BUILD_TESTS)
     add_test(NAME a3_test_web_commands COMMAND a3_test_web_commands)
 endif()
 
+if(A3_SDK_INSTALL)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
@@ -135,6 +137,8 @@ if(A3_SDK_IS_TOPLEVEL)
     install(FILES
         ${CMAKE_CURRENT_SOURCE_DIR}/README.md
         ${CMAKE_CURRENT_SOURCE_DIR}/README.en.md
+        ${CMAKE_CURRENT_SOURCE_DIR}/SDK_GUIDE.md
+        ${CMAKE_CURRENT_SOURCE_DIR}/DEVICE_CONNECTION.md
         ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE
         ${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md
         ${CMAKE_CURRENT_SOURCE_DIR}/COMPAT.md
@@ -164,3 +168,4 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/a3-cpp-sdk-config-version.cmake
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/a3-cpp-sdk
 )
+endif()

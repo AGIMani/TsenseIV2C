@@ -22,7 +22,7 @@ def test_legacy_method_selectors_use_versioned_sdk_conversion():
     mapper = A32StrokeMapper()
     assert mapper.method == "lut"
     assert mapper.description()["method"] == "lut"
-    assert mapper.description()["conversion"] == "sdk-1.1.15"
+    assert mapper.description()["conversion"] == "sdk-2.0.0"
     assert not hasattr(mapper, "_prepared")
     assert A32StrokeMapper(method="exact").method == "exact"
 

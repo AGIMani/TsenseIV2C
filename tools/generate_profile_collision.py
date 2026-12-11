@@ -20,7 +20,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
-from hand_profiles import A30_MODEL_IDS, A32_MODEL_IDS, load_hand_profile
+from hand_profiles import A30_MODEL_IDS, A32_MODEL_IDS, PIANO_MODEL_ID, load_hand_profile
 from TsenseI_retargeting.fk.urdf import UrdfModel
 from collision_outer_hull import DEFAULT_ERROR, VERSION as COLLISION_PROXY_VERSION, upgrade_geometry
 
@@ -42,15 +42,16 @@ def initial_geometry(model: UrdfModel, model_id="TsenseI_v3_2") -> dict:
         "ring": ("swing_link", "PIP_link", "DIP_link"),
         "pinky": ("MCP_link", "PIP_link", "DIP_link"),
     }
-    if model_id in A30_MODEL_IDS or model_id == "TsenseI_v3_2_withid":
+    finger_only = model_id.endswith("_withid") or model_id == PIANO_MODEL_ID
+    if model_id in A30_MODEL_IDS or model_id in A32_MODEL_IDS:
         finger_parts["pinky"] = ("swing_link", "PIP_link", "DIP_link")
     for fi, finger in enumerate(FINGERS):
         for pi, part in enumerate(finger_parts[finger]):
             link = f"left_hand_{finger}_{part}"
             # Mesh files are supplied by upgrade_geometry before MJCF output.
             specs.append({"link": link, "type": "mesh", "finger": finger,
-                          "contype": 1 << fi, "conaffinity": (31 ^ (1 << fi)) | (32 if pi > 0 and not model_id.endswith("_withid") else 0)})
-    if model_id.endswith("_withid"):
+                          "contype": 1 << fi, "conaffinity": (31 ^ (1 << fi)) | (32 if pi > 0 and not finger_only else 0)})
+    if finger_only:
         return {"schema_version": 1, "unit": "meter", "quality_status": "geometry_seed",
                 "collision_scope": "different_fingers_only",
                 "notes": ["15 finger envelopes fitted to each side's URDF visual meshes.",
@@ -137,7 +138,8 @@ def generate_profile(model_id: str, *, max_error: float = DEFAULT_ERROR,
         geom_path.write_text(yaml.safe_dump(initial_geometry(UrdfModel(profile.path("urdf")), model_id),
                                             sort_keys=False), encoding="utf-8")
     geometry = yaml.safe_load(geom_path.read_text(encoding="utf-8"))
-    geometry = upgrade_geometry(profile, geometry, max_error=max_error, force=force)
+    geometry = upgrade_geometry(profile, geometry, max_error=max_error, force=force,
+                                preserve_urdf=model_id == PIANO_MODEL_ID)
     geom_path.write_text(yaml.safe_dump(geometry, sort_keys=False), encoding="utf-8")
     for side in ("left", "right"):
         root = build_mjcf(UrdfModel(profile.path("urdf", side)), geometry, side, model_id)

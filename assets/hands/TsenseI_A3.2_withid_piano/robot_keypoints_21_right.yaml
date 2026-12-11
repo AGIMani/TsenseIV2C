@@ -1,0 +1,333 @@
+schema_version: 1
+source_skeleton: mediapipe_hands_21
+robot_name: TsenseI_A3.2_withid_piano
+urdf_path: TsenseI_A3.2_withid_piano_right.urdf
+unit: meter
+base_link: base_link
+hand_side: right
+quality_status: Draft
+annotation_version: 1
+urdf_sha256: 71a66362c193d639fe81c79c8543cd550d3a6fef29cec31624683bc4927163ce
+generated_by: CAD wrist bracket, URDF joint frames and piano fingertip surface geometry
+model_id: TsenseI_A3.2_withid_piano
+keypoints:
+- id: 0
+  source_name: Wrist
+  semantic: wrist
+  finger: palm
+  link: base_link
+  local_xyz:
+  - 0.013500000563263892
+  - 0.004000000409781934
+  - -0.0038999988444574224
+  parent: null
+  child: null
+  type: root
+  weight: 0.5
+  annotation_status: auto_initialized
+  note: Center of the wrist mounting bracket's lowest 1 mm band in the base frame.
+- id: 1
+  source_name: ThumbCMC
+  semantic: cmc
+  finger: thumb
+  link: right_hand_thumb_rotaback_link2
+  local_xyz:
+  - 0.0
+  - 0.0
+  - 0.0
+  parent: Wrist
+  child: ThumbMCP
+  type: joint_proxy
+  weight: 0.7
+  annotation_status: auto_initialized
+  note: Origin of the corresponding moving link at its URDF joint center.
+- id: 2
+  source_name: ThumbMCP
+  semantic: mcp
+  finger: thumb
+  link: right_hand_thumb_MCP_link
+  local_xyz:
+  - 0.0
+  - 0.0
+  - 0.0
+  parent: ThumbCMC
+  child: ThumbIP
+  type: joint_proxy
+  weight: 1.0
+  annotation_status: auto_initialized
+  note: Origin of the corresponding moving link at its URDF joint center.
+- id: 3
+  source_name: ThumbIP
+  semantic: ip
+  finger: thumb
+  link: right_hand_thumb_PIP_link
+  local_xyz:
+  - 0.0
+  - 0.0
+  - 0.0
+  parent: ThumbMCP
+  child: ThumbTip
+  type: joint_proxy
+  weight: 1.0
+  annotation_status: auto_initialized
+  note: Origin of the corresponding moving link at its URDF joint center.
+- id: 4
+  source_name: ThumbTip
+  semantic: tip
+  finger: thumb
+  link: right_hand_thumb_PIP_link
+  local_xyz:
+  - 0.00023160516651030832
+  - -0.027342575221371332
+  - -4.837480510346789e-06
+  parent: ThumbIP
+  child: null
+  type: fingertip
+  weight: 2.0
+  annotation_status: auto_initialized
+  note: Center of the distal 1 mm band of the new piano tip, projected onto its CAD
+    surface.
+- id: 5
+  source_name: IndexMCP
+  semantic: mcp
+  finger: index
+  link: right_hand_index_MCP_link
+  local_xyz:
+  - 0.0
+  - 0.0
+  - 0.0
+  parent: Wrist
+  child: IndexPIP
+  type: joint_proxy
+  weight: 1.0
+  annotation_status: auto_initialized
+  note: Origin of the corresponding moving link at its URDF joint center.
+- id: 6
+  source_name: IndexPIP
+  semantic: pip
+  finger: index
+  link: right_hand_index_PIP_link
+  local_xyz:
+  - 0.0
+  - 0.0
+  - 0.0
+  parent: IndexMCP
+  child: IndexDIP
+  type: joint_proxy
+  weight: 1.0
+  annotation_status: auto_initialized
+  note: Origin of the corresponding moving link at its URDF joint center.
+- id: 7
+  source_name: IndexDIP
+  semantic: dip
+  finger: index
+  link: right_hand_index_DIP_link
+  local_xyz:
+  - 0.0
+  - 0.0
+  - 0.0
+  parent: IndexPIP
+  child: IndexTip
+  type: joint_proxy
+  weight: 1.0
+  annotation_status: auto_initialized
+  note: Origin of the corresponding moving link at its URDF joint center.
+- id: 8
+  source_name: IndexTip
+  semantic: tip
+  finger: index
+  link: right_hand_index_DIP_link
+  local_xyz:
+  - 0.00023161117567166434
+  - -0.02734262497679564
+  - -4.837796825915189e-06
+  parent: IndexDIP
+  child: null
+  type: fingertip
+  weight: 2.0
+  annotation_status: auto_initialized
+  note: Center of the distal 1 mm band of the new piano tip, projected onto its CAD
+    surface.
+- id: 9
+  source_name: MiddleMCP
+  semantic: mcp
+  finger: middle
+  link: right_hand_mid_MCP_link
+  local_xyz:
+  - 0.0
+  - 0.0
+  - 0.0
+  parent: Wrist
+  child: MiddlePIP
+  type: joint_proxy
+  weight: 1.0
+  annotation_status: auto_initialized
+  note: Origin of the corresponding moving link at its URDF joint center.
+- id: 10
+  source_name: MiddlePIP
+  semantic: pip
+  finger: middle
+  link: right_hand_mid_PIP_link
+  local_xyz:
+  - 0.0
+  - 0.0
+  - 0.0
+  parent: MiddleMCP
+  child: MiddleDIP
+  type: joint_proxy
+  weight: 1.0
+  annotation_status: auto_initialized
+  note: Origin of the corresponding moving link at its URDF joint center.
+- id: 11
+  source_name: MiddleDIP
+  semantic: dip
+  finger: middle
+  link: right_hand_mid_DIP_link
+  local_xyz:
+  - 0.0
+  - 0.0
+  - 0.0
+  parent: MiddlePIP
+  child: MiddleTip
+  type: joint_proxy
+  weight: 1.0
+  annotation_status: auto_initialized
+  note: Origin of the corresponding moving link at its URDF joint center.
+- id: 12
+  source_name: MiddleTip
+  semantic: tip
+  finger: middle
+  link: right_hand_mid_DIP_link
+  local_xyz:
+  - 0.00023161117579410806
+  - -0.02734262497682953
+  - -4.837796825915189e-06
+  parent: MiddleDIP
+  child: null
+  type: fingertip
+  weight: 2.0
+  annotation_status: auto_initialized
+  note: Center of the distal 1 mm band of the new piano tip, projected onto its CAD
+    surface.
+- id: 13
+  source_name: RingMCP
+  semantic: mcp
+  finger: ring
+  link: right_hand_ring_MCP_link
+  local_xyz:
+  - 0.0
+  - 0.0
+  - 0.0
+  parent: Wrist
+  child: RingPIP
+  type: joint_proxy
+  weight: 1.0
+  annotation_status: auto_initialized
+  note: Origin of the corresponding moving link at its URDF joint center.
+- id: 14
+  source_name: RingPIP
+  semantic: pip
+  finger: ring
+  link: right_hand_ring_PIP_link
+  local_xyz:
+  - 0.0
+  - 0.0
+  - 0.0
+  parent: RingMCP
+  child: RingDIP
+  type: joint_proxy
+  weight: 1.0
+  annotation_status: auto_initialized
+  note: Origin of the corresponding moving link at its URDF joint center.
+- id: 15
+  source_name: RingDIP
+  semantic: dip
+  finger: ring
+  link: right_hand_ring_DIP_link
+  local_xyz:
+  - 0.0
+  - 0.0
+  - 0.0
+  parent: RingPIP
+  child: RingTip
+  type: joint_proxy
+  weight: 1.0
+  annotation_status: auto_initialized
+  note: Origin of the corresponding moving link at its URDF joint center.
+- id: 16
+  source_name: RingTip
+  semantic: tip
+  finger: ring
+  link: right_hand_ring_DIP_link
+  local_xyz:
+  - 0.00023161117579410806
+  - -0.02734262497682953
+  - -4.83779482591519e-06
+  parent: RingDIP
+  child: null
+  type: fingertip
+  weight: 2.0
+  annotation_status: auto_initialized
+  note: Center of the distal 1 mm band of the new piano tip, projected onto its CAD
+    surface.
+- id: 17
+  source_name: PinkyMCP
+  semantic: mcp
+  finger: little
+  link: right_hand_pinky_MCP_link
+  local_xyz:
+  - 0.0
+  - 0.0
+  - 0.0
+  parent: Wrist
+  child: PinkyPIP
+  type: joint_proxy
+  weight: 1.0
+  annotation_status: auto_initialized
+  note: Origin of the corresponding moving link at its URDF joint center.
+- id: 18
+  source_name: PinkyPIP
+  semantic: pip
+  finger: little
+  link: right_hand_pinky_PIP_link
+  local_xyz:
+  - 0.0
+  - 0.0
+  - 0.0
+  parent: PinkyMCP
+  child: PinkyDIP
+  type: joint_proxy
+  weight: 1.0
+  annotation_status: auto_initialized
+  note: Origin of the corresponding moving link at its URDF joint center.
+- id: 19
+  source_name: PinkyDIP
+  semantic: dip
+  finger: little
+  link: right_hand_pinky_DIP_link
+  local_xyz:
+  - 0.0
+  - 0.0
+  - 0.0
+  parent: PinkyPIP
+  child: PinkyTip
+  type: joint_proxy
+  weight: 1.0
+  annotation_status: auto_initialized
+  note: Origin of the corresponding moving link at its URDF joint center.
+- id: 20
+  source_name: PinkyTip
+  semantic: tip
+  finger: little
+  link: right_hand_pinky_DIP_link
+  local_xyz:
+  - 0.0002010894265253027
+  - -0.027334991782985887
+  - -4.0032556266613805e-05
+  parent: PinkyDIP
+  child: null
+  type: fingertip
+  weight: 2.0
+  annotation_status: auto_initialized
+  note: Center of the distal 1 mm band of the new piano tip, projected onto its CAD
+    surface.

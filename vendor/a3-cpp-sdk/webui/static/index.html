@@ -37,7 +37,7 @@
       <div id="ethFields" class="conn-fields" hidden>
         <label class="field grow">
           <span>主机</span>
-          <input id="ethHost" value="" list="ethHostList" placeholder="DHCP 扫描或手填 IP" spellcheck="false" />
+          <input id="ethHost" value="" list="ethHostList" placeholder="扫描或输入设备 IP" spellcheck="false" />
           <datalist id="ethHostList"></datalist>
         </label>
         <button type="button" id="btnEthScan" class="ghost">扫描</button>
@@ -77,6 +77,12 @@
           <button type="button" id="btnOnce" class="accent">发一帧</button>
           <button type="button" id="btnStream">开始连续</button>
           <button type="button" id="btnZero" class="ghost">全部置零</button>
+          <button type="button" id="btnOc1">清除 MIT1 过流</button>
+          <button type="button" id="btnOc2">清除 MIT2 过流</button>
+          <button type="button" id="btnOcBoth">清除两台过流</button>
+          <button type="button" id="btnSoftQuery">查询电源</button>
+          <button type="button" id="btnSoftOff">软关机</button>
+          <button type="button" id="btnSoftOn">恢复负载</button>
         </div>
         <div class="tool-group">
           <label class="field">
@@ -88,7 +94,19 @@
             <span>周期</span>
             <input id="sinePeriod" value="2.0" />
           </label>
-          <span class="hint-inline">秒 · 从当前目标滑向框值</span>
+          <span class="hint-inline">秒 · 0 到框值，停止后再开始从该相位续发</span>
+        </div>
+        <div class="tool-group">
+          <label class="field">
+            <span>触键槽</span>
+            <select id="touchIqSlot"></select>
+          </label>
+          <label class="field port">
+            <span>IQ 码值</span>
+            <input id="touchIqCounts" value="0" />
+          </label>
+          <button type="button" id="btnTouchIq">触键前馈</button>
+          <span class="hint-inline" id="touchIqHint">0x212 · 去程过最大位置 −1 mm 下发，回程过该点撤销</span>
         </div>
       </div>
       <div class="grid3" id="motorCards"></div>
@@ -99,7 +117,7 @@
     </section>
 
     <section id="tab-sp" class="panel">
-      <p class="banner">自研单点立刻转 CAN（0x21–0x25）。PID / 开环只允许当前电机。回零不要混发直线+旋转。MIT 不走本页。</p>
+      <p class="banner">自研单点立刻转 CAN。PID、版本和限流只允许当前电机。回零不要混发直线+旋转。MIT 过流清除在下行页，故障位 Bit3 仍为 1 时不会清除、也不会使能。</p>
       <div class="toolbar">
         <label class="field grow">
           <span>槽位</span>
@@ -161,17 +179,34 @@
           <button type="button" id="btnCurPid" class="accent">写入</button>
         </div>
         <div class="card">
-          <h3>开环往复</h3>
-          <div class="form-row">
-            <label class="field"><span>频率</span><input id="spinHz" value="2" /></label>
-            <span class="unit-tag">Hz</span>
-            <label class="field"><span>半行程</span><input id="spinHalf" value="1" /></label>
-            <span class="unit-tag">s</span>
+          <h3>电机版本</h3>
+          <p class="hint-inline" id="verText">只查当前这一台。直线显示版本、槽位和镜像；旋转显示 APP 与 Boot。</p>
+          <button type="button" id="btnVer" class="accent">查询版本</button>
+        </div>
+        <div class="card">
+          <h3>限流及温控</h3>
+          <div class="pid-grid">
+            <label class="field"><span>限流 A</span><input id="limA" value="1" /></label>
+            <label class="field"><span>关断 ℃</span><input id="limOff" value="85" /></label>
+            <label class="field"><span>恢复 ℃</span><input id="limRec" value="70" /></label>
+            <label class="field"><span>关断 ms</span><input id="limOffMs" value="1000" /></label>
+            <label class="field"><span>恢复 ms</span><input id="limRecMs" value="1000" /></label>
           </div>
           <div class="btn-row">
-            <button type="button" id="btnSpinOn" class="accent">开始</button>
-            <button type="button" id="btnSpinOff">停止</button>
+            <button type="button" id="btnLimRead">读取</button>
+            <button type="button" id="btnLimSave" class="accent">保存到 Flash</button>
           </div>
+          <p class="hint-inline" id="limState">只对当前槽位。限流须大于 0 且不超过 5.62653 A。与过热阈值不是同一条命令。</p>
+        </div>
+        <div class="card">
+          <h3>过热阈值</h3>
+          <div class="form-row">
+            <label class="field"><span>断电</span><input id="otOff" value="85" /></label>
+            <span class="unit-tag">℃</span>
+            <label class="field"><span>恢复</span><input id="otRec" value="70" /></label>
+            <span class="unit-tag">℃</span>
+          </div>
+          <button type="button" id="btnOt" class="accent">下发</button>
         </div>
       </div>
     </section>
@@ -220,10 +255,13 @@
         <button type="button" id="touchInfo">查询信息</button>
         <button type="button" id="touchSetMode" class="accent">设模式</button>
         <button type="button" id="touchSetFreq">设频率</button>
+        <button type="button" id="touchZero" class="accent">一键清零</button>
+        <button type="button" id="touchZeroClear">取消清零</button>
+        <span id="touchBase" class="touch-base">基准未保存</span>
       </div>
       <div class="touch-grid" id="touchGrid"></div>
     </section>
   </main>
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

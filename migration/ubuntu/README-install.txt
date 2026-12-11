@@ -8,6 +8,9 @@
    按提示自行安装缺失系统依赖后，选择一个或全部环境：
    bash migration/ubuntu/install.sh all
    # 也可以选择 track 或 play
+   track/all 会安装固定版本 TsenseIRetarget 1.1.0 Linux x86_64 动态库。
+   已有 track 环境可执行 bash migration/ubuntu/install-retarget-sdk.sh 后重启。
+   离线时在命令后附上同一版本的完整上游 SDK 目录。
 
 2. 启动（每个服务各开一个终端；Ctrl+C 停止）：
    bash migration/ubuntu/start-track.sh
@@ -54,5 +57,5 @@
   当前生产依赖无 Node engines 限制；Ubuntu 24.04 自带 Node >=18 / npm >=9
   满足运行资源安装。开发测试中的 Playwright 需要 Node >=20，未在此安装。
 - 启动器接受服务器原有参数，例如 --port 8767；track 默认使用局域网 HTTPS，电脑控制页使用本机回环地址；play 仍仅绑定本机。
-- USB 设备直接接 Ubuntu；串口权限通常由 dialout 组提供，HID/USB 按需配置
-  设备厂商 udev 规则。此包不会自动修改权限、安装驱动或启动硬件。
+- USB 设备直接接 Ubuntu。track/play 启动时若发现串口缺少读写权限，会请求 sudo，
+  配置 dialout 组、H7 udev 规则和当前串口的读写 ACL。其他 HID/USB 设备按需配置厂商规则。

@@ -30,7 +30,7 @@ const recorder = new WorkerRecorder(error => {
 });
 let directControl = false;
 const directMode = () => directControl;
-const modelLabel = () => "A3.2 with ID";
+const modelLabel = () => $("hand-model").selectedOptions[0].textContent;
 let viewer, feedbackViewer, feedbackTimer, skeleton, stream, client, session, framePipeline;
 let controlPreviewOnly = false;
 let questReceiver;
@@ -554,7 +554,7 @@ function applyFrameUpdate(frame, update) {
       mediapipe_filter_enabled: update.mediapipe_filter_enabled,
       hand_side: $("side").value, source,
       depth_source: update.depth_source || (source === "mediapipe" ? "mediapipe_world" : `${source}_metric`), timestamp_ms});
-    if (update.actuation?.model_id === "TsenseI_v3_2_withid") {
+    if (update.actuation?.model_id === $("hand-model").value) {
       recorder.record("a32_conversion", {frame_id: frameId, ...update.actuation});
     }
     const rawPose = update.retarget_joint_angles_rad;
@@ -613,9 +613,12 @@ function applyFrameUpdate(frame, update) {
     const fingerLabels = {thumb: "拇指", index: "食指", mid: "中指", ring: "无名指", pinky: "小指"};
     const fingerCorrections = Object.entries(collision?.correction_by_finger_deg || {})
       .map(([finger, degrees]) => `${fingerLabels[finger] || finger} ${degrees.toFixed(1)}°`).join("，");
+    const pathTiming = Number.isInteger(collision?.path_checks)
+      ? ` · 路径检查 ${collision.path_checks} 次${collision.search_budget_exhausted ? " · 搜索到时，采用已验证姿态" : ""}`
+      : "";
     $("collision-status").title = collision?.mode === "mink" && update.tracking
-      ? `原始间距 ${collision.raw_min_distance_mm.toFixed(2)} mm；避碰耗时 ${collision.solve_ms.toFixed(1)} ms；${collision.closest_pair.join(" ↔ ")}；${collision.status}${fingerCorrections ? `；各指修正：${fingerCorrections}` : ""}`
-      : "距离按碰撞代理计算；停止识别后可以切换模式对比。";
+      ? `原始间距 ${collision.raw_min_distance_mm.toFixed(2)} mm · 避碰耗时 ${collision.solve_ms.toFixed(1)} ms${pathTiming} · ${collision.closest_pair.join(" ↔ ")} · ${collision.status}${fingerCorrections ? ` · 各指修正 ${fingerCorrections}` : ""}`
+      : "距离按碰撞代理计算。停止识别后可以切换模式对比。";
     $("solve-ms").textContent = update.tracking
       ? update.solve_ms.toFixed(1)
       : "—";
@@ -1005,7 +1008,7 @@ $("reset-view").addEventListener("click", () => viewer?.resetView());
 $("reset-feedback-view").addEventListener("click", () => feedbackViewer?.resetView());
 document.addEventListener("visibilitychange", () => {
   diagnostics.record("visibility_change",{visibility:document.visibilityState});diagnostics.flush();
-  if (document.hidden && (active || starting || session?.model_id === "TsenseI_v3_2_withid"))
+  if (document.hidden && (active || starting || session))
     stop({ message: "页面已隐藏，识别已暂停" });
 });
 window.addEventListener("pagehide", () => {

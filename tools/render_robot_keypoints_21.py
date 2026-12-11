@@ -281,6 +281,6 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     profile = load_hand_profile(args.model)
-    solver = profile.create_retargeter(args.hand_side)
+    solver = profile.create_reference_retargeter(args.hand_side)
     result = render(args.output or profile.root / f"keypoints_{args.hand_side}.png", config=solver.config)
     print(result)

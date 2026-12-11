@@ -14,14 +14,15 @@ namespace {
  * x = b(1-C) + c S + sqrt(L²-(d-c)²) - sqrt(L²-(d-b S-c C)²)
  * x(0°)=0。90° 为该连杆行程上限。
  *
- * 1 四指 MCP；2 食/中/无名指 PIP 与拇指 MCP（F2）；
- * 3 四指 DIP 与拇指 DIP（F1）；4 小拇指 PIP。
+ * 1 大电机：食指、中指、无名指、小指 MCP。
+ * 2 中电机：四指 PIP，以及拇指 MCP。
+ * 3 小电机：四指 DIP，以及拇指 IP。
  */
 struct Link {
     double b, c, d, L, base, stroke_hi;
 };
 
-struct Joint {
+struct ActuatorMap {
     bool linear;
     double lo, hi;
     int dest;
@@ -51,16 +52,15 @@ Link make_link(double b, double c, double d, double L)
     return g;
 }
 
-const Link kLinks[5] = {
+const Link kLinks[4] = {
     {},
     make_link(5.5, 12.0, 11.0, 8.0),
     make_link(4.0, 10.190119226, 11.0, 10.2),
     make_link(2.0, 7.998645498, 8.0, 8.6),
-    make_link(2.0, 8.000119226, 8.0, 11.1),
 };
 
 // Project CAD 2026-11-16: thumb rotation 130/100 deg; finger swing +/-20 deg.
-const Joint kJoints[20] = {
+const ActuatorMap kJoints[20] = {
     {false, 0.0, 2.2689280275926285, -2, 0},
     {false, 0.0, 1.7453292519943295, -1, 0},
     {true, 0.0, 1.5707963267948966, 17, 2},
@@ -79,7 +79,7 @@ const Joint kJoints[20] = {
     {true, 0.0, 1.57, 3, 3},
     {true, 0.0, 1.57, 2, 1},
     {false, -0.3490658503988659, 0.3490658503988659, 6, 0},
-    {true, 0.0, 1.57, 1, 4},
+    {true, 0.0, 1.57, 1, 2},
     {true, 0.0, 1.57, 0, 3},
 };
 
@@ -189,12 +189,11 @@ Table make_table(const Link &g)
 
 const Table &table_of(int link)
 {
-    static const Table ts[5] = {
+    static const Table ts[4] = {
         {},
         make_table(kLinks[1]),
         make_table(kLinks[2]),
         make_table(kLinks[3]),
-        make_table(kLinks[4]),
     };
     return ts[link];
 }
@@ -268,12 +267,11 @@ Table make_inverse_table(const Link &g)
 
 const Table &inverse_table_of(int link)
 {
-    static const Table ts[5] = {
+    static const Table ts[4] = {
         {},
         make_inverse_table(kLinks[1]),
         make_inverse_table(kLinks[2]),
         make_inverse_table(kLinks[3]),
-        make_inverse_table(kLinks[4]),
     };
     return ts[link];
 }
@@ -301,7 +299,7 @@ bool anglesDegToActuator(const float angle_deg[kJointNum], float out[kJointNum])
     for (int i = 0; i < kJointNum; ++i) {
         const double deg = static_cast<double>(angle_deg[i]);
         if (!std::isfinite(deg)) return false;
-        const Joint &j = kJoints[i];
+        const ActuatorMap &j = kJoints[i];
         if (!j.linear) {
             const double q = deg * kDeg;
             if (q < j.lo - 1e-10 || q > j.hi + 1e-10) return false;
@@ -324,7 +322,7 @@ bool actuatorToAnglesDeg(const float actuator[kJointNum], float angle_deg[kJoint
     for (int i = 0; i < kJointNum; ++i) {
         const double raw = static_cast<double>(actuator[i]);
         if (!std::isfinite(raw)) return false;
-        const Joint &j = kJoints[i];
+        const ActuatorMap &j = kJoints[i];
         if (!j.linear) {
             const double q = raw * kDeg;
             if (q < j.lo - kFeedbackAngleTolRad || q > j.hi + kFeedbackAngleTolRad) return false;

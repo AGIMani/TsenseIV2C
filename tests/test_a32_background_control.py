@@ -243,3 +243,69 @@ def test_legacy_angle_recording_keeps_inline_writer(tmp_path, monkeypatch):
     finally:
         session.close()
     assert session.recorder.path.exists() and session.recorder.path.stat().st_size > 0
+
+
+def test_stop_ack_does_not_wait_for_solver_and_retires_its_result(tmp_path, monkeypatch):
+    session, _ = make_session(tmp_path, monkeypatch)
+    began, release = threading.Event(), threading.Event()
+    collected = []
+    def delayed(_):
+        began.set()
+        assert release.wait(2)
+        return dict(tracking=True, pose=dict(session.control.pose), sequence=7)
+    install_result(session, process=delayed)
+    worker = threading.Thread(target=lambda: collected.append(session.process_background({}, accept)))
+    try:
+        worker.start()
+        assert began.wait(1)
+        generation = session.control.generation
+        assert not session.command('emergency_stop', {})['armed']
+        assert session.control.generation != generation
+        assert worker.is_alive()
+        release.set()
+        worker.join(2)
+        assert collected[0]['control_skip_reason'] == 'retired_generation'
+        assert not collected[0]['control_accepted']
+        assert session.control.frame_id == -1
+    finally:
+        release.set()
+        worker.join(2)
+        session.close()
+
+
+@pytest.mark.parametrize("operation,options", [("arm", {"enabled": True}), ("home", {}), ("reset_home", {})])
+def test_stop_cancels_motion_requests_waiting_for_a_solver_lock(operation, options, tmp_path, monkeypatch):
+    session, _ = make_session(tmp_path, monkeypatch)
+    session.command("connect", {"transport": "usb"})
+    waiting = threading.Event()
+    lock = session.lock
+
+    class ObservedLock:
+        def __enter__(self):
+            waiting.set()
+            lock.acquire()
+
+        def __exit__(self, *_):
+            lock.release()
+
+    monkeypatch.setattr(session, "lock", ObservedLock())
+    errors = []
+    def request():
+        try:
+            session.command(operation, options)
+        except ValueError as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=request)
+    try:
+        with lock:
+            thread.start()
+            assert waiting.wait(1)
+            session.command("emergency_stop", {})
+        thread.join(2)
+        assert not thread.is_alive()
+        assert errors, "the request queued before stop must be rejected"
+        assert not session.control.armed
+    finally:
+        thread.join(2)
+        session.close()

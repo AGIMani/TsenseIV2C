@@ -33,7 +33,7 @@ def test_extracted_coefficients_and_provenance_match_bundled_source():
         assert actual == pytest.approx(expected, rel=0, abs=1e-15)
     assert len(extracted) == 20
     assert sum(joint.linear for joint in sdk_stroke.JOINTS) == 14
-    assert next(j for j in sdk_stroke.JOINTS if j.destination == 1).linkage.stroke_hi == pytest.approx(.011761489775595662)
+    assert next(j for j in sdk_stroke.JOINTS if j.destination == 1).linkage.stroke_hi == pytest.approx(.016939021296767194)
 
 
 @pytest.fixture(scope="module")
@@ -171,9 +171,8 @@ def test_motor_size_curves_and_all_hardware_destinations(sdk_cpp):
     self_channels = {c["index"]: c for c in hardware["channels"] if c["channel"] == "self"}
     expected = {
         1: ({2, 5, 10, 13}, 19.627778913882647),
-        2: ({4, 9, 12, 17}, 16.939021296767194),
+        2: ({1, 4, 9, 12, 17}, 16.939021296767194),
         3: ({0, 3, 8, 11, 16}, 12.437476671033064),
-        4: ({1}, 11.761489775595662),
     }
     for size, (slots, cap) in expected.items():
         indices = [i for i, j in enumerate(sdk_stroke.JOINTS) if j.loop == size]

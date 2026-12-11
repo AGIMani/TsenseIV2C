@@ -245,6 +245,8 @@ export const messages = {
   "A3.0 with ID · 20关节": "A3.0 with ID · 20 joints",
   "A3.2 · 20关节 · SDK": "A3.2 · 20 joints · SDK",
   "A3.2 with ID · 20关节 · SDK": "A3.2 with ID · 20 joints · SDK",
+  "A3.2 with ID 钢琴手": "A3.2 with ID Piano",
+  "A3.2 with ID 钢琴手 · 20关节 · SDK": "A3.2 with ID Piano · 20 joints · SDK",
   "21 自由度": "21 DOF",
   "正在载入手部模型…": "Loading hand model…",
   "左键旋转 · 中键平移 · 滚轮缩放": "Left-drag to rotate · Middle-drag to pan · Scroll to zoom",

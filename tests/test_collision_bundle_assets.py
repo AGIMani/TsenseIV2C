@@ -21,7 +21,7 @@ def test_withid_collision_references_survive_packaging_without_other_models(bund
     entries = (play_package.files() if bundle == "play"
                else track_package.files(full=bundle == "track_full"))
     manifest = {source.resolve(): relative for source, relative in entries}
-    for model_id in ("TsenseI_v3_2_withid",):
+    for model_id in A32_MODEL_IDS:
         profile = load_hand_profile(model_id)
         for side in ("left", "right"):
             urdf = profile.path("urdf", side)
@@ -33,7 +33,7 @@ def test_withid_collision_references_survive_packaging_without_other_models(bund
                 assert manifest[dependency] == "app/" + dependency.relative_to(ROOT).as_posix()
     model_root = ROOT / "assets/hands"
     packaged_models = {path.relative_to(model_root).parts[0] for path in manifest if path.is_relative_to(model_root)}
-    assert packaged_models == {"TsenseI_hand_v3_2_withid"}
+    assert packaged_models == {load_hand_profile(model).root.name for model in A32_MODEL_IDS}
     if bundle != "play":
         helper = ROOT / "online_control/online_motion_track/collision_queries.py"
         assert helper in manifest
@@ -58,12 +58,13 @@ def test_native_sdk_sources_can_configure_after_relocation(bundle, tmp_path):
                    or Path(name).suffix.lower() in {".exe", ".dll", ".lib", ".so", ".stl"}
                    for name in vendor_files)
     assert "examples/enable_and_hold.cpp" not in vendor_files
-    assert "examples/web_bridge.cpp" not in vendor_files
+    assert "examples/web_bridge.cpp" in vendor_files
     provenance = json.loads(vendor_files["sdk-source.json"].read_text(encoding="utf-8"))
     for name, source in vendor_files.items():
         assert source.is_file()
         if name in provenance["files"]:
-            assert hashlib.sha256(source.read_bytes()).hexdigest() == provenance["files"][name]
+            expected = provenance["local_modifications"]["files"].get(name, {}).get("local_sha256", provenance["files"][name])
+            assert hashlib.sha256(source.read_bytes()).hexdigest() == expected
     # Configure from only the packaged subtree to catch missing add_subdirectory
     # sources/templates and broken relative paths without recompiling a driver.
     if not shutil.which("cmake") or not shutil.which("c++"):
@@ -76,7 +77,8 @@ def test_native_sdk_sources_can_configure_after_relocation(bundle, tmp_path):
     build = tmp_path / "build"
     result = subprocess.run(
         ["cmake", "-S", str(tmp_path / "app/src/a32_driver/native_linux"), "-B", str(build),
-         "-DBUILD_TESTING=ON", f"-DA32_NATIVE_OUTPUT={tmp_path / 'artifacts'}"],
+         "-DBUILD_TESTING=ON", f"-DA32_BUILD_TRACKER={'OFF' if bundle == 'play' else 'ON'}",
+         f"-DTRACK_PYTHON={sys.executable}", f"-DA32_NATIVE_OUTPUT={tmp_path / 'artifacts'}"],
         capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
     cache = (build / "CMakeCache.txt").read_text(encoding="utf-8")

@@ -1,4 +1,5 @@
 """Exercise actual Mink constraints against both V3.2 collision models."""
+from contextlib import closing
 import json
 from pathlib import Path
 import sys
@@ -9,6 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 pytest.importorskip("mink")
+from a32_kinematics.native_retarget import SDK_ROOT
 from hand_profiles import load_hand_profile
 from online_control.online_motion_track.mink_guard import MinkCollisionGuard
 from online_control.online_motion_track.main import WebSession, Application
@@ -96,23 +98,29 @@ def test_failed_qp_holds_safe_pose_and_nonfinite_input_is_rejected():
         g.project(q)
 
 
-def test_web_records_raw_and_guarded_angles_and_keeps_corrected_history(tmp_path):
-    s = WebSession("left", True, tmp_path, collision_mode="mink")
-    solver = s.pipeline.session.retargeter
-    q = s.pipeline.session.profile.init_pose()
-    q["left_hand_ring_swing_joint"] = .695
-    q["left_hand_pinky_swing_joint"] = .005
-    world = solver.fk.compute(q).tolist()
-    try:
+def test_web_records_guarded_angles_while_unblocked_fingers_keep_tracking(tmp_path, monkeypatch):
+    world = np.loadtxt(SDK_ROOT / "examples/left_fist.xyz").tolist()
+    blocked = "left_hand_index_MCP_joint"
+    free = "left_hand_mid_PIP_joint"
+    free_outputs = []
+    with (closing(WebSession("left", True, tmp_path, collision_mode="mink")) as s,
+          closing(WebSession("left", False, tmp_path, collision_mode="off")) as reference):
+        # Hold one joint throughout the gesture to reproduce persistent contact.
+        monkeypatch.setattr(s.pipeline.mink_guard, "project", lambda target: {**target, blocked: 0.})
         for i in range(3):
-            result = s.process({"sequence": i, "timestamp_ms": 1000 + i * 50,
+            packet = {"sequence": i, "timestamp_ms": 1000 + i * 50,
                 "capture_unix_ms": 1789600000000 + i * 50,
-                "hand": {"label": "Left", "world": world, "normalized": world}})
+                "hand": {"label": "Left", "world": world, "normalized": world}}
+            result, expected = s.process(packet), reference.process(packet)
             assert result["tracking"], result["message"]
-            assert result["collision"]["mode"] == "mink"
-            np.testing.assert_allclose(solver.previous_q, [result["pose"][n] for n in solver.joint_names])
-    finally:
-        s.close()
+            assert expected["tracking"], expected["message"]
+            assert result["retarget_joint_angles_rad"] == pytest.approx(expected["retarget_joint_angles_rad"])
+            assert result["retarget_joint_angles_rad"][blocked] > .01
+            assert result["pose"][blocked] == result["mink_joint_angles_rad"][blocked] == 0.
+            assert result["actuation"]["joint_angles_rad"][blocked] == 0.
+            assert result["pose"][free] == pytest.approx(expected["pose"][free])
+            free_outputs.append(result["pose"][free])
+    assert free_outputs[-1] > free_outputs[0] + .1
     rows = [json.loads(line) for line in s.recorder.path.read_text(encoding="utf-8").splitlines()]
     assert rows[1]["collision_diagnostics"]["mode"] == "mink"
     angles = [row for row in rows if row["type"] == "joint_angles"]

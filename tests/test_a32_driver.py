@@ -525,7 +525,7 @@ def test_real_native_dll_load_and_snapshot_without_hardware():
     native = NativeHand()
     try:
         state = native.get_state()
-        assert state["sdk_version"] == "1.1.15"
+        assert state["sdk_version"] == "2.0.0"
         assert not state["connected"] and not state["streaming"]
         assert len(state["self"]) == 18 and len(state["mit"]) == 2
         assert state["telemetry_age_ms"] == -1

@@ -18,7 +18,7 @@ constexpr uint16_t kVinInvalid = 0xFFFF;
 constexpr uint16_t kInvalidU16 = 0xFFFF;
 
 constexpr float kMitPosCounts = 2097152.0f;
-/** 两路 MIT 输出轴换算都用 50:1。状态帧没有 MIT 温度。 */
+/** 两路 MIT 输出轴换算都用 50:1。0x706/0x70A 状态帧没有温度，温度在板级帧 BoardTelem。 */
 constexpr float kMitGearRatio = 50.0f;
 
 constexpr uint8_t kPwrDrv1 = 0x01;
@@ -28,8 +28,19 @@ constexpr uint8_t kCmdEnable = 1;
 constexpr uint8_t kCmdDisable = 2;
 constexpr uint8_t kCmdHome = 1;
 constexpr uint8_t kCmdHomeReset = 2;
-constexpr uint8_t kCmdSpinStart = 1;
-constexpr uint8_t kCmdSpinStop = 2;
+constexpr uint8_t kCmdCanSleep = 1;
+constexpr uint8_t kCmdCanWake = 2;
+/** FUN 0x28：0=MIT1，1=MIT2，0xFF=两台。 */
+constexpr uint8_t kMitOcAll = 0xFF;
+/** FUN 0x2D：0=查询，1=软关机，2=恢复 12V 负载。 */
+constexpr uint8_t kSoftPowerQuery = 0;
+constexpr uint8_t kSoftPowerOff = 1;
+constexpr uint8_t kSoftPowerOn = 2;
+/** FUN 0x2A：0=读取，1=保存。 */
+constexpr uint8_t kLimOpRead = 0;
+constexpr uint8_t kLimOpSave = 1;
+/** 位置环限流上限，A。须大于 0 且不超过该值。 */
+constexpr float kLimCurrentMaxA = 5.62653f;
 constexpr uint8_t kBusAll = 0xFF;
 constexpr uint8_t kNodeAll = 0xFF;
 constexpr uint8_t kTouchSrcAll = 0xFF;
@@ -43,13 +54,13 @@ constexpr uint8_t kTouchCmdCombined = 0x22;
 constexpr uint8_t kTouchCmdMulti = 0x25;
 
 /**
- * USB 槽位行程钳位，等于各连杆在 90° 的行程。
- * DIP / 拇指 DIP（F1）0–12.437477 mm，小拇指 PIP 0–11.761490 mm，
- * PIP / 拇指 MCP（F2）0–16.939022 mm，四指 MCP 0–19.627779 mm。
+ * USB 槽位行程钳位，等于各连杆在 90° 的 float32 行程。
+ * 小电机（四指 DIP、拇指 IP）0–12.437477 mm，
+ * 中电机（四指 PIP、拇指 MCP）0–16.939022 mm，
+ * 大电机（四指 MCP）0–19.627779 mm。
  */
 constexpr float kLinearPosMinMm = 0.f;
 constexpr float kDipPosMaxMm = 12.437477f;
-constexpr float kPinkyPipPosMaxMm = 11.761490f;
 constexpr float kPipPosMaxMm = 16.939022f;
 constexpr float kMcpPosMaxMm = 19.627779f;
 constexpr float kRotaryPosMinDeg = -20.f;
@@ -96,7 +107,7 @@ inline const char *errMessage(Err e) noexcept {
     case Err::NoPort: return "no H7 USB CDC port";
     case Err::FwTimeout: return "firmware version query timed out (upgrade H7 APP)";
     case Err::FwIncompatible: return "firmware protocol incompatible";
-    case Err::NoEth: return "no TCP 5001 listener on this subnet (H7 address is DHCP)";
+    case Err::NoEth: return "no TCP listener on the requested port in the scanned IPv4 subnets";
     case Err::CallbackFailed: return "user callback threw an exception";
     }
     return "error";
@@ -115,6 +126,16 @@ struct IqSeekCounts {
     explicit IqSeekCounts(float c) : counts(c) {}
 };
 
+/**
+ * 自研电机触键 IQ 前馈，CAN 0x212。不是皮肤触觉。
+ * touched 只能是 0 或 1。iq_counts 是有符号码值，不是安培。
+ * touched 为 0 时电机忽略 iq_counts 并撤销前馈。
+ */
+struct TouchIqFeed {
+    uint8_t touched = 0;
+    int32_t iq_counts = 0;
+};
+
 struct FwInfo {
     bool valid = false;
     uint8_t proto_major = 0;
@@ -125,6 +146,57 @@ struct FwInfo {
     uint8_t app_build = 0;
     /** FUN 0x01 应答 byte6。旧固件该字节为 0，与未设置相同。 */
     HandSide hand_side = HandSide::Unset;
+    /** FUN 0x01 应答 byte7 bit0。0=指尖侧摆+外置 MIT，1=绝对位置自研旋转。 */
+    bool rot_abs = false;
+};
+
+/**
+ * FUN 0x29 应答。valid 表示这一次查询已经收到匹配的 12 字节。
+ * 直线：version 为 0xAABBCCDD，即 vAA.BB.CC.DD。image 0=APP，1=BootLoader。
+ * bank 0=A，1=B，0xFF=未知。
+ * 旋转：image 0=BootLoader，1=APP。version 是 APP 版本，boot_version 是 BootLoader 版本。
+ */
+struct MotorVersion {
+    bool valid = false;
+    bool rotary = false;
+    uint8_t bus = 0;
+    uint8_t node = 0;
+    uint8_t image = 0;
+    uint8_t bank = 0xFF;
+    uint32_t version = 0;
+    uint32_t boot_version = 0;
+};
+
+/**
+ * FUN 0x2A 应答。valid 表示已经收到匹配的 28 字节。
+ * status：0 成功，1 无效参数，2 Flash 错误，3 节点无效。
+ * 状态非 0 时，五个参数仍是电机当前值。
+ * source：0 默认，1 Flash。version 是参数格式版本，正常为 2。
+ */
+struct CurrentLimit {
+    bool valid = false;
+    uint8_t bus = 0;
+    uint8_t node = 0;
+    uint8_t op = 0;
+    uint8_t status = 0;
+    uint8_t count = 0;
+    uint8_t source = 0;
+    uint8_t version = 0;
+    float limit_a = 0.f;
+    float power_off_c = 0.f;
+    float recover_c = 0.f;
+    uint32_t off_ms = 0;
+    uint32_t recover_ms = 0;
+};
+
+/**
+ * FUN 0x2D 应答。status：0 完成，1 命令非法，2 电机升级忙，3 开关机还没做完。
+ * state：0 负载开，1 已软关机。
+ */
+struct SoftPower {
+    bool valid = false;
+    uint8_t status = 0;
+    uint8_t state = 0;
 };
 
 inline bool fwCompatible(const FwInfo &fw) {
@@ -138,7 +210,8 @@ constexpr uint32_t kSelfOnlineMaskAll = (1u << kSelfMotorNum) - 1u;
  * USB slots:
  *   #00–#05 CAN1 node 1–6 linear mm; #06–#07 CAN1 node 7–8 rotary deg
  *   #08–#13 CAN2 node 1–6 linear mm; #14–#15 CAN2 node 7–8 rotary deg
- *   #16–#17 CAN3 USB node 1–2 linear mm (#17 on CAN is node 5 / 0x305)
+ *   #16–#17 CAN3 USB node 1–2 linear mm.
+ *   #17 is commanded as USB node 2. A reply motor_id of 2 or 5 (0x305) is the same slot.
  */
 inline bool slotIsRotary(int slot) {
     return slot == 6 || slot == 7 || slot == 14 || slot == 15;
@@ -160,7 +233,6 @@ inline bool slotIsMcp(int slot) {
 }
 
 inline float linearPosMaxMm(int slot) {
-    if (slot == 1) return kPinkyPipPosMaxMm;
     if (slotIsDip(slot)) return kDipPosMaxMm;
     if (slot == 17 || slotIsPip(slot)) return kPipPosMaxMm;
     return kMcpPosMaxMm;
@@ -308,6 +380,14 @@ struct BoardTelem {
     int16_t ntc_c_centi = kTempInvalid;
     int16_t ntc_b_centi = kTempInvalid;
     uint16_t vin24_mV = kVinInvalid;
+    /** H7 内核温度，℃×100。旧固件 8 字节帧没有该字段，保持无效。 */
+    int16_t mcu_centi = kTempInvalid;
+    /**
+     * MIT1 / MIT2 寄存器温度，℃×100。对应 setMit 下标 0 / 1。
+     * 0x7FFF 表示无效或超过 1 s。短于 14 字节的旧帧没有这两项，保持无效。
+     */
+    int16_t mit1_centi = kTempInvalid;
+    int16_t mit2_centi = kTempInvalid;
 };
 
 struct TouchPart {
@@ -327,6 +407,8 @@ struct TouchSlot {
     uint16_t seq = 0;
     uint8_t ack = 0;
     uint8_t ack_cmd = 0;
+    /** 0 ADC，1 法向力，2 法向+切向。多部位取 0x25 的 mode，单部位由命令决定。 */
+    uint8_t mode = 0;
     TouchKind kind = TouchKind::None;
     std::array<TouchPart, 3> parts{};
 };

@@ -1,4 +1,4 @@
-"""SDK 1.1.15 bounds shared by planning and hardware-map generation.
+"""SDK 2.0.0 bounds shared by planning and hardware-map generation.
 
 Linear caps are the calibrated motor-size curves evaluated at each CAD joint
 limit: 90 degrees for the thumb and 1.57 radians for the four fingers.

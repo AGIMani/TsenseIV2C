@@ -20,7 +20,7 @@ TIPS = np.array([4, 8, 12, 16, 20])
 
 
 def solver_for(model="TsenseI_v3_2", side="left", **options):
-    prototype = load_hand_profile(model).create_retargeter(side)
+    prototype = load_hand_profile(model).create_reference_retargeter(side)
     return TopoRetargeter(replace(prototype.config, **options))
 
 

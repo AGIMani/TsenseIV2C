@@ -27,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE / "app" if (HERE / "app" / "src").is_dir() else HERE.parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
+from hand_profiles import A32_MODEL_IDS, PROFILE_PATHS
 from online_control.shared.version import downlink_version
 from utils.control_clock import precise_control_timer
 from utils.control_log_catalog import control_log_catalog, control_log_file, set_control_log_parent
@@ -178,18 +179,25 @@ class Bridge:
         if action == "ports":
             return []
         if action == "model":
-            if body.get("model_id") != "TsenseI_v3_2_withid":
-                raise ValueError("仅支持 A3.2 with ID")
-            return True
-        if action == "widget" and body.get("id") == self.a32.generation + ":handSide":
+            model_id = body.get("model_id")
+            if model_id not in A32_MODEL_IDS:
+                raise ValueError("仅支持已安装的 A3.2 手型")
+            if model_id == self.a32.model_id:
+                return True
+            if self.a32.connected:
+                raise ValueError("请先断开 SDK 再切换手型")
+            side = self.a32.side
+        elif action == "widget" and body.get("id") == self.a32.generation + ":handSide":
             if self.a32.connected or type(body.get("value")) is not int or body["value"] not in (0, 1):
                 raise ValueError("请断开 SDK 后选择有效手别")
-            from a32_session import A32Session
-            replacement = A32Session(self.data_dir, ("left", "right")[body["value"]], model_id=self.a32.model_id)
-            self.a32.close()
-            self.a32 = replacement
-            return True
-        return self.a32.dispatch(action, body)
+            model_id, side = self.a32.model_id, ("left", "right")[body["value"]]
+        else:
+            return self.a32.dispatch(action, body)
+        from a32_session import A32Session
+        replacement = A32Session(self.data_dir, side, model_id=model_id)
+        self.a32.close()
+        self.a32 = replacement
+        return True
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -295,7 +303,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/download":
                 payload = self.server.bridge.call("export", client="")
                 data = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-                model_prefix = payload.get("_model_id", "") + "_" if payload.get("_model_id") == "TsenseI_v3_2_withid" else ""
+                model_prefix = payload.get("_model_id", "") + "_" if payload.get("_model_id") in A32_MODEL_IDS else ""
                 return self.reply(200, data, filename=f"motions_{model_prefix}{payload['_hand_side']}.json")
             if path == "/api/a32-log":
                 data, mime, name = self.server.bridge.call("recording_download", client=self.client_key(), trusted_local=self.local_sdk_request())
@@ -314,7 +322,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("无效路径")
             elif path.startswith("/assets/"):
                 target = (ROOT / path.lstrip("/")).resolve()
-                if not target.is_relative_to(ROOT / "assets/hands/TsenseI_hand_v3_2_withid") or target.suffix.lower() not in (".urdf", ".stl"):
+                if target.suffix.lower() not in (".urdf", ".stl") or not any(
+                        target.is_relative_to(path.parent) for path in PROFILE_PATHS.values()):
                     raise ValueError("无效模型路径")
             else:
                 return self.reply(404, {"error": "Not found"})
@@ -398,8 +407,9 @@ def main():
     if args.check:
         try:
             from a32_session import A32Session
-            for side in ("left", "right"):
-                check_session = A32Session(data_dir, side, model_id="TsenseI_v3_2_withid", start=False)
+            from itertools import product
+            for model, side in product(A32_MODEL_IDS, ("left", "right")):
+                check_session = A32Session(data_dir, side, model_id=model, start=False)
                 try:
                     state = check_session.snapshot()
                     check_session.validate_pose(check_session.pose)

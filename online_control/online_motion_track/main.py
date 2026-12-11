@@ -32,7 +32,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "src/tracking"), str(ROOT / "tools")]
-from hand_profiles import load_hand_profile
+from hand_profiles import A32_MODEL_IDS as MODEL_IDS, PIANO_MODEL_ID, PROFILE_PATHS, load_hand_profile
 from wuji_mediapipe import _OneEuroLandmarkFilter
 from online_control.online_motion_track.landmark_filter import A32LandmarkFilter
 from online_control.online_motion_track.webxr_input import WebXRInputRelay
@@ -59,8 +59,7 @@ def origin(element):
 
 
 MODEL_ID = "TsenseI_v3_2_withid"
-MODEL_IDS = (MODEL_ID,)
-ASSET_PREFIXES = {MODEL_ID: "/assets-v3-2-withid/"}
+ASSET_PREFIXES = {MODEL_ID: "/assets-v3-2-withid/", PIANO_MODEL_ID: "/assets-v3-2-withid-piano/"}
 
 
 def model_description(side, model_id=MODEL_ID):
@@ -120,7 +119,7 @@ class WebSession:
         self.input_source = input_source
         self.mediapipe_filter_enabled = True
         self.direct_mode = False
-        if model_id != MODEL_ID:
+        if model_id not in MODEL_IDS:
             raise ValueError("Unsupported preview model")
         self.model_id = model_id
         if side not in ("left", "right"):
@@ -129,7 +128,7 @@ class WebSession:
             raise ValueError("A3.2 碰撞模式不可用，请检查依赖与模型资源")
         if collision_mode == "mink" and not mink_available(model_id):
             raise ValueError("Mink 未安装或缺少模型，请安装 requirements-full.txt")
-        self.pipeline = MediaPipeHandPipeline(side, collision_mode, model_id=model_id, retarget_options={"kinematics_backend": "numpy"})
+        self.pipeline = MediaPipeHandPipeline(side, collision_mode, model_id=model_id)
         self.lock = threading.Lock()
         self.closed = False
         self.last_seen = time.monotonic()
@@ -142,7 +141,7 @@ class WebSession:
             camera_source={"webxr": "quest3-webxr", "wuji_glove": "wuji-glove", "manus_glove": "manus-glove", "leapmotion": "leap-motion-2", "realsense_rgbd": "realsense-rgbd"}.get(input_source, "browser-webcam"),
             smoothing=input_source == "mediapipe", input_source=input_source) if recording else None
 
-    def process(self, packet, *, touch_client=True):
+    def process(self, packet, *, touch_client=True, angle_frame_sink=None):
         with self.lock:
             if self.closed:
                 raise ValueError("会话已停止，请重新开始")
@@ -208,8 +207,10 @@ class WebSession:
                 self.filter.reset()
                 self.normalized_filter.reset()
             result = self.pipeline.process(observation)
-            if self.recorder:
-                self.recorder.record_frame(sequence, observation, result,
+            if angle_frame_sink is None and self.recorder:
+                angle_frame_sink = self.recorder.record_frame
+            if angle_frame_sink is not None:
+                angle_frame_sink(sequence, observation, result,
                     capture_timestamp_ns=capture_ns, camera_size=camera_size, input_source=input_source,
                     mediapipe_filter_enabled=input_source == "mediapipe" and filter_enabled,
                     source_metadata=packet.get("source_metadata"), raw_webxr=packet.get("raw_webxr"))
@@ -246,8 +247,13 @@ class WebSession:
         with self.lock:
             if not self.closed:
                 self.closed = True
-                if self.recorder:
-                    self.recorder.close(reason="web_session_stopped")
+                try:
+                    if self.recorder:
+                        self.recorder.close(reason="web_session_stopped")
+                finally:
+                    close = getattr(self.pipeline.session.retargeter, "close", None)
+                    if close:
+                        close()
 
 
 def mink_available(model_id=MODEL_ID):
@@ -321,7 +327,7 @@ class Application:
             previous.cancel()
         if session.input_source == 'manus_glove' and not self.manus.supports_background:
             return False
-        if session.model_id == MODEL_ID and hasattr(session, 'control'):
+        if hasattr(session, 'control'):
             if session.input_source != 'wuji_glove' or self.wuji.supports_background:
                 self.metric_workers[token] = SourceWorker(token, session, relay, session.input_source)
                 return True
@@ -858,17 +864,25 @@ class Application:
 
     def a32_command(self, data):
         token, action = data["session"], data.get("action", "status")
+        if self.public:
+            raise ValueError("A3.2 控制需在连接设备的本地服务运行")
+        session = self.get(token)
+        if not hasattr(session, "control"):
+            raise ValueError("A3.2 SDK 控制会话不可用")
+        worker = self.metric_workers.get(token)
+        if worker:
+            worker.touch_client()
+        if action in ("status", "tracking_start"):
+            return session.command(action, data)
+        # Only ownership transfers need the registry lock. A stop can revoke
+        # the generation while an arm is seeding or a home batch is in flight.
+        if action not in ("connect", "disconnect"):
+            if self.hardware_owner != token:
+                raise ValueError("请先在当前页面连接 A3.2")
+            return session.command(action, data)
         with self.hardware_lock:
-            if self.public:
-                raise ValueError("A3.2 控制需在连接设备的本地服务运行")
-            session = self.get(token)
-            if session.model_id != MODEL_ID or not hasattr(session, "control"):
-                raise ValueError("A3.2 SDK 控制会话不可用")
-            worker = self.metric_workers.get(token)
-            if worker:
-                worker.touch_client()
-            if action in ("status", "tracking_start"):
-                return session.command(action, data)
+            if self.get(token) is not session:
+                raise ValueError("会话已停止")
             if action == "connect":
                 if self.hardware_owner not in (None, token):
                     raise ValueError("下位机已由另一个页面控制，请先断开")
@@ -877,12 +891,10 @@ class Application:
                 return response
             if self.hardware_owner != token:
                 raise ValueError("请先在当前页面连接 A3.2")
-            if action == "disconnect":
-                try:
-                    return session.command(action, data)
-                finally:
-                    self.hardware_owner = None
-            return session.command(action, data)
+            try:
+                return session.command(action, data)
+            finally:
+                self.hardware_owner = None
 
     def expire(self):
         with self.lock:
@@ -1027,7 +1039,7 @@ class Handler(BaseHTTPRequestHandler):
                             "control_chain_revision": "a32-withid",
                             "downlink_sha256": downlink_version(),
                             "a32_control_available": a32_control_available() and not self.application.public,
-                            "a32_collision_modes": {MODEL_ID: a32_collision_modes()},
+                            "a32_collision_modes": {model: a32_collision_modes(model) for model in MODEL_IDS},
                             "mink_available": self.application.mink_available,
                             "collision_mode": self.application.collision_mode,
                             "models": list(MODEL_IDS),
@@ -1036,7 +1048,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         mappings = {
             "/shared/": ROOT / "online_control/shared",
-            "/assets-v3-2-withid/": ROOT / "assets/hands/TsenseI_hand_v3_2_withid",
+            **{prefix: PROFILE_PATHS[model].parent for model, prefix in ASSET_PREFIXES.items()},
             "/vendor/three/": HERE / "node_modules/three",
             "/vendor/mediapipe/": HERE / "node_modules/@mediapipe/tasks-vision",
             "/": HERE / "static",
@@ -1381,7 +1393,7 @@ def main():
     parser.add_argument("--allowed-host", action="append", default=[])
     parser.add_argument("--max-sessions", type=int, default=4)
     parser.add_argument("--collision-mode", choices=("off", "mink"), default="off")
-    parser.add_argument("--check", action="store_true", help="Validate A3.2 with ID assets and left/right analytic solvers; exit")
+    parser.add_argument("--check", action="store_true", help="Validate A3.2 with ID assets and the left/right TsenseIRetarget SDK; exit")
     args = parser.parse_args()
     try:
         wuji_config = resolve_wuji_config(args.wuji_url, source=args.wuji_source,
@@ -1401,13 +1413,12 @@ def main():
     if args.public and not args.allowed_host:
         parser.error("公网模式必须配置 --allowed-host，例如 hand.example.com")
     if args.check:
-        for model_id, side in ((MODEL_ID, side) for side in ("left", "right")):
+        from itertools import product
+        for model_id, side in product(MODEL_IDS, ("left", "right")):
             model_description(side, model_id)
             checked = WebSession(side, recording=False, model_id=model_id,
                                  collision_mode=args.collision_mode)
             solver = checked.pipeline.session.retargeter
-            if solver._analytic_kinematics is None:
-                raise RuntimeError("解析雅可比初始化失败：" + str(solver._analytic_kinematics_error))
             result = solver.retarget(solver.fk.compute(), include_artifacts=False)
             if not result.success or len(result.joint_values) != 20:
                 raise RuntimeError("Solver validation failed")
@@ -1415,7 +1426,7 @@ def main():
                 checked.pipeline.mink_guard.project(result.joint_values)
                 print(side, checked.pipeline.mink_guard.diagnostics)
             checked.close()
-        print("CHECK OK: A3.2 with ID assets, left/right analytic retarget; no camera/GPU server dependency", flush=True)
+        print(f"CHECK OK: left/right retarget for {', '.join(MODEL_IDS)}", flush=True)
         return
     try:
         server = make_server(args.port, args.log_dir, public=args.public,

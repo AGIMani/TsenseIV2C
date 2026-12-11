@@ -1,6 +1,7 @@
 // Linux version-2 C ABI adapter using the bundled A3 SDK protocol source.
 // Native POSIX transport; no automatic enable, disable or motion.
 #include "protocol.hpp"
+#include "a32_native.hpp"
 #include "a3/Stroke.h"
 #include "a3/Types.h"
 #include "a3/Version.h"
@@ -15,6 +16,8 @@
 #include <fstream>
 #include <iomanip>
 #include <mutex>
+#include <memory>
+#include <cstddef>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -24,6 +27,8 @@
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/file.h>
+#include <sys/un.h>
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
@@ -56,30 +61,45 @@ static int copyText(const std::string& text, char* out, int capacity) {
     if (out && capacity>=required) std::memcpy(out,text.c_str(),static_cast<size_t>(required));
     return required;
 }
-struct ControlState { int32_t connected, telemetryAgeMs, homingMask, mitFaultMask; };
-struct SendTiming { int64_t sequence, startedNs, finishedNs; double intervalMs, durationMs; };
-
-struct Context {
-    // ABI calls serialize against each other; RX only owns stateMutex. The descriptor
-    // stays open until RX is joined, including after unexpected link loss.
-    std::mutex apiMutex, stateMutex;
-    std::atomic<bool> stop{true};
-    std::thread receiver;
-    int fd{-1};
-    bool tcp{}, serialExclusive{}, connected{}, transportLive{}, targetsSet{};
+// All snapshot members are protected by Context::stateMutex. The observer
+// copies them once, then releases the RX/TX lock before formatting JSON.
+struct PublishedState {
+    bool connected{};
     std::string link, error, failedOperation, disconnectReason;
     int errorCode{}, disconnectCode{};
     uint64_t disconnectCount{}, rxOk{}, sendAttempts{}, sendSuccesses{}, sendFailures{};
     uint64_t intervalsBelow1{}, intervalsAbove4{};
     int64_t receivedAt{}, disconnectedAt{}, disconnectedUnix{}, lastSendUnix{};
-    int64_t lastSendStart{}, lastSendEnd{}, previousRx{};
     double lastDuration{}, maxDuration{}, lastInterval{-1}, rxHz{}, txHz{};
-    uint8_t commandSequence{};
     std::array<float,18> targetSelf{};
     std::array<float,2> targetMit{};
     a32wire::Firmware firmware;
     a32wire::Hand hand;
     a32wire::Board board;
+};
+struct Context : PublishedState {
+    std::mutex apiMutex, stateMutex;
+    std::atomic<bool> stop{true};
+    // One coherent, lock-free status word for the control clock. Native
+    // monotonic milliseconds occupy the upper 43 bits (over 278 years).
+    std::atomic<uint64_t> safetyWord{0};
+    static_assert(std::atomic<uint64_t>::is_always_lock_free);
+    void publishSafety() {
+        uint64_t word=(static_cast<uint64_t>(receivedAt)<<21) | (connected?1U:0U);
+        for (size_t i=0;i<hand.self.size();++i)
+            if (hand.self[i].online && (hand.self[i].homing==1 || hand.self[i].homing==4))
+                word|=uint64_t{1}<<(1+i);
+        for (size_t i=0;i<hand.mit.size();++i)
+            if (hand.mit[i].online && (hand.mit[i].fault || hand.mit[i].state==5))
+                word|=uint64_t{1}<<(19+i);
+        safetyWord.store(word);
+    }
+    std::thread receiver;
+    int fd{-1}, tcpClaim{-1};
+    bool tcp{}, serialExclusive{}, transportLive{}, targetsSet{};
+    int64_t lastSendStart{}, lastSendEnd{}, previousRx{};
+    uint8_t commandSequence{};
+    std::chrono::milliseconds motionWriteTimeout{250};
     ~Context() { cleanup(); }
 
     void cleanup() noexcept {
@@ -89,10 +109,12 @@ struct Context {
             if (serialExclusive) ::ioctl(fd,TIOCNXCL);
             ::close(fd); fd=-1;
         }
+        if (tcpClaim>=0) { ::close(tcpClaim); tcpClaim=-1; }
         serialExclusive=false;
         std::lock_guard<std::mutex> lock(stateMutex);
         connected=false; transportLive=false; receivedAt=0; targetsSet=false;
         hand={}; board={}; firmware={}; rxHz=txHz=0;
+        publishSafety();
     }
     void lost(int code, const std::string& reason) {
         stop.store(true);
@@ -104,6 +126,7 @@ struct Context {
             disconnectReason=error=reason;
             for (auto& item: hand.self) item.online=false;
             for (auto& item: hand.mit) item.online=false;
+            publishSafety();
         }
     }
     void receive() noexcept {
@@ -128,21 +151,32 @@ struct Context {
                     pending.insert(pending.end(),chunk,chunk+count);
                     uint8_t fun{}; a32wire::Bytes payload;
                     while (a32wire::pop(pending,fun,payload)) {
-                        std::lock_guard<std::mutex> lock(stateMutex);
                         if (fun==1) {
                             a32wire::Firmware decoded;
-                            if (a32wire::parse_firmware(payload,decoded)) firmware=decoded;
+                            if (a32wire::parse_firmware(payload,decoded)) {
+                                std::lock_guard<std::mutex> lock(stateMutex);
+                                if (firmware.rot_abs != decoded.rot_abs) {
+                                    hand.mit={};
+                                    publishSafety();
+                                }
+                                firmware=decoded;
+                            }
                         } else if (fun==2) {
                             a32wire::Hand decoded;
-                            if (a32wire::parse_hand(payload,decoded)) {
+                            if (a32wire::parse_hand(payload,firmware,decoded)) {
+                                std::lock_guard<std::mutex> lock(stateMutex);
                                 hand=decoded; receivedAt=nowMs(); ++rxOk;
+                                publishSafety();
                                 const auto stamp=nowNs();
                                 if (previousRx && stamp>previousRx) rxHz=1e9/static_cast<double>(stamp-previousRx);
                                 previousRx=stamp;
                             }
                         } else if (fun==3) {
                             a32wire::Board decoded;
-                            if (a32wire::parse_board(payload,decoded)) board=decoded;
+                            if (a32wire::parse_board(payload,decoded)) {
+                                std::lock_guard<std::mutex> lock(stateMutex);
+                                board=decoded;
+                            }
                         }
                     }
                     if (pending.size()>8192) pending.erase(pending.begin(),pending.end()-1);
@@ -154,16 +188,16 @@ struct Context {
           catch (const std::exception& failure) { if (!stop.load()) lost(7,failure.what()); }
           catch (...) { if (!stop.load()) lost(7,"unknown receive failure"); }
     }
-    void writeAll(const a32wire::Bytes& bytes, bool connecting=false) {
+    void writeAll(const a32wire::Bytes& bytes, bool connecting=false, std::chrono::milliseconds timeout=250ms) {
         { std::lock_guard<std::mutex> lock(stateMutex);
           if (!transportLive || (!connecting && !connected)) throw Failure(1,"not connected"); }
-        const auto deadline=Clock::now()+250ms;
+        const auto deadline=Clock::now()+timeout;
         size_t offset=0;
         try {
             while (offset<bytes.size()) {
                 if (stop.load()) throw Failure(2,"connection lost during send");
                 const auto left=std::chrono::duration_cast<std::chrono::milliseconds>(deadline-Clock::now()).count();
-                if (left<=0) throw Failure(3,"send timed out (250 ms)");
+                if (left<=0) throw Failure(3,"send timed out ("+std::to_string(timeout.count())+" ms)");
                 pollfd wait{fd,POLLOUT,0};
                 int result=::poll(&wait,1,static_cast<int>(left));
                 if (result<0) { if (errno==EINTR) continue; throw Failure(7,ioError("send poll")); }
@@ -190,12 +224,12 @@ struct Context {
             receiver=std::thread([this] { receive(); });
             // Version information is optional metadata. Some deployed firmware
             // does not answer this query; neither its absence nor its version
-            // gates transport connection. Telemetry and commands retain their
-            // existing frame validation and connection-loss handling.
+            // gates transport connection. External axis encoding uses the reply.
             writeAll(a32wire::host_info(),true);
             std::lock_guard<std::mutex> lock(stateMutex);
             if (!transportLive) throw Failure(errorCode,error.empty()?"connection lost during connect":error);
             connected=true;
+            publishSafety();
         } catch (...) { cleanup(); throw; }
     }
     void setTargets(const float* self, const float* mit) {
@@ -220,7 +254,11 @@ struct Context {
         a32wire::Bytes bytes;
         { std::lock_guard<std::mutex> lock(stateMutex);
           if (!targetsSet) throw Failure(6,"set explicit targets before sending; connect does not initialize motion");
-          bytes=a32wire::targets(commandSequence++,targetSelf,targetMit); }
+          if (!firmware.valid && (targetMit[0]!=0.f || targetMit[1]!=0.f)) {
+              targetsSet=false;
+              throw Failure(6,"awaiting firmware rotary mode before sending a nonzero external position");
+          }
+          bytes=a32wire::targets(commandSequence++,targetSelf,targetMit,firmware.rot_abs); }
         const auto started=nowNs();
         { std::lock_guard<std::mutex> lock(stateMutex);
           ++sendAttempts; lastSendUnix=unixMs();
@@ -236,7 +274,7 @@ struct Context {
             maxDuration=std::max(maxDuration,lastDuration);
             if (timing) *timing={static_cast<int64_t>(sendAttempts),started,lastSendEnd,lastInterval,lastDuration};
         };
-        try { writeAll(bytes); finish(true); } catch (...) { finish(false); throw; }
+        try { writeAll(bytes,false,motionWriteTimeout); finish(true); } catch (...) { finish(false); throw; }
     }
 };
 
@@ -280,6 +318,11 @@ static void connectSerial(Context* c, const std::string& path) {
     c->fd=::open(path.c_str(),O_RDWR|O_NOCTTY|O_NONBLOCK|O_CLOEXEC);
     if (c->fd<0) throw Failure(7,ioError("open serial port"));
     try {
+        // TIOCEXCL prevents future opens but cannot choose between two
+        // descriptors opened concurrently. flock serializes those contenders
+        // before either may change the tty's global exclusive-mode flag.
+        if (::flock(c->fd,LOCK_EX|LOCK_NB)<0)
+            throw Failure(7,ioError("claim serial device lock"));
         if (::ioctl(c->fd,TIOCEXCL)<0) throw Failure(7,ioError("claim serial port exclusively"));
         c->serialExclusive=true;
         termios options{};
@@ -294,6 +337,33 @@ static void connectSerial(Context* c, const std::string& path) {
         c->startConnection("USB:"+path,false);
     } catch (...) { c->cleanup(); throw; }
 }
+// Claim the numeric address before connecting. A fresh TCP handshake itself
+// may displace a live client on some firmware. The abstract Unix address is
+// automatically released on process death; the same adapter is used by play.
+static int claimTcpEndpoint(const addrinfo& endpoint) {
+    char host[NI_MAXHOST]{}, service[NI_MAXSERV]{};
+    if (::getnameinfo(endpoint.ai_addr,endpoint.ai_addrlen,host,sizeof(host),service,sizeof(service),
+                      NI_NUMERICHOST|NI_NUMERICSERV)!=0)
+        throw Failure(7,"could not resolve numeric A3.2 endpoint");
+    std::string ip(host);
+    if (ip.rfind("::ffff:",0)==0) ip.erase(0,7);
+    const std::string key="tsense-a32-h7:"+ip+":"+service;
+    sockaddr_un name{};
+    name.sun_family=AF_UNIX;
+    if (key.size()+1>sizeof(name.sun_path))
+        throw Failure(7,"A3.2 TCP ownership key is too long");
+    std::memcpy(name.sun_path+1,key.data(),key.size());
+    const int claim=::socket(AF_UNIX,SOCK_DGRAM|SOCK_CLOEXEC,0);
+    if (claim<0) throw Failure(7,ioError("open A3.2 ownership socket"));
+    const auto size=static_cast<socklen_t>(offsetof(sockaddr_un,sun_path)+1+key.size());
+    if (::bind(claim,reinterpret_cast<const sockaddr*>(&name),size)<0) {
+        const auto reason=errno==EADDRINUSE ? "A3.2 TCP endpoint already owned locally: "+ip+":"+service
+                                            : ioError("claim A3.2 TCP endpoint");
+        ::close(claim);
+        throw Failure(7,reason);
+    }
+    return claim;
+}
 static void connectTcp(Context* c, const char* host, unsigned short port) {
     if (!host || !*host || !port) throw Failure(6,"TCP host and nonzero port required");
     c->cleanup();
@@ -302,12 +372,14 @@ static void connectTcp(Context* c, const char* host, unsigned short port) {
     const std::string service=std::to_string(port);
     const int lookup=::getaddrinfo(host,service.c_str(),&hints,&addresses);
     if (lookup) throw Failure(7,std::string("resolve TCP host: ")+::gai_strerror(lookup));
+    const std::unique_ptr<addrinfo,decltype(&::freeaddrinfo)> resolved(addresses,::freeaddrinfo);
     const auto deadline=Clock::now()+1500ms;
     for (auto* item=addresses;item;item=item->ai_next) {
         const auto remaining=std::chrono::duration_cast<std::chrono::milliseconds>(deadline-Clock::now()).count();
         if (remaining<=0) break;
+        const int claim=claimTcpEndpoint(*item);
         const int candidate=::socket(item->ai_family,item->ai_socktype|SOCK_NONBLOCK|SOCK_CLOEXEC,item->ai_protocol);
-        if (candidate<0) continue;
+        if (candidate<0) { ::close(claim); continue; }
         bool ok=::connect(candidate,item->ai_addr,item->ai_addrlen)==0;
         if (!ok && errno==EINPROGRESS) {
             pollfd wait{candidate,POLLOUT,0};
@@ -317,10 +389,10 @@ static void connectTcp(Context* c, const char* host, unsigned short port) {
             int socketError{}; socklen_t len=sizeof(socketError);
             ok=result>0 && ::getsockopt(candidate,SOL_SOCKET,SO_ERROR,&socketError,&len)==0 && socketError==0;
         }
-        if (ok) { c->fd=candidate; break; }
+        if (ok) { c->fd=candidate; c->tcpClaim=claim; break; }
         ::close(candidate);
+        ::close(claim);
     }
-    ::freeaddrinfo(addresses);
     if (c->fd<0) throw Failure(7,"TCP connect failed or timed out (1500 ms)");
     const int yes=1;
     ::setsockopt(c->fd,IPPROTO_TCP,TCP_NODELAY,&yes,sizeof(yes));
@@ -364,6 +436,12 @@ API int a32_send_targets(Context* c,const float* self,const float* mit,SendTimin
         c->sendOnce(timing);
     });
 }
+API int a32_set_motion_timeout(Context* c, int ms) noexcept {
+    return invoke(c,"set_motion_timeout",[&] {
+        if (ms < 1 || ms > 250) throw Failure(6,"invalid motion write timeout");
+        c->motionWriteTimeout=std::chrono::milliseconds(ms);
+    });
+}
 API int a32_enable_all(Context* c,int enabled) noexcept {
     return invoke(c,"enable_all",[&] {
         if (enabled) c->writeAll(a32wire::enable());
@@ -387,33 +465,37 @@ API int a32_stop_sending(Context* c) noexcept { return invoke(c,"stop_sending",[
 // Preserve the existing C ABI entry point, now with local cancellation semantics.
 API int a32_estop(Context* c) noexcept { return invoke(c,"estop",[&] { c->stopSending(); }); }
 API int a32_control_state(Context* c,ControlState* out) noexcept {
-    return invoke(c,"control_state",[&] {
-        if (!out) throw Failure(6,"control state output required");
-        std::lock_guard<std::mutex> lock(c->stateMutex);
-        const auto age=c->receivedAt?nowMs()-c->receivedAt:-1;
-        *out={c->connected?1:0,static_cast<int32_t>(std::min<int64_t>(age,INT32_MAX)),0,0};
-        for (size_t i=0;i<18;++i) if (c->hand.self[i].online && (c->hand.self[i].homing==1 || c->hand.self[i].homing==4)) out->homingMask|=1<<i;
-        for (size_t i=0;i<2;++i) if (c->hand.mit[i].online && (c->hand.mit[i].fault || c->hand.mit[i].state==5)) out->mitFaultMask|=1<<i;
-    });
+    if (!c || !out)
+        return invoke(c,"control_state",[] { throw Failure(6,"control state output required"); });
+    const uint64_t word=c->safetyWord.load();
+    const auto received=static_cast<int64_t>(word>>21);
+    const auto age=received?nowMs()-received:-1;
+    *out={static_cast<int32_t>(word&1),static_cast<int32_t>(std::min<int64_t>(age,INT32_MAX)),
+          static_cast<int32_t>((word>>1)&0x3ffff),static_cast<int32_t>((word>>19)&3)};
+    return 1;
 }
 API int a32_state(Context* c,char* out,int capacity) noexcept {
     if (!c) return -1;
     try {
-        std::lock_guard<std::mutex> lock(c->stateMutex);
+        PublishedState state;
+        {
+            std::lock_guard<std::mutex> lock(c->stateMutex);
+            state = *c;
+        }
         std::ostringstream s; s << std::setprecision(9) << std::boolalpha;
-        s << "{\"connected\":" << c->connected << ",\"streaming\":false,\"sdk_version\":" << quote(a3::sdkVersion())
-          << ",\"native_implementation\":\"a3-sdk-protocol-linux-abi2/1.0\",\"link\":" << quote(c->link)
+        s << "{\"connected\":" << state.connected << ",\"streaming\":false,\"sdk_version\":" << quote(a3::sdkVersion())
+          << ",\"native_implementation\":\"a3-sdk-protocol-linux-abi2/1.0\",\"link\":" << quote(state.link)
           << ",\"telemetry_format\":\"a32-native-sdk-state/v2\",\"telemetry_units\":{\"self_current\":\"A\",\"external_current\":\"A\"}"
-          << ",\"rx_mask\":" << c->hand.mask << ",\"rx_ok\":" << c->rxOk << ",\"rx_hz\":"; number(s,c->rxHz);
-        s << ",\"tx_hz\":"; number(s,c->txHz);
-        s << ",\"telemetry_age_ms\":" << (c->receivedAt?nowMs()-c->receivedAt:-1) << ",\"sequence\":" << c->hand.sequence << ",\"tick_ms\":" << c->hand.tick;
-        const auto& f=c->firmware;
+          << ",\"rx_mask\":" << state.hand.mask << ",\"rx_ok\":" << state.rxOk << ",\"rx_hz\":"; number(s,state.rxHz);
+        s << ",\"tx_hz\":"; number(s,state.txHz);
+        s << ",\"telemetry_age_ms\":" << (state.receivedAt?nowMs()-state.receivedAt:-1) << ",\"sequence\":" << state.hand.sequence << ",\"tick_ms\":" << state.hand.tick;
+        const auto& f=state.firmware;
         s << ",\"firmware\":{\"valid\":" << f.valid << ",\"proto_major\":" << int(f.proto_major) << ",\"proto_minor\":" << int(f.proto_minor)
           << ",\"app_major\":" << int(f.app_major) << ",\"app_minor\":" << int(f.app_minor) << ",\"app_patch\":" << int(f.app_patch) << ",\"app_build\":" << int(f.app_build)
-          << ",\"hand_side\":" << int(f.hand_side) << "},\"self\":[";
+          << ",\"hand_side\":" << int(f.hand_side) << ",\"rot_abs\":" << f.rot_abs << "},\"self\":[";
         for (size_t i=0;i<18;++i) {
             if (i) s << ',';
-            const auto& row=c->hand.self[i];
+            const auto& row=state.hand.self[i];
             s << "{\"slot\":" << i << ",\"online\":" << row.online << ",\"homing\":" << int(row.homing) << ",\"position\":"; number(s,row.position);
             s << ",\"target\":"; number(s,row.target); s << ",\"iq\":"; number(s,row.iq); s << ",\"iq_ref\":"; number(s,row.iq_ref);
             s << ",\"current_unit\":\"A\"";
@@ -422,24 +504,25 @@ API int a32_state(Context* c,char* out,int capacity) noexcept {
         s << "],\"mit\":[";
         for (size_t i=0;i<2;++i) {
             if (i) s << ',';
-            const auto& row=c->hand.mit[i];
+            const auto& row=state.hand.mit[i];
             s << "{\"index\":" << i << ",\"online\":" << row.online << ",\"valid\":" << row.valid << ",\"position\":"; number(s,row.position);
             s << ",\"velocity_rpm\":"; number(s,row.velocity); s << ",\"iq\":"; number(s,row.iq); s << ",\"voltage\":"; number(s,row.voltage);
             s << ",\"current_unit\":\"A\"";
             s << ",\"fault\":" << row.fault << ",\"state\":" << int(row.state) << ",\"calib\":" << int(row.calib) << ",\"mode\":" << int(row.mode) << '}';
         }
-        s << "],\"board\":{\"valid\":" << c->board.valid << ",\"ntc_c_centi\":" << c->board.ntc_c << ",\"ntc_b_centi\":" << c->board.ntc_b << ",\"vin24_mv\":" << c->board.vin << "},\"targets\":{\"self\":[";
-        for (size_t i=0;i<18;++i) { if (i) s << ','; number(s,c->targetSelf[i]); }
+        s << "],\"board\":{\"valid\":" << state.board.valid << ",\"ntc_c_centi\":" << state.board.ntc_c << ",\"ntc_b_centi\":" << state.board.ntc_b << ",\"vin24_mv\":" << state.board.vin
+          << ",\"mcu_centi\":" << state.board.mcu << ",\"mit1_centi\":" << state.board.mit1 << ",\"mit2_centi\":" << state.board.mit2 << "},\"targets\":{\"self\":[";
+        for (size_t i=0;i<18;++i) { if (i) s << ','; number(s,state.targetSelf[i]); }
         s << "],\"mit_pos\":[";
-        for (size_t i=0;i<2;++i) { if (i) s << ','; number(s,c->targetMit[i]); }
-        s << "]},\"last_error\":" << quote(c->error) << ",\"last_error_code\":" << c->errorCode << ",\"diagnostics\":{\"last_failed_operation\":" << quote(c->failedOperation)
-          << ",\"disconnect_count\":" << c->disconnectCount << ",\"last_disconnect_error_code\":" << c->disconnectCode
-          << ",\"last_disconnect_at_unix_ms\":" << c->disconnectedUnix << ",\"last_disconnect_age_ms\":" << (c->disconnectedAt?nowMs()-c->disconnectedAt:-1)
-          << ",\"last_disconnect_reason\":" << quote(c->disconnectReason) << ",\"send_attempts\":" << c->sendAttempts
-          << ",\"send_successes\":" << c->sendSuccesses << ",\"send_failures\":" << c->sendFailures << ",\"last_send_at_unix_ms\":" << c->lastSendUnix
-          << ",\"last_send_duration_ms\":"; number(s,c->lastDuration); s << ",\"max_send_duration_ms\":"; number(s,c->maxDuration);
-        s << ",\"last_send_interval_ms\":"; number(s,c->lastInterval);
-        s << ",\"send_intervals_below_1ms\":" << c->intervalsBelow1 << ",\"send_intervals_above_4ms\":" << c->intervalsAbove4 << "}}";
+        for (size_t i=0;i<2;++i) { if (i) s << ','; number(s,state.targetMit[i]); }
+        s << "]},\"last_error\":" << quote(state.error) << ",\"last_error_code\":" << state.errorCode << ",\"diagnostics\":{\"last_failed_operation\":" << quote(state.failedOperation)
+          << ",\"disconnect_count\":" << state.disconnectCount << ",\"last_disconnect_error_code\":" << state.disconnectCode
+          << ",\"last_disconnect_at_unix_ms\":" << state.disconnectedUnix << ",\"last_disconnect_age_ms\":" << (state.disconnectedAt?nowMs()-state.disconnectedAt:-1)
+          << ",\"last_disconnect_reason\":" << quote(state.disconnectReason) << ",\"send_attempts\":" << state.sendAttempts
+          << ",\"send_successes\":" << state.sendSuccesses << ",\"send_failures\":" << state.sendFailures << ",\"last_send_at_unix_ms\":" << state.lastSendUnix
+          << ",\"last_send_duration_ms\":"; number(s,state.lastDuration); s << ",\"max_send_duration_ms\":"; number(s,state.maxDuration);
+        s << ",\"last_send_interval_ms\":"; number(s,state.lastInterval);
+        s << ",\"send_intervals_below_1ms\":" << state.intervalsBelow1 << ",\"send_intervals_above_4ms\":" << state.intervalsAbove4 << "}}";
         return copyText(s.str(),out,capacity);
     } catch (...) { return -1; }
 }

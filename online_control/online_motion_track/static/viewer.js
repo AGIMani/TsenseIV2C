@@ -88,7 +88,7 @@ export class Stage {
       -1,
       0.25,
     ).normalize();
-    if (this.modelId === "TsenseI_v3_2_withid") {
+    if (this.modelId === "TsenseI_v3_2_withid" || this.modelId === "TsenseI_A3.2_withid_piano") {
       direction.set(side === "right" ? -1 : 1, -0.3, 0.25).normalize();
     }
     this.camera.position.copy(this.center).addScaledVector(direction, distance);

@@ -1,13 +1,13 @@
-"""SDK 1.1.15 calibrated linkage data from ``vendor/a3-cpp-sdk``.
+"""SDK 2.0.0 calibrated linkage data from ``vendor/a3-cpp-sdk``.
 
-The current SDK uses four linkage curves. ``LOOP_ROWS`` remains as a
+The current SDK uses three linkage curves. ``LOOP_ROWS`` remains as a
 compatibility alias for callers that used the old three-curve name; the last
-field in ``JOINT_ROWS`` is now a linkage index (1..4). Joint limits include
+field in ``JOINT_ROWS`` is now a linkage index (1..3). Joint limits include
 the project's 2026-11-16 CAD patch; the calibrated linkage rows are unchanged.
 """
 
-SDK_VERSION = "1.1.15"
-SOURCE_SHA256 = "288fb085d461e32515a62c6df9fae54c6050196f8d7bd4183f1a755accdcf743"
+SDK_VERSION = "2.0.0"
+SOURCE_SHA256 = "b7724dcd31cd52bcd76e458b64f7bf1565de502d6b14f72481d88978e11e7bda"
 
 SOURCE_JOINT_NAMES = (
     "left_hand_thumb_rota_block_joint",
@@ -40,13 +40,12 @@ LINK_ROWS = (
     (0.0055, 0.012, 0.011, 0.008),
     (0.004, 0.010190119226, 0.011, 0.0102),
     (0.002, 0.007998645498, 0.008, 0.0086),
-    (0.002, 0.008000119226, 0.008, 0.0111),
 )
 
 # Compatibility name retained for existing imports.
 LOOP_ROWS = LINK_ROWS
 
-# Local CAD 2026-11-16 joint limits; linkage curves remain SDK 1.1.15.
+# Local CAD 2026-11-16 joint limits; linkage curves remain SDK 2.0.0.
 # (linear, lower_rad, upper_rad, SDK destination, linkage index)
 JOINT_ROWS = (
     (False, 0.0, 2.2689280275926285, -2, 0),
@@ -67,6 +66,6 @@ JOINT_ROWS = (
     (True, 0.0, 1.57, 3, 3),
     (True, 0.0, 1.57, 2, 1),
     (False, -0.3490658503988659, 0.3490658503988659, 6, 0),
-    (True, 0.0, 1.57, 1, 4),
+    (True, 0.0, 1.57, 1, 2),
     (True, 0.0, 1.57, 0, 3),
 )

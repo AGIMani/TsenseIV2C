@@ -63,6 +63,8 @@ def replay(config, frames, names):
 def analyze(log, out):
     rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
     header = rows[0]
+    if header.get("retarget_config", {}).get("backend") == "tsensei-retarget":
+        raise ValueError("This offline analysis expects a Python TopoRetarget recording with per-frame joint angles.")
     frames = [r for r in rows if r["type"] == "frame"]
     valid = [r for r in frames if r["retarget_success"] and r["topo_input_points_21_m"] is not None]
     if len(valid) < 6:
@@ -73,7 +75,7 @@ def analyze(log, out):
     for key, digest in (("urdf", "urdf_sha256"), ("keypoints", "calibration_sha256")):
         if hashlib.sha256(profile.path(key, side).read_bytes()).hexdigest() != header[digest]:
             raise ValueError(f"Current {key} differs from this recording; restore the matching assets before replay")
-    current = profile.create_retargeter(side).config
+    current = profile.create_reference_retargeter(side).config
     assets = {k: getattr(current, k) for k in ("robot_root", "urdf_path", "keypoints_path", "joint_names")}
     recorded_options = {k: v for k, v in header.get("retarget_config", {}).items() if k not in assets}
     recorded_config = TopoRetargetConfig(**assets, **recorded_options)

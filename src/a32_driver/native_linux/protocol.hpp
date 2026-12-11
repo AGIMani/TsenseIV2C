@@ -26,8 +26,9 @@ struct Firmware {
     bool valid{};
     uint8_t proto_major{}, proto_minor{}, app_major{}, app_minor{}, app_patch{}, app_build{};
     uint8_t hand_side{};
+    bool rot_abs{};
 };
-struct Board { bool valid{}; int16_t ntc_c{32767}, ntc_b{32767}; uint16_t vin{65535}; };
+struct Board { bool valid{}; int16_t ntc_c{32767}, ntc_b{32767}; uint16_t vin{65535}; int16_t mcu{32767}, mit1{32767}, mit2{32767}; };
 struct Hand {
     std::array<Self,18> self{};
     std::array<Mit,2> mit{};
@@ -39,10 +40,10 @@ Bytes frame(uint8_t function, const Bytes& payload);
 Bytes host_info();
 Bytes enable();
 Bytes home(int slot, bool reset, float iq);
-Bytes targets(uint8_t sequence, const std::array<float,18>& self, const std::array<float,2>& mit);
+Bytes targets(uint8_t sequence, const std::array<float,18>& self, const std::array<float,2>& mit, bool rot_abs);
 // Consumes bad bytes, oversized headers and complete frames. Incomplete frames remain buffered.
 bool pop(Bytes& pending, uint8_t& function, Bytes& payload);
 bool parse_firmware(const Bytes& payload, Firmware& value);
-bool parse_hand(const Bytes& payload, Hand& value);
+bool parse_hand(const Bytes& payload,const Firmware& firmware, Hand& value);
 bool parse_board(const Bytes& payload, Board& value);
 }

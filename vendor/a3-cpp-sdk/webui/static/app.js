@@ -7,8 +7,8 @@ const DIP = new Set([0, 3, 8, 11, 16]);
 const PIP = new Set([1, 4, 9, 12]);
 const PART_NAME = ["指尖", "指腹", "指根"];
 const TOUCH_SRC = [
-  "手指1 · CAN1", "手指2 · CAN1", "手指3 · CAN2",
-  "手指4 · CAN2", "拇指 · CAN3", "手掌 · UART", "全部手指",
+  "小拇指 · CAN1", "无名指 · CAN1", "中指 · CAN2",
+  "食指 · CAN2", "拇指 · CAN3", "手掌 · UART", "全部手指",
 ];
 
 const state = {
@@ -17,15 +17,14 @@ const state = {
   mitVel: [0, 0],
   mitIq: [0, 0],
   streaming: false,
-  sine: null,
   connected: false,
   scanning: false,
+  touch: [],
 };
 
 function $(id) { return document.getElementById(id); }
 
 function linearMax(i) {
-  if (i === 1) return 11.76149;
   if (DIP.has(i)) return 12.437477;
   if (i === 17 || PIP.has(i)) return 16.939022;
   return 19.627779;
@@ -82,6 +81,17 @@ function buildMotors() {
     }
     host.appendChild(card);
   });
+  const iqSlot = $("touchIqSlot");
+  if (iqSlot) {
+    iqSlot.innerHTML = "";
+    for (let i = 0; i < SLOT_N; i++) {
+      if (ANGLE.has(i)) continue;
+      const o = document.createElement("option");
+      o.value = i;
+      o.textContent = slotLabel(i).text;
+      iqSlot.appendChild(o);
+    }
+  }
   host.querySelectorAll("[data-self]").forEach((el) => {
     el.addEventListener("input", () => {
       const i = +el.dataset.self;
@@ -212,7 +222,7 @@ async function scanEth() {
       });
     }
     if (!hosts.length) {
-      alert("本机网段没有找到 TCP " + port + "。H7 地址由 DHCP 分配，确认已拿到地址，或看串口日志 eth dhcp ip= 后手填。");
+      alert("本机网段没有找到 TCP " + port + "。确认电脑和 H7 在同一网段，或查看 H7 日志中的 eth dhcp ip= 或 eth static ip= 后手动输入地址。");
       return;
     }
     $("ethHost").value = hosts[0];
@@ -268,36 +278,12 @@ async function refreshPorts() {
   }
 }
 
-function liveSelf() {
-  const s = state.sine;
-  if (!s) return state.self.slice();
-  const period = Math.max(0.05, s.period);
-  const t = (performance.now() / 1000) - s.t0;
-  let k;
-  if (s.cyclic) k = 0.5 * (1 - Math.cos((2 * Math.PI * t) / period));
-  else if (t >= period) { k = 1; state.sine = null; }
-  else k = 0.5 * (1 - Math.cos((Math.PI * t) / period));
-  return s.selfAmp.map((a) => a * k);
-}
-
-function liveMitPos() {
-  const s = state.sine;
-  if (!s) return state.mitPos.slice();
-  const period = Math.max(0.05, s.period);
-  const t = (performance.now() / 1000) - s.t0;
-  let k;
-  if (s.cyclic) k = 0.5 * (1 - Math.cos((2 * Math.PI * t) / period));
-  else if (t >= period) k = 1;
-  else k = 0.5 * (1 - Math.cos((Math.PI * t) / period));
-  return s.mitAmp.map((a) => a * k);
-}
-
 function pushTargets() {
   if (!state.connected) return;
   return api("/api/cmd", {
     type: "set_positions",
-    self: liveSelf(),
-    mit_pos: liveMitPos(),
+    self: state.self.slice(),
+    mit_pos: state.mitPos.slice(),
     mit_vel: state.mitVel,
     mit_iq: state.mitIq,
   });
@@ -334,8 +320,15 @@ function drawHeat(canvas, rows, cols, vals) {
   }
 }
 
+function setTouchBaseLabel(n) {
+  const el = $("touchBase");
+  if (!el) return;
+  el.textContent = n > 0 ? `基准已保存  ${n} 个部位` : "基准未保存";
+}
+
 function renderTouch(touch) {
-  (touch || []).forEach((t) => {
+  state.touch = touch || [];
+  (state.touch).forEach((t) => {
     const meta = $(`touch-meta-${t.src}`);
     const ack = $(`touch-ack-${t.src}`);
     const heat = $(`touch-heat-${t.src}`);
@@ -367,11 +360,26 @@ function renderState(j) {
   $("linkState").className = "chip " + (j.connected ? "ok" : "wait");
   $("hzState").textContent = `TX ${Number(j.tx_hz || 0).toFixed(0)} Hz · RX ${Number(j.rx_hz || 0).toFixed(0)} Hz`;
   $("btnStream").textContent = state.streaming ? "停止连续" : "开始连续";
+  const iqBtn = $("btnTouchIq");
+  if (iqBtn) {
+    const on = !!j.touch_iq;
+    iqBtn.textContent = on ? "停止触键前馈" : "触键前馈";
+    iqBtn.classList.toggle("accent", on);
+    $("touchIqSlot").disabled = on;
+    $("touchIqCounts").disabled = on;
+    if (on) $("touchIqSlot").value = String(j.touch_iq_slot);
+    $("touchIqHint").textContent = j.touch_iq_active
+      ? "0x212 前馈保持中，回程过最大位置 −1 mm 后撤销"
+      : "0x212 · 去程过最大位置 −1 mm 下发，回程过该点撤销";
+  }
   if (j.board) {
     $("boardChips").innerHTML =
       `<span class="chip">NTC_C ${j.board.ntc_c}</span>` +
       `<span class="chip">NTC_B ${j.board.ntc_b}</span>` +
-      `<span class="chip">VIN24 ${j.board.vin24}</span>`;
+      `<span class="chip">VIN24 ${j.board.vin24}</span>` +
+      `<span class="chip">MCU ${j.board.mcu || "—"}</span>` +
+      `<span class="chip">MIT1 ${j.board.mit1 || "—"}</span>` +
+      `<span class="chip">MIT2 ${j.board.mit2 || "—"}</span>`;
   }
   (j.self || []).forEach((s) => {
     const tr = $(`row-${s.slot}`);
@@ -404,6 +412,7 @@ function renderState(j) {
     tr.className = m.online ? "online" : "stale";
   });
   if (j.logs) $("log").textContent = j.logs.join("\n");
+  setTouchBaseLabel(Number(j.touch_zero_parts) || 0);
   renderTouch(j.touch);
 }
 
@@ -419,7 +428,6 @@ async function poll() {
     $("linkState").textContent = "服务未连接";
     $("linkState").className = "chip bad";
   }
-  if (state.sine && state.streaming) pushTargets();
 }
 
 function showTab(name) {
@@ -477,32 +485,28 @@ function bind() {
     } catch (error) { alert(error.message); }
   };
   $("btnStream").onclick = async () => {
-    if ($("wave").value === "正弦" && !state.streaming) {
-      state.sine = {
-        t0: performance.now() / 1000,
-        period: +$("sinePeriod").value || 2,
-        cyclic: $("sineMode").value !== "单次",
-        selfAmp: state.self.slice(),
-        mitAmp: state.mitPos.slice(),
-      };
-    } else if (state.streaming) {
-      state.sine = null;
-    }
+    const starting = !state.streaming;
+    const sine = $("wave").value === "正弦";
     try {
-      if (!state.streaming) {
+      if (starting) {
         const targets = await pushTargets();
-        if (targets && !targets.ok) { state.sine = null; alert(targets.error); return; }
+        if (targets && !targets.ok) { alert(targets.error); return; }
       }
-      const result = await api("/api/cmd", { type: "stream", on: state.streaming ? 0 : 1, hz: +$("rate").value });
-      if (!result.ok) { state.sine = null; alert(result.error); }
-    } catch (error) { state.sine = null; alert(error.message); }
+      const body = { type: "stream", on: starting ? 1 : 0, hz: +$("rate").value };
+      if (starting && sine) {
+        body.wave = "sine";
+        body.period = +$("sinePeriod").value || 2;
+        body.cyclic = $("sineMode").value === "循环往复" ? 1 : 0;
+      }
+      const result = await api("/api/cmd", body);
+      if (!result.ok) alert(result.error);
+    } catch (error) { alert(error.message); }
   };
   $("btnZero").onclick = () => {
     state.self = Array(SLOT_N).fill(0);
     state.mitPos = [0, 0];
     state.mitVel = [0, 0];
     state.mitIq = [0, 0];
-    state.sine = null;
     $("motorCards").querySelectorAll("input").forEach((el) => { el.value = 0; });
     api("/api/cmd", { type: "zero" });
   };
@@ -522,10 +526,77 @@ function bind() {
     id_kp: +$("idkp").value, id_ki: +$("idki").value, id_kd: +$("idkd").value,
     iq_kp: +$("iqkp").value, iq_ki: +$("iqki").value, iq_kd: +$("iqkd").value,
   });
-  $("btnSpinOn").onclick = () => api("/api/cmd", {
-    type: "open_spin", slot: spSlot(), start: 1, freq_hz: +$("spinHz").value, half_s: +$("spinHalf").value,
+  const verWord = (j) => {
+    if (!j || !j.ok) return "";
+    if (j.rotary) {
+      const image = j.image === 1 ? "APP" : "BootLoader";
+      return `旋转 ${image}  APP ${j.version}  Boot ${j.boot}`;
+    }
+    const image = j.image === 0 ? "APP" : "BootLoader";
+    const bank = j.bank === 0 ? "A" : j.bank === 1 ? "B" : "未知";
+    return `直线 ${j.version}  槽 ${bank}  ${image}`;
+  };
+  $("btnVer").onclick = async () => {
+    const j = await api("/api/cmd", { type: "motor_ver", slot: spSlot() });
+    $("verText").textContent = j.ok ? verWord(j) : (j.error || "无应答");
+    if (!j.ok) alert(j.error || "无应答");
+  };
+  const fillLim = (j) => {
+    if (typeof j.limit_a !== "number") return false;
+    $("limA").value = j.limit_a;
+    $("limOff").value = j.power_off_c;
+    $("limRec").value = j.recover_c;
+    $("limOffMs").value = j.off_ms;
+    $("limRecMs").value = j.recover_ms;
+    const name = ["成功", "无效参数", "Flash 错误", "节点无效"][j.status] || "未知状态";
+    const from = j.source === 1 ? "Flash" : "默认";
+    $("limState").textContent = `${name} · ${from} · ${j.count} 项 · 格式 ${j.fmt}`;
+    return true;
+  };
+  $("btnLimRead").onclick = async () => {
+    const j = await api("/api/cmd", { type: "lim_read", slot: spSlot() });
+    if (!fillLim(j)) alert(j.error || "无应答");
+  };
+  $("btnLimSave").onclick = async () => {
+    const j = await api("/api/cmd", {
+      type: "lim_save", slot: spSlot(),
+      limit_a: +$("limA").value, power_off_c: +$("limOff").value, recover_c: +$("limRec").value,
+      off_ms: +$("limOffMs").value, recover_ms: +$("limRecMs").value,
+    });
+    if (!fillLim(j)) alert(j.error || "无应答");
+    else if (!j.ok) alert(j.error || "保存失败");
+  };
+  $("btnTouchIq").onclick = async () => {
+    const on = $("btnTouchIq").textContent === "触键前馈";
+    const iq = Number($("touchIqCounts").value);
+    if (on && !Number.isInteger(iq)) {
+      alert("IQ 码值须为整数");
+      return;
+    }
+    const body = on
+      ? { type: "touch_iq", on: 1, slot: +$("touchIqSlot").value, iq }
+      : { type: "touch_iq", on: 0 };
+    const j = await api("/api/cmd", body);
+    if (!j.ok) alert(j.error || "触键前馈失败");
+  };
+  $("btnOc1").onclick = () => api("/api/cmd", { type: "mit_oc", which: 0 });
+  $("btnOc2").onclick = () => api("/api/cmd", { type: "mit_oc", which: 1 });
+  $("btnOcBoth").onclick = () => api("/api/cmd", { type: "mit_oc", which: 255 });
+  const softPower = async (cmd) => {
+    if (cmd === 1 && !confirm("卸力并关闭关节和手指 12V，USB 和网口保持连接。继续？")) return;
+    const j = await api("/api/cmd", { type: "soft_power", cmd });
+    if (!j.ok) alert(j.error || "软关机命令失败");
+    else if (j.state === 1) alert("已软关机，负载关闭");
+    else if (cmd === 0) alert("负载开着");
+    else alert("负载已打开。电机需重新使能");
+  };
+  $("btnSoftQuery").onclick = () => softPower(0);
+  $("btnSoftOff").onclick = () => softPower(1);
+  $("btnSoftOn").onclick = () => softPower(2);
+  $("btnOt").onclick = () => api("/api/cmd", {
+    type: "ot_thresh", slot: spSlot(), scope: spScope(),
+    power_off_c: +$("otOff").value, recover_c: +$("otRec").value,
   });
-  $("btnSpinOff").onclick = () => api("/api/cmd", { type: "open_spin", slot: spSlot(), start: 0 });
   $("touchInfo").onclick = () => api("/api/cmd", { type: "touch", src: +$("touchSrc").value, cmd: 0x02, data: [] });
   $("touchSetMode").onclick = () => api("/api/cmd", {
     type: "touch", src: +$("touchSrc").value, cmd: 0x11, data: [+$("touchMode").value],
@@ -534,6 +605,19 @@ function bind() {
     const hz = +$("touchFreq").value;
     api("/api/cmd", { type: "touch", src: +$("touchSrc").value, cmd: 0x14, data: [hz & 255, (hz >> 8) & 255] });
   };
+  $("touchZero").onclick = async () => {
+    const btn = $("touchZero");
+    btn.disabled = true;
+    btn.textContent = "采集中 3 秒";
+    try {
+      const j = await api("/api/cmd", { type: "touch_zero" });
+      if (!j.ok) alert(j.error || "清零失败");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "一键清零";
+    }
+  };
+  $("touchZeroClear").onclick = () => api("/api/cmd", { type: "touch_zero_clear" });
 }
 
 buildMotors();

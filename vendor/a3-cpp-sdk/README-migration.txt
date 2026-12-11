@@ -16,8 +16,8 @@ default. A32_SDK_ROOT or the with-ID tool's --sdk-root can override it explicitl
 The native Linux hardware backend is in src/a32_driver/native_linux and
 src/a32_driver/bin/liba32_native.so; it does not use a Windows SDK binary.
 
-2026-10-10 SDK update: this directory now also contains the user-supplied
-SDK 1.1.14 sources. sdk-source.json records the archive and exact upstream file
-hashes; dist prebuilt artifacts are excluded. The original CAD references above
-remain unchanged. The native Linux adapter statically links the SDK protocol
-and conversion helpers while retaining project transport and stop behavior.
+2026-12-11 SDK update: src/, include/, tests/, examples/, webui/ and the
+build files are from AGIMani/a3.2_cpp_sdk_v2 version 2.0.0. sdk-source.json
+pins the Git commit and records upstream and locally patched hashes. The
+project keeps its CAD angle limits and links the SDK into the native adapter.
+Upstream dist/ binaries are excluded. See docs/A32_NATIVE_SDK.md in the project.

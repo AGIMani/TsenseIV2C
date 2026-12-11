@@ -1,0 +1,156 @@
+"""Exercise the complete control process with a loopback H7 protocol peer."""
+import json
+import os
+import queue
+from pathlib import Path
+import struct
+import sys
+import time
+import unittest
+
+from test_offline import Device, ENABLE, HOME17, RESET17, HOST_QUERY, frame
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path[:0] = [str(ROOT), str(ROOT / "src")]
+from a32_driver import A32Device
+from a32_driver.native import A32DriverError
+from a32_driver.tracker import TrackerClient
+from hand_profiles import load_hand_profile
+
+
+def wait_for(condition):
+    deadline = time.monotonic() + 1.
+    while time.monotonic() < deadline:
+        value = condition()
+        if value:
+            return value
+        time.sleep(.002)
+    raise AssertionError("tracker did not reach the expected state")
+
+
+class TrackerTest(unittest.TestCase):
+    def exercise(self, side, direct):
+        profile = load_hand_profile("TsenseI_v3_2_withid")
+        device = A32Device(side, model_id=profile.model_id)
+        client = TrackerClient(device, profile)
+        peer = Device("tcp", reply=False)
+        self.addCleanup(peer.close)
+        self.addCleanup(client.close)
+        client.connect_eth("127.0.0.1", peer.port)
+        self.assertEqual(peer.next(), HOST_QUERY)
+        # A second service cannot open a competing connection or emit a
+        # handshake to the same physical endpoint.
+        other = TrackerClient(device, profile)
+        try:
+            with self.assertRaisesRegex(A32DriverError, "already owned"):
+                other.connect_eth("127.0.0.1", peer.port)
+        finally:
+            other.close()
+        seed = profile.init_pose(side)
+        with self.assertRaises(A32DriverError):
+            client.arm(seed, direct, not direct, client.epoch)
+        # Valid telemetry header, all slots offline, no homing/fault. Legacy
+        # mixed-feedback operation is allowed once the first packet arrives.
+        telemetry = bytearray(484)
+        struct.pack_into("<HBBII", telemetry, 0, 0x1234, 3, 0, 12, 0)
+        peer.send(frame(1, peer.firmware) + frame(2, telemetry))
+        wait_for(lambda: client.get_state()["telemetry_age_ms"] >= 0)
+        epoch_before_arm = client.epoch
+        client.arm(seed, direct, not direct, epoch_before_arm)
+        physical = device.prepare_targets(seed, clamp=False)
+        sample = client.samples(0)["samples"][0]
+        for name in ("self", "mit_pos"):
+            for actual, expected in zip(sample[name], physical[name], strict=True):
+                self.assertAlmostEqual(actual, expected, places=4)
+        self.assertNotEqual(peer.next(), ENABLE)
+        self.assertEqual(peer.next(), ENABLE)
+        self.assertTrue(client.publish(seed, 5, time.monotonic_ns()-500_000_000))
+        self.assertTrue(client.publish(seed, 6, time.monotonic_ns()))
+        wait_for(lambda: client.status()["frame_id"] == 6)
+        self.assertTrue(client.publish(seed, 5, time.monotonic_ns()))
+        wait_for(lambda: client.status()["rejected_targets"] >= 2)
+        tick = client.status()["tick"]
+        # The worker writes independently of new targets or UI polling.
+        time.sleep(.025)
+        self.assertGreater(client.status()["tick"], tick)
+        rows = client.samples(0)["samples"]
+        ages = [sample["target_first_write_age_ms"] for sample in rows if sample["frame_id"] == 6]
+        self.assertGreaterEqual(len(ages), 2)
+        self.assertIsNotNone(ages[0])
+        self.assertGreaterEqual(ages[0], 0.)
+        self.assertTrue(all(value is None for value in ages[1:]))
+        self.assertTrue(all(sample["target_first_write_age_ms"] is None for sample in rows
+                            if sample["frame_id"] == -1))
+        previous_generation = client.epoch
+        pre_reset_capture = time.monotonic_ns()
+        client.command("RESET_SOURCE")
+        self.assertGreater(client.epoch, previous_generation)
+        resumed = client.status()
+        self.assertTrue(resumed["armed"])
+        self.assertEqual(resumed["accepted_frame_id"], -1)
+        self.assertEqual(resumed["frame_id"], 6)
+        # A frame can still be younger than the 400 ms camera timeout but
+        # belong to the preceding capture session despite its new IPC epoch.
+        rejected_at_reset = resumed["rejected_targets"]
+        self.assertTrue(client.publish(seed, 0, pre_reset_capture))
+        wait_for(lambda: client.status()["rejected_targets"] > rejected_at_reset)
+        self.assertEqual(client.status()["accepted_frame_id"], -1)
+        wait_for(lambda: client.status()["tick"] > resumed["tick"])
+        self.assertTrue(client.publish(seed, 0, time.monotonic_ns()))
+        wait_for(lambda: client.status()["frame_id"] == 0)
+        self.assertEqual(client.status()["applied_epoch"], client.epoch)
+        client.stop()
+        stopped = client.status()
+        self.assertFalse(stopped["armed"])
+        time.sleep(.025)
+        self.assertEqual(client.status()["tick"], stopped["tick"])
+        with self.assertRaises(A32DriverError):
+            client.arm(seed, direct, not direct, epoch_before_arm)
+        # A late answer from the old solver generation must not restart motion.
+        client._offer("TARGET " + " ".join(map(str, [stopped["epoch"]-1, 8, time.monotonic_ns(),
+                                                    *(seed[n] for n in client.names)])))
+        time.sleep(.012)
+        self.assertEqual(client.status()["tick"], stopped["tick"])
+        self.assertTrue(client.get_state()["connected"])
+        client.arm(seed, direct, not direct, client.epoch)
+        if direct:
+            # A live peer and status queries do not renew the explicit UI lease.
+            time.sleep(2.05)
+            self.assertFalse(client.status()["armed"])
+            self.assertIn("heartbeat", client.status()["error"])
+        else:
+            # A transport loss revokes the clock even while the UI is asleep.
+            peer.peer.shutdown(2)
+            wait_for(lambda: not client.status()["armed"])
+            self.assertTrue(client.status()["error"])
+
+    def test_stop_cancels_remaining_homing_slot_requests(self):
+        profile = load_hand_profile("TsenseI_v3_2_withid")
+        client = TrackerClient(A32Device("left", model_id=profile.model_id), profile)
+        peer = Device("tcp", reply=False)
+        self.addCleanup(peer.close)
+        self.addCleanup(client.close)
+        client.connect_eth("127.0.0.1", peer.port)
+        self.assertEqual(peer.next(), HOST_QUERY)
+        for op, args, wire in (("HOME", " 17 80", HOME17), ("RESET", " 17", RESET17),
+                               ("ENABLE_HOME", "", ENABLE)):
+            generation = client.epoch
+            client.command(f"{op} {generation}{args}")
+            self.assertEqual(peer.next(), wire)
+            client.stop()
+            for late, remaining in (("HOME", " 0 80"), ("RESET", " 0"), ("ENABLE_HOME", "")):
+                with self.assertRaisesRegex(A32DriverError, "obsolete homing generation"):
+                    client.command(f"{late} {generation}{remaining}")
+            with self.assertRaises(queue.Empty):
+                peer.frames.get(timeout=.03)
+
+    def test_right_direct(self):
+        self.exercise("right", True)
+
+    def test_left_guarded(self):
+        self.exercise("left", False)
+
+
+if __name__ == "__main__":
+    os.environ["A32_TRACKER_BINARY"] = sys.argv.pop(1)
+    unittest.main()

@@ -1,11 +1,12 @@
 """Real .so integration against local TCP and PTY only. Never opens hardware.
 
 Run: python3 test_offline.py /absolute/path/to/liba32_native.so
-Wire golden values retain the original vendor oracle fixtures, with SDK 1.1.15
+Wire golden values retain the original vendor oracle fixtures, with SDK 2.0.0
 host metadata, slot limits, homing classification and current units verified
 through the real native adapter against independent raw telemetry fixtures.
 """
 import ctypes
+import fcntl
 import importlib.util
 import json
 import math
@@ -21,16 +22,17 @@ import threading
 import time
 import unittest
 
-LIBRARY = Path(sys.argv.pop(1)).resolve()
+LIBRARY = (Path(sys.argv.pop(1)).resolve() if __name__ == "__main__"
+           else Path(__file__).resolve().parents[2] / "bin" / "liba32_native.so")
 spec = importlib.util.spec_from_file_location("a32_native_under_test", Path(__file__).parents[2] / "native.py")
 native = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(native)
-HOST_QUERY = bytes.fromhex("aa550800030101010f01000000003d8d")
+HOST_QUERY = bytes.fromhex("aa550800030102000001000000006da7")
 ENABLE = bytes.fromhex("aa5504000321ffff01036984")
 HOME17 = bytes.fromhex("aa550c000322020201000000a04200000000e26d")
 RESET17 = bytes.fromhex("aa550c00032202020200000000000000000072cd")
-# Explicit expectations include the SDK 1.1.15 four-link stroke caps.
-SELF_MAX = (12.437476671033064, 11.761489775595662, 19.627778913882647,
+# Explicit expectations include the SDK 2.0.0 three-link stroke caps.
+SELF_MAX = (12.437476671033064, 16.939021296767194, 19.627778913882647,
             12.437476671033064, 16.939021296767194, 19.627778913882647,
             20., 20., 12.437476671033064, 16.939021296767194,
             19.627778913882647, 12.437476671033064, 16.939021296767194,
@@ -196,6 +198,7 @@ class OfflineDriverTest(unittest.TestCase):
         peer = self.device(kind=kind)
         peer.connect(self.hand)
         self.assertEqual(peer.next(), HOST_QUERY)
+        self.eventually(lambda: self.hand.get_state()["firmware"]["valid"])
         self.assertTrue(peer.frames.empty(), "connect must not send power or targets")
         with self.assertRaises(native.A32DriverError):
             self.hand.send_once()
@@ -210,7 +213,14 @@ class OfflineDriverTest(unittest.TestCase):
         self.assertEqual(state["mit"][0]["velocity_rpm"], 1)
         self.assertEqual(state["mit"][1]["iq"], -2.75)
         self.eventually(lambda: self.hand.get_state()["board"]["valid"])
-        self.assertEqual(self.hand.get_state()["board"]["vin24_mv"], 24000)
+        board = self.hand.get_state()["board"]
+        self.assertEqual(board["vin24_mv"], 24000)
+        temps = ("mcu_centi", "mit1_centi", "mit2_centi")
+        self.assertEqual(tuple(board[key] for key in temps), (32767,) * 3)
+        peer.send(frame(3, struct.pack("<HhhHhhh", 0, -250, 3250, 24000, 4100, 3123, -475)))
+        self.eventually(lambda: self.hand.get_state()["board"]["mcu_centi"] == 4100)
+        board = self.hand.get_state()["board"]
+        self.assertEqual(tuple(board[key] for key in temps), (4100, 3123, -475))
         fast = self.hand.get_control_state()
         self.assertTrue(fast["connected"])
         self.assertTrue(fast["homing_active"])
@@ -263,6 +273,7 @@ class OfflineDriverTest(unittest.TestCase):
         peer = self.device(reply=False)
         peer.connect(self.hand)
         self.assertEqual(peer.next(), HOST_QUERY)
+        peer.send(frame(1, peer.firmware))
         rotary_slots = {6, 7, 14, 15}
         for sequence, (measured, reference) in enumerate(((819., -80.), (-819., 80.), (0., 0.)), 1):
             with self.subTest(measured_counts=measured, reference_counts=reference):
@@ -335,6 +346,7 @@ class OfflineDriverTest(unittest.TestCase):
         peer = self.device()
         peer.connect(self.hand)
         self.assertEqual(peer.next(), HOST_QUERY)
+        self.eventually(lambda: self.hand.get_state()["firmware"]["valid"])
         for requested, expected, mit_requested, mit_expected in (
                 ([100.] * 18, SELF_MAX, [200., -200.], [180., -180.]),
                 ([-100.] * 18, SELF_MIN, [-200., 200.], [-180., 180.]),
@@ -355,6 +367,7 @@ class OfflineDriverTest(unittest.TestCase):
         peer = self.device()
         peer.connect(self.hand)
         self.assertEqual(peer.next(), HOST_QUERY)
+        self.eventually(lambda: self.hand.get_state()["firmware"]["valid"])
         self.hand.send_targets([2.] * 18, [3., 4.])
         peer.next()
         cached = self.hand.get_state()["targets"]
@@ -390,6 +403,7 @@ class OfflineDriverTest(unittest.TestCase):
         peer = self.device(reply=False)
         peer.connect(self.hand)
         self.assertEqual(peer.next(), HOST_QUERY)
+        peer.send(frame(1, peer.firmware))
         payload = bytearray(telemetry(sequence=1))
         struct.pack_into("<H", payload, 2, 0)  # Both offline, identity may still be valid.
         payload[444:446] = bytes((0x05, 0x05))
@@ -464,6 +478,22 @@ class OfflineDriverTest(unittest.TestCase):
                     getattr(hand, action)()
                     self.assert_quiet(peer, received_bytes)
 
+    def test_concurrent_open_cannot_take_tty_exclusivity_from_owner(self):
+        peer = self.device(kind="pty", reply=False)
+        # An existing opener has acquired the cooperating-process lock but
+        # has not issued TIOCEXCL yet. This models the simultaneous-open race.
+        fcntl.flock(peer.slave, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with self.assertRaisesRegex(native.A32DriverError, "serial device lock"):
+            peer.connect(self.hand)
+        competing = native.NativeHand(LIBRARY)
+        self.addCleanup(competing.close)
+        with self.assertRaisesRegex(native.A32DriverError, "serial device lock"):
+            peer.connect(competing)
+        self.assert_quiet(peer, 0)
+        fcntl.flock(peer.slave, fcntl.LOCK_UN)
+        peer.connect(competing)
+        self.assertEqual(peer.next(), HOST_QUERY)
+
     def test_pty_exclusive_ownership(self):
         peer = self.device(kind="pty")
         peer.connect(self.hand)
@@ -494,6 +524,26 @@ class OfflineDriverTest(unittest.TestCase):
                 self.eventually(lambda: self.hand.get_state()["sequence"] == 0x1234)
                 self.assertTrue(peer.frames.empty(), "connect must not send power or targets")
                 self.hand.disconnect()
+
+    def test_absolute_rotary_mode_uses_output_degrees_on_wire_and_feedback(self):
+        peer = self.device(reply=False)
+        peer.connect(self.hand)
+        self.assertEqual(peer.next(), HOST_QUERY)
+        with self.assertRaisesRegex(native.A32DriverError, "rotary mode"):
+            self.hand.send_targets([0.] * 18, [15., 30.])
+        self.assertTrue(peer.frames.empty())
+        payload = bytearray(telemetry())
+        for i in range(2):
+            struct.pack_into("<fff", payload, 444 + 20*i, 15.25+i, 0., -0.5+i)
+        peer.send(frame(1, bytes((1, 0, 1, 0, 0, 0, 2, 1))) + frame(2, payload))
+        self.eventually(lambda: self.hand.get_state()["sequence"] == 0x1234)
+        state = self.hand.get_state()
+        self.assertTrue(state["firmware"]["rot_abs"])
+        self.assertEqual(state["mit_gear_ratios"], [1., 1.])
+        self.assertEqual([row["position"] for row in state["mit"]], [15.25, 16.25])
+        self.assertEqual([row["iq"] for row in state["mit"]], [-0.5, 0.5])
+        self.hand.send_targets([0.] * 18, [15., 30.])
+        self.assertEqual(struct.unpack_from("<2f", peer.next(), 79), (15., 30.))
 
     def test_late_firmware_reply_is_metadata(self):
         peer = self.device(reply=False)
@@ -556,7 +606,7 @@ class OfflineDriverTest(unittest.TestCase):
         self.assertGreater(required, 1)
         self.assertEqual(buffer.value, b"sentinel")
         state = self.hand.get_state()
-        self.assertEqual(state["sdk_version"], "1.1.15")
+        self.assertEqual(state["sdk_version"], "2.0.0")
         self.assertEqual(state["native_implementation"], "a3-sdk-protocol-linux-abi2/1.0")
 
 

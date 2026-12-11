@@ -155,3 +155,48 @@ def test_combined_finger_paths_remain_safe_for_fast_targets(side):
         before = guard.q.copy()
         output = guard.project(target)
         assert_safe_motion(guard, before, output)
+
+
+def test_expired_short_step_keeps_only_the_last_certified_combination(crossing_profile, monkeypatch):
+    guard = MinkCollisionGuard(crossing_profile, 'left', search_budget_ms=1000.)
+    anchor = dict(zip(guard.names, guard.q))
+    target = {**anchor, 'left_hand_index_swing_joint': .012, 'left_hand_thumb_swing_joint': .02}
+
+    def expire_before_contact_step(*args):
+        guard._deadline = 0.
+        guard._check_deadline()
+
+    monkeypatch.setattr(guard, '_contact_step', expire_before_contact_step)
+    result = guard.project(target, confirmed_pose=anchor)
+    assert guard.diagnostics['search_budget_exhausted']
+    assert result['left_hand_thumb_swing_joint'] == target['left_hand_thumb_swing_joint']
+    assert result['left_hand_index_swing_joint'] == anchor['left_hand_index_swing_joint']
+    assert_safe_motion(guard, np.array([anchor[k] for k in guard.names]), result)
+
+    # A discarded solver result must never become the origin for the next sweep.
+    captured = []
+    check = guard._check_path
+    def observe(start, end):
+        captured.append(start.copy())
+        return check(start, end)
+    monkeypatch.setattr(guard, '_check_path', observe)
+    departing = {**anchor, 'left_hand_index_swing_joint': -.04}
+    assert guard.project(departing, confirmed_pose=anchor) == departing
+    np.testing.assert_array_equal(captured[0], [anchor[k] for k in guard.names])
+
+
+@pytest.mark.parametrize('side', ['left', 'right'])
+def test_short_step_releases_after_touching(side):
+    profile = load_hand_profile('TsenseI_v3_2_withid')
+    guard = MinkCollisionGuard(profile, side, search_budget_ms=1000.)
+    target = converging_pose(profile, side)
+    initial = profile.init_pose(side)
+    previous = initial
+    for _ in range(4):
+        result = guard.project(target, confirmed_pose=previous)
+        assert guard.diagnostics['iterations'] <= 1
+        assert_safe_motion(guard, guard._vector(previous), result)
+        previous = result
+    released = guard.project(initial, confirmed_pose=previous)
+    assert released == initial
+    assert_safe_motion(guard, guard._vector(previous), released)

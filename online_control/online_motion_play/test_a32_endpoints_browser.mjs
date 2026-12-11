@@ -29,6 +29,16 @@ try {
     await expect(page.locator('#joints input[type=range]')).toHaveCount(20);
     const state = await snapshot();
     assert.equal(state.connected, false);
+    const pip = state.joints.find(j => j.short === 'pinky_pip');
+    assert.equal(pip.downlink.slot, 'self 1');
+    assert(Math.abs(pip.downlink.max - 16.928186) < 1e-6);
+    const units = page.locator('#jointDisplayToggle');
+    await units.click(); await units.click();
+    const pipSlider = page.locator('#finger-pinky').getByRole('slider', {name:/ pip$/i});
+    await expect.poll(async () => Number(await pipSlider.getAttribute('max'))).toBeCloseTo(16.928186, 5);
+    await pipSlider.press('End');
+    await expect.poll(async () => (await snapshot()).pose[pip.name]).toBeCloseTo(1.57, 8);
+    await units.click();
     for (const suffix of ['thumb_rota_block_joint','thumb_rotaback_joint2','thumb_MCP_joint','thumb_PIP_joint','index_swing_joint']) {
       const name = `${side}_hand_${suffix}`;
       const joint = state.joints.find(j => j.name === name);

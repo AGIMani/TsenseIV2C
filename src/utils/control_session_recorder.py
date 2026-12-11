@@ -28,7 +28,7 @@ LOG_PART_BYTES = 512 * 1024 * 1024
 
 def control_log_directory(metadata: Mapping[str, Any] | None = None) -> Path:
     model = str((metadata or {}).get("model_id", "TsenseI_v2")).lower()
-    folder = "A30" if "v3_0" in model or "a30" in model else "A32" if "v3_2" in model or "a32" in model else "V2"
+    folder = "A30" if "v3_0" in model or "a30" in model else "A32" if "v3_2" in model or "a32" in model or "a3.2" in model else "V2"
     root = control_log_parent()
     return root / folder
 

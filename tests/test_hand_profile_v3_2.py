@@ -111,14 +111,14 @@ def test_profile_retarget_and_hardware_placeholder(side, monkeypatch):
     import TsenseI_retargeting.toporetarget as topo
 
     def unavailable(*args, **kwargs):
-        raise AssertionError("The default profile must not need optional Pinocchio")
+        raise AssertionError("The default profile must use the SDK")
 
-    monkeypatch.setattr(topo, "_PinocchioKeypointKinematics", unavailable)
+    monkeypatch.setattr(topo.TopoRetargeter, "__init__", unavailable)
     session = HandModelSession(hand_side=side)
     solver = session.profile.create_retargeter(side)
     assert len(solver.joint_names) == 20
-    assert solver.config.kinematics_backend == "numpy"
-    assert solver._analytic_kinematics is not None
+    assert solver.config.backend == "tsensei-retarget"
+    assert solver.display_kinematics is not None
     points = solver.fk.compute()
     assert points.shape == (21, 3)
     pose = session.retarget(points)

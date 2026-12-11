@@ -22,6 +22,8 @@ public:
     bool open() override;
     void close() override;
     bool send(const uint8_t *p, size_t n) override;
+    SendStatus sendFrame(const uint8_t *p, size_t n) override;
+    void cancelIo() override;
     size_t recv(uint8_t *p, size_t n, int timeout_ms) override;
     bool isOpen() const override;
     std::string name() const override { return port_; }

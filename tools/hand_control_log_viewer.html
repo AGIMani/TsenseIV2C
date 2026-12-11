@@ -89,7 +89,7 @@
         <span id="usageLogParent" class="hint"></span>
       </div>
       <div class="chart-tools">
-        <label>型号 <select id="usageModel"><option value="A32">A3.2 with ID</option></select></label>
+        <label>型号 <select id="usageModel"><option value="A32">A3.2 with ID / 钢琴手</option></select></label>
         <label>手侧 <select id="usageSide"><option value="left">左手</option><option value="right">右手</option></select></label>
         <label>设备名称 <input id="usageName" maxlength="80" placeholder="可选，如样机 01"></label>
         <label>开始 <input id="usageStart" type="datetime-local" step="1"></label>
@@ -481,7 +481,7 @@ function elapsedDuration(){return Math.max(0,finiteValue(state.end?.t)||0,usageS
 function writeSuccessLabel(){return isA32Log()?"SDK 写入成功":"串口写入成功";}
 function resetData(){for(const stage of JOINT_STAGES)angleStages[stage.key]=[];usageScan={min:Infinity,max:0,sides:new Set()};for(const key of ["retarget","skipped","planner","h7","mp","raw","control","filtered","filterDetail","conversion","downlink","telemetry","board","sdk","sdkEvents","events"])state[key]=[];state.meta=null;state.end=null;state.counts={};state.inferredModel=null;}
 function isA30Log(){return ["TsenseI_v3_0","TsenseI_v3_0_withid"].includes(state.meta?.metadata?.model_id)||state.inferredModel==="TsenseI_v3_0";}
-function isA32Log(){return ["TsenseI_v3_2","TsenseI_v3_2_withid"].includes(state.meta?.metadata?.model_id||state.inferredModel);}
+function isA32Log(){return ["TsenseI_v3_2","TsenseI_v3_2_withid","TsenseI_A3.2_withid_piano"].includes(state.meta?.metadata?.model_id||state.inferredModel);}
 function availableSides(){
   const counts={left:0,right:0};
   for(const stage of JOINT_STAGES)for(const row of angleStages[stage.key])if(row.hand_side in counts)counts[row.hand_side]++;
@@ -783,7 +783,7 @@ function consume(row) {
   if(row.type==="board_telemetry"&&typeof row.payload_hex==="string"&&/^[0-9a-f]{16}$/i.test(row.payload_hex))
     row={...row,...A3Telemetry.boardTelemetry(Uint8Array.from(row.payload_hex.match(/../g),b=>parseInt(b,16)))};
   if(row.type==="telemetry")row=repairLegacySignedZero(row);
-  if(row.type==="telemetry"&&(isA32Log()||/^a32-native-sdk-state\/v[12]$/.test(row.telemetry_format||"")||["TsenseI_v3_2","TsenseI_v3_2_withid"].includes(row.model_id)))
+  if(row.type==="telemetry"&&(isA32Log()||/^a32-native-sdk-state\/v[12]$/.test(row.telemetry_format||"")||["TsenseI_v3_2","TsenseI_v3_2_withid","TsenseI_A3.2_withid_piano"].includes(row.model_id)))
     row=normalizeA32Telemetry(row);
   if(row.type!=='session'){
     if(Number.isFinite(row.t)){usageScan.min=Math.min(usageScan.min,row.t);usageScan.max=Math.max(usageScan.max,row.t);}

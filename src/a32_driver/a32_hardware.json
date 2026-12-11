@@ -24,7 +24,7 @@
       "unit": "mm",
       "limits": [
         0.0,
-        11.755805038540789
+        16.928186012160076
       ],
       "direction": 1,
       "offset": 0
@@ -247,9 +247,9 @@
     }
   ],
   "joint_coordinate_version": "a32-signed-swing-v2",
-  "range_note": "2026-11-16: User-authorized with-ID CAD limits: thumb rotary outputs 130/100 degrees; finger swing +/-20 degrees; thumb MCP/IP 90 degrees, other flexion 1.57 rad via mapper. Calibrated SDK 1.1.15 linkage curves, channel direction and offset are unchanged. Bare A3.2 retains its previous rotary command limits through model_limits.",
-  "sdk_version": "1.1.15",
-  "conversion": "sdk-1.1.15-calibrated-linkage",
+  "range_note": "2026-11-16: User-authorized with-ID CAD limits: thumb rotary outputs 130/100 degrees; finger swing +/-20 degrees; thumb MCP/IP 90 degrees, other flexion 1.57 rad via mapper. SDK 2.0.0 uses the medium linkage for all four PIPs, including self 1. Channel direction and offset are unchanged. Bare A3.2 retains its previous rotary command limits through model_limits.",
+  "sdk_version": "2.0.0",
+  "conversion": "sdk-2.0.0-calibrated-linkage",
   "supported_sides": [
     "left",
     "right"

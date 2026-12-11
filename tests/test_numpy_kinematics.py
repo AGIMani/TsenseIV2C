@@ -12,9 +12,9 @@ from online_control.online_motion_track.main import WebSession
 @pytest.mark.parametrize("model", ["TsenseI_v2", "TsenseI_v3_0", "TsenseI_v3_0_withid",
                                   "TsenseI_v3_2", "TsenseI_v3_2_withid"])
 @pytest.mark.parametrize("side", ["left", "right"])
-def test_default_profile_backend_matches_its_calibrated_fk_and_jacobian(model, side):
+def test_reference_backend_matches_its_calibrated_fk_and_jacobian(model, side):
     from hand_profiles import load_hand_profile
-    solver = load_hand_profile(model).create_retargeter(side)
+    solver = load_hand_profile(model).create_reference_retargeter(side)
     assert solver.config.kinematics_backend == "numpy"
     backend = solver._analytic_kinematics
     q = solver.lower * .6 + solver.upper * .4
@@ -33,7 +33,7 @@ def test_profile_respects_explicit_backend_and_disabled_analytic_options():
     from hand_profiles import load_hand_profile
     profile = load_hand_profile("TsenseI_v3_2")
     options = {**profile.retarget_options, "kinematics_backend": "auto", "use_analytic_jacobian": False}
-    solver = replace(profile, retarget_options=options).create_retargeter()
+    solver = replace(profile, retarget_options=options).create_reference_retargeter()
     assert solver.config.kinematics_backend == "auto"
     assert solver._analytic_kinematics is None
     assert profile.retarget_options != options
@@ -43,11 +43,11 @@ def test_profile_respects_explicit_backend_and_disabled_analytic_options():
 def test_analytic_numpy_jacobian_against_independent_fk_finite_differences(side):
     session = WebSession(side, recording=False)
     solver = session.pipeline.session.retargeter
-    backend = solver._analytic_kinematics
+    backend = solver.display_kinematics
     assert backend is not None
     rng = np.random.default_rng(926)
     for _ in range(3):
-        q = rng.uniform(solver.lower, solver.upper)
+        q = np.array([rng.uniform(*session.pipeline.session.limits[n]) for n in solver.joint_names])
         actual, jac = backend.compute_points_and_jacobian(q)
         def fk(values):
             return solver.fk.compute(dict(zip(solver.joint_names, values)))
@@ -65,12 +65,12 @@ def test_numpy_matches_original_pinocchio(side):
     from TsenseI_retargeting.toporetarget import _PinocchioKeypointKinematics
     session = WebSession(side, recording=False)
     solver = session.pipeline.session.retargeter
-    other = _PinocchioKeypointKinematics(solver.urdf_path, solver.fk.keypoints,
+    other = _PinocchioKeypointKinematics(solver.config.urdf_path, solver.fk.keypoints,
                                          solver.joint_names, solver.fk.model)
     rng = np.random.default_rng(31)
     for _ in range(8):
-        q = rng.uniform(solver.lower, solver.upper)
-        a, aj = solver._analytic_kinematics.compute_points_and_jacobian(q)
+        q = np.array([rng.uniform(*session.pipeline.session.limits[n]) for n in solver.joint_names])
+        a, aj = solver.display_kinematics.compute_points_and_jacobian(q)
         b, bj = other.compute_points_and_jacobian(q)
         np.testing.assert_allclose(a, b, atol=1e-12)
         np.testing.assert_allclose(aj, bj, atol=1e-12)

@@ -1,8 +1,9 @@
 hand 原生 Ubuntu 网页版迁移包
-当前网页范围：仅 A3.2 with ID（左右手），手势页只提供 Mink 避碰与关闭保护。
+手势工作台、动态标定页和动作播放页支持 A3.2 with ID 外壳版与钢琴手的左右手。
 动作播放不提供碰撞避让。旧型号和旧碰撞模式的下文记录仅供历史参考。
 2026-11-16：A3.2 with ID 使用最新“外壳版.zip”提供的左右手，基坐标位于腕部安装孔。
-项目只保留这两份运行 URDF；旧型号及重复来源 URDF 已移出，注册表与打包同步。
+选择「A3.2 with ID 钢琴手」可加载 TsenseI_A3.2_withid_piano 的 URDF、21 点标定和独立指间碰撞模型。
+钢琴手的拇指安装角和中指末节位置有别于外壳版，手势跟踪与标定预览使用 TsenseIRetarget 1.1.0 的钢琴手原生适配库，创建会话时读取该侧 URDF 和 21 点标定。
 网页、SDK和下发限位保持新版范围（拇指根轴130°/100°，四指侧摆±20°）。
 关节名称映射、来源备份、重建和验证见 docs/a32_withid_20261116.md。
 目标：Ubuntu 24.04 LTS，x86_64 / amd64，Python 3.12。
@@ -40,8 +41,8 @@ hand 原生 Ubuntu 网页版迁移包
 先安装系统依赖（需联网）：
   sudo apt update
   sudo apt install -y python3.12 python3.12-venv python3.12-dev build-essential cmake \
-    ninja-build ca-certificates pkg-config libffi-dev libgl1 libegl1 libopengl0 libglib2.0-0t64 \
-    libusb-1.0-0 libudev-dev usbutils nodejs npm
+    ninja-build ca-certificates git pkg-config libffi-dev libgl1 libegl1 libopengl0 libglib2.0-0t64 \
+    libusb-1.0-0 libudev-dev usbutils acl nodejs npm
 
 安装两套独立环境：
   bash migration/ubuntu/install.sh all
@@ -51,10 +52,27 @@ hand 原生 Ubuntu 网页版迁移包
 play 已移除 PySide6/shiboken6；当前动作编辑器仅接受对应手别的 A3.2 with ID 动作文件。
 不再提供桌面 GUI 启动器或 GUI 环境清单。重构范围与测试详见 migration/ubuntu/VALIDATION.txt。
 
-A3.2/withid 已于 2026-10-10 更新到用户提供的 SDK 1.1.14，包括标定闭环
-角度/行程换算、拇指 MCP 16.95 mm 上限、电角度分类修正和 SELF 安培电流。
-源码及压缩包校验见 vendor/a3-cpp-sdk/sdk-source.json，详情见
-docs/A32_NATIVE_SDK.md。同一旧动作角度的行程将按新版算法计算，旧日志保留原单位。
+手势工作台的 A3.2 with ID 重定向使用 AGIMani/TsenseIRetarget 1.1.0
+Linux x86_64 动态库，固定提交 e45ecdcf0363e46cabe755dce3ac6933ea112490。
+track/all 安装将 SDK 和配套数值库下载到 vendor/tsensei-retarget，并校验上游文件。
+已有 track 环境只需在项目根目录执行以下命令，再重启手势工作台：
+  bash migration/ubuntu/install-retarget-sdk.sh
+离线安装可在命令后附上已解压的同版本 SDK 目录。运行时从本地加载动态库，
+需要系统 libstdc++6 和 zlib1g，play 环境独立。验证两侧求解可运行：
+  bash migration/ubuntu/start-track.sh --check
+外壳版的网页跟踪、实机跟踪子进程与标定预览都使用此库。每个会话单独加载所选手的
+21 点标定；编辑器保存后，新建跟踪会话即可使用。角度录制的 session_start
+包含 retarget_config.backend 和 sdk_version。SDK 默认开启对指吸引，可在
+hand_profile.yaml 的 retarget.pinch_enabled 切换。连续帧复用同一 SDK 句柄；
+启用 Mink 时，每帧求解结果都经过避碰检查，再交给后续控制。
+上游版本：https://github.com/AGIMani/TsenseIRetarget/tree/e45ecdcf0363e46cabe755dce3ac6933ea112490
+
+A3.2 动作播放和手势跟踪共用 SDK 2.0.0（2026-12-11）。
+源码固定到 AGIMani/a3.2_cpp_sdk_v2 的提交 75068daa34c80b8692ea09bee6e94f0da377564b。
+小拇指 PIP（self 1）采用中电机曲线。SDK 在 90° 时为 16.939022 mm，
+网页在模型端点 1.57 rad 时为 16.928186 mm。旧动作仍保存关节角，复用时会产生新版行程。
+连接实物前请确认小拇指使用 v2 对应机构。源码校验和适配说明见
+vendor/a3-cpp-sdk/sdk-source.json 和 docs/A32_NATIVE_SDK.md。
 已有服务需在停止控制后分别重启 track/play，才能加载本次更新。
 A3.2 驱动可在新机重新编译：
   bash src/a32_driver/build_native_linux.sh
@@ -250,12 +268,14 @@ WebXR 需要安全上下文；若出现证书错误或无法进入 XR，应先�
 
 四、USB 机械手
 原生 Ubuntu 直接插 USB，无需 usbipd-win、WSL 附加或 Windows 计划任务。
-为当前用户配置串口权限：
-  sudo usermod -aG dialout "$USER"
-  sudo install -m 0644 migration/ubuntu/70-hand-h7.rules /etc/udev/rules.d/70-hand-h7.rules
-  sudo udevadm control --reload-rules
-注销并重新登录，重新插拔设备，然后检查：
-  ls -l /dev/serial/by-id/ /dev/ttyACM*
+先插入机械手，再以普通用户运行 start-track.sh 或 start-play.sh。
+启动器仅在已连接的 ttyACM/ttyUSB 串口缺少读写权限时调用授权脚本。按终端提示输入 sudo 密码后，
+脚本将当前用户加入 dialout 组，安装 H7 udev 规则，并为已连接的串口添加立即生效的用户 ACL。
+当前这次启动即可连接；注销并重新登录一次后，后续插拔可使用 dialout 组权限。
+若在网页启动后才插入设备并遇到权限错误，可在项目根目录运行以下命令，再回网页重试：
+  bash setup-serial-permissions.sh
+只检查当前用户、设备和权限：
+  bash setup-serial-permissions.sh --check
 规则对应现场 H7 VID:PID 0483:5740；其他设备按实际 ID/驱动调整。
 串口号可能变化，在页面选择新机实际端口。上述检查不会发送运动指令。
 
@@ -302,3 +322,12 @@ GitHub 源码副本说明
   为约 917 MB 的离线安装包，未纳入普通 Git 上传；原本地文件保留。
   新机器需要另外获取对应的 Ultraleap Linux 安装包。
 - FILES.sha256 是原迁移包快照校验清单，不是当前 Git 检出的完整校验清单。
+
+钢琴手快速重定向库
+  Linux x86_64 预编译库随项目提供，与普通 with ID 共用 vendor/tsensei-retarget/lib 的数值运行库。
+  钢琴手 C++ 适配保留 TsenseIRetarget 1.1.0 的求解器，通过 tsr_create_urdf 加载活动侧的 URDF 和标定 YAML。
+  修改 URDF 后新建跟踪会话即可加载。标定页可在当前会话预览改点。标定仍需实物复核。
+  开发机如需重建，使用 C/C++17 工具链、CMake 3.22+ 和 Eigen 3.4，先安装普通重定向 SDK，再在项目根目录执行
+    cmake -S src/a32_kinematics/piano_sdk -B .work/piano-retarget -DCMAKE_BUILD_TYPE=Release
+    cmake --build .work/piano-retarget --parallel 4
+    cmake --install .work/piano-retarget --prefix src/a32_kinematics/piano_sdk

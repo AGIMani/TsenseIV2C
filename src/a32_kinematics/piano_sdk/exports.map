@@ -1,0 +1,15 @@
+TSENSEI_1.0 {
+  global:
+    tsr_create_urdf;
+    tsr_reload_calibration;
+    tsr_reset;
+    tsr_destroy;
+    tsr_solve;
+    tsr_joint_name;
+    tsr_last_error;
+  local: *;
+};
+
+TSENSEI_1.1 {
+  global: tsr_set_pinch_enabled;
+} TSENSEI_1.0;

@@ -9,7 +9,7 @@ import math
 from numbers import Real
 import threading
 
-from hand_profiles import load_hand_profile
+from hand_profiles import A32_MODEL_IDS, load_hand_profile
 
 
 _LOCK = threading.RLock()
@@ -91,7 +91,7 @@ def feedback_pose(data):
     if not isinstance(data, dict):
         raise ValueError("需要 JSON 对象")
     model, side = data.get("model_id"), data.get("side")
-    if model != "TsenseI_v3_2_withid":
+    if model not in A32_MODEL_IDS:
         raise ValueError("未知手型")
     if side not in ("left", "right"):
         raise ValueError("手别必须为 left 或 right")

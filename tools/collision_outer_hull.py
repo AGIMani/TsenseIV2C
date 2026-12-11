@@ -167,7 +167,7 @@ def update_urdf_collisions(path: Path, mesh_files: dict[str, str]) -> None:
 
 
 def upgrade_geometry(profile, geometry: dict, *, max_error: float = DEFAULT_ERROR,
-                     force: bool = False) -> dict:
+                     force: bool = False, preserve_urdf: bool = False) -> dict:
     """Regenerate all canonical collision links and the active runtime subset."""
     from TsenseI_retargeting.fk.urdf import UrdfModel
     report_path = profile.root / "collision_mesh_report.json"
@@ -181,6 +181,11 @@ def upgrade_geometry(profile, geometry: dict, *, max_error: float = DEFAULT_ERRO
             fit_mirror[0 if profile.mirror_axis == "x" else 1] = -1
         collision_links = {link.get("name") for link in model.root.findall("link")
                            if link.findall("collision")}
+        if preserve_urdf:
+            # The piano URDF retains its original multi-part CAD collisions.
+            # Only the links used by the runtime MJCF need a separate envelope.
+            collision_links = {spec["link"].replace("left_hand", f"{side}_hand")
+                               .replace("Left_hand", f"{side.title()}_hand") for spec in geometry["geoms"]}
         mesh_files = {}
         for link in model.links:
             if link not in collision_links:
@@ -211,7 +216,8 @@ def upgrade_geometry(profile, geometry: dict, *, max_error: float = DEFAULT_ERRO
             mesh_files[link] = "../" + row["mesh"]
             print(f"{profile.model_id} {side} {link}: {row['full_hull_vertices']} -> "
                   f"{row['vertices']} vertices, excess {row['max_excess_mm']:.3f} mm", flush=True)
-        update_urdf_collisions(model.urdf_path, mesh_files)
+        if not preserve_urdf:
+            update_urdf_collisions(model.urdf_path, mesh_files)
     by_key = {(row["side"], row["link"]): row for row in rows}
     for spec in geometry["geoms"]:
         if not spec.get("finger") and "palm" not in spec["link"].lower():

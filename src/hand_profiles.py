@@ -15,10 +15,12 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 A30_MODEL_IDS = ()
-A32_MODEL_IDS = ("TsenseI_v3_2_withid",)
+PIANO_MODEL_ID = "TsenseI_A3.2_withid_piano"
 PROFILE_PATHS = {
     "TsenseI_v3_2_withid": ROOT / "assets/hands/TsenseI_hand_v3_2_withid/hand_profile.yaml",
+    PIANO_MODEL_ID: ROOT / "assets/hands" / PIANO_MODEL_ID / "hand_profile.yaml",
 }
+A32_MODEL_IDS = tuple(PROFILE_PATHS)
 
 
 class HardwareAdapter(Protocol):
@@ -38,6 +40,7 @@ class HandModelProfile:
     retarget_options: dict = field(default_factory=dict)
     mirror_axis: str = "y"
     right_hand_provisional: bool = False
+    retarget_backend: str = "tsensei-retarget"
 
     def path(self, key: str, hand_side: str = "left") -> Path:
         if hand_side not in self.sides:
@@ -65,18 +68,29 @@ class HandModelProfile:
                 "quality_status": data.get("quality_status", "Draft")}
 
     def create_retargeter(self, hand_side: str = "left"):
+        """Create a fresh solver with the selected hand's kinematics."""
+        if self.retarget_backend == "urdf":
+            return self.create_reference_retargeter(hand_side)
+        if self.retarget_backend != "tsensei-retarget":
+            raise ValueError(f"Unknown retarget backend: {self.retarget_backend}")
+        from a32_kinematics.native_retarget import NativeRetargeter
+        self._check_retarget_assets()
+        return NativeRetargeter(self, hand_side)
+
+    def _check_retarget_assets(self):
+        reserved = {"robot_root", "urdf_path", "keypoints_path", "joint_names", "initial_joint_values"}
+        if reserved.intersection(self.retarget_options):
+            raise ValueError("retarget options must not override model assets")
+
+    def create_reference_retargeter(self, hand_side: str = "left"):
+        """Build the analytical URDF solver for this model and side."""
         from TsenseI_retargeting import TopoRetargetConfig, TopoRetargeter
         # V2 right assets share calibrated left solver. V3.2 has a true right
         # URDF and mirrored local points and can solve either side directly.
         solver_side = self.sides[hand_side].get("solver_side", hand_side)
         names = tuple(n for n in self.joint_limits(solver_side) if n not in self.fixed_joints)
-        # Asset selection belongs to the profile's sides, never solver tuning.
-        reserved = {"robot_root", "urdf_path", "keypoints_path", "joint_names", "initial_joint_values"}
-        if reserved.intersection(self.retarget_options):
-            raise ValueError("retarget options must not override model assets")
-        # Profiles also power offline preview and calibration. Use the same
-        # portable analytic backend as the web pipeline, without requiring an
-        # optional Pinocchio installation. An explicit profile choice wins.
+        self._check_retarget_assets()
+        # Keep offline reference calculations portable without Pinocchio.
         options = {"kinematics_backend": "numpy", **self.retarget_options}
         return TopoRetargeter(TopoRetargetConfig(
             robot_root=self.root, urdf_path=self.path("urdf", solver_side),
@@ -97,7 +111,7 @@ class HandModelProfile:
 
 def load_hand_profile(model_id: str = "TsenseI_v3_2_withid") -> HandModelProfile:
     if model_id not in PROFILE_PATHS:
-        raise ValueError(f"Model is not installed: {model_id}; only TsenseI_v3_2_withid shell CAD is available")
+        raise ValueError(f"Model is not installed: {model_id}")
     path = PROFILE_PATHS[model_id]
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if data["model_id"] != model_id or data["schema_version"] != 1:
@@ -107,7 +121,8 @@ def load_hand_profile(model_id: str = "TsenseI_v3_2_withid") -> HandModelProfile
                             bool(data.get("hardware", {}).get("enabled", False)),
                             dict(data.get("retarget", {})),
                             data.get("mirror_axis", "y"),
-                            bool(data.get("right_hand_provisional", False)))
+                            bool(data.get("right_hand_provisional", False)),
+                            data.get("retarget_backend", "tsensei-retarget"))
 
 
 class HandModelSession:
@@ -146,20 +161,14 @@ class HandModelSession:
             self.collision = self.profile.create_collision_filter(self.hand_side)
         return self.collision
 
-    def retarget(self, points_21, *, collision: bool = False) -> dict[str, float]:
-        import numpy as np
+    def ensure_retargeter(self):
         if self.retargeter is None:
             self.retargeter = self.profile.create_retargeter(self.hand_side)
-        points = np.array(points_21, dtype=float, copy=True)
-        shared_left = self.profile.sides[self.hand_side].get("solver_side") == "left" and self.hand_side == "right"
-        if shared_left:
-            points[:, 1] *= -1
-        result = self.retargeter.retarget(points, include_artifacts=False)
-        if not result.success:
-            raise RuntimeError(f"Retarget failed: {result.diagnostics}")
+        return self.retargeter
+
+    def retarget(self, points_21, *, collision: bool = False) -> dict[str, float]:
+        result = self.ensure_retargeter().retarget(points_21, include_artifacts=False)
         values = {**result.joint_values, **self.profile.fixed_joints}
-        if shared_left:
-            values = {k.replace("left_hand_", "right_hand_", 1): v for k, v in values.items()}
         return self.set_pose(values, collision=collision)
 
     def send_to_hardware(self) -> None:

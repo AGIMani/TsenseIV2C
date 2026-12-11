@@ -22,4 +22,20 @@ hand_require_venv() {
     exit 1
   fi
 }
+hand_prepare_serial_permissions() {
+  local arg port
+  for arg in "$@"; do
+    case "$arg" in --check|--help|-h) return 0 ;; esac
+  done
+  for port in /dev/ttyACM* /dev/ttyUSB*; do
+    [[ -c "$port" && ! -L "$port" ]] || continue
+    if [[ ! -r "$port" || ! -w "$port" ]]; then
+      printf '当前用户缺少 %s 的读写权限，正在通过 sudo 配置串口权限。\n' "$port" >&2
+      if ! bash "$HAND_PROJECT_ROOT/setup-serial-permissions.sh" --user "$(id -un)" >&2; then
+        echo '串口授权失败，网页将继续启动。可在终端运行 bash setup-serial-permissions.sh 后重试连接。' >&2
+      fi
+      break  # The helper handles all attached serial ports in one call.
+    fi
+  done
+}
 cd -- "$HAND_PROJECT_ROOT"

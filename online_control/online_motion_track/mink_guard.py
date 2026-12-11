@@ -12,12 +12,19 @@ import time
 from numbers import Integral
 
 import numpy as np
+from hand_profiles import A32_MODEL_IDS
 
 from online_control.online_motion_track.collision_queries import ConservativePairBounds
 
 
+class _SearchExpired(Exception):
+    """Abandon an unverified candidate without changing the last accepted pose."""
+
+
 class MinkCollisionGuard:
-    def __init__(self, profile, side, *, max_path_refinements=128):
+    # Same joint-displacement bound for the local QP and the fallback short step.
+    contact_step_rad = .12
+    def __init__(self, profile, side, *, max_path_refinements=128, search_budget_ms=None):
         import mink
         import mujoco
         from qpsolvers import solve_qp
@@ -26,6 +33,10 @@ class MinkCollisionGuard:
                 or not isinstance(max_path_refinements, Integral) or max_path_refinements < 1):
             raise ValueError("max_path_refinements must be a positive integer")
         self.max_path_refinements = int(max_path_refinements)
+        if search_budget_ms is not None and (not np.isfinite(search_budget_ms) or search_budget_ms <= 0):
+            raise ValueError("search_budget_ms must be finite and positive")
+        self.search_budget_ms = search_budget_ms
+        self._deadline = None
 
         class EnvelopeCollisionLimit(mink.CollisionAvoidanceLimit):
             """Keep Mink's Jacobian/QP assembly, strengthen only its broadphase."""
@@ -55,7 +66,7 @@ class MinkCollisionGuard:
             names = tuple(self.model.body(self.model.geom_bodyid[g]).name for g in (a, b))
             # Preserve the previous effective margins: the existing with-ID
             # meshes always used 0.5 mm; ordinary hands allow a 0.05 mm pinch.
-            is_pinch = (not profile.model_id.endswith("_withid") and thumb_tip in names
+            is_pinch = (profile.model_id not in A32_MODEL_IDS and not profile.model_id.endswith("_withid") and thumb_tip in names
                         and any(n.endswith("_DIP_link") for n in names))
             (tips if is_pinch else normal).append(([a], [b]))
         # Small margins fit a hand better than Mink's general-purpose 5 mm default.
@@ -140,9 +151,15 @@ class MinkCollisionGuard:
         self._path_refinements = 0
         self._refinement_keys = set()
         self._path_budget_exhausted = False
+        self._path_checks = 0
         self._blocking_pairs = set()
 
+    def _check_deadline(self):
+        if self._deadline is not None and time.perf_counter() >= self._deadline:
+            raise _SearchExpired
+
     def _bounds_at(self, q):
+        self._check_deadline()
         key = q.tobytes()
         bounds = self._bound_cache.get(key)
         if bounds is None:
@@ -247,6 +264,8 @@ class MinkCollisionGuard:
         """Return a witness set of unsafe/uncertified pairs, never just a flag."""
         key = (start.tobytes(), end.tobytes())
         if key not in self._path_cache:
+            self._check_deadline()
+            self._path_checks += 1
             self._path_cache[key] = self._check_path(start, end)
         else:
             self._cache_hits += 1
@@ -272,6 +291,7 @@ class MinkCollisionGuard:
         return ()
 
     def _segment_blockers(self, start, end, depth, radii=None):
+        self._check_deadline()
         first, second = self._distances(start), self._distances(end)
         delta = end - start
         travel = self.bounds.swept_displacement(delta) if radii is None else radii @ np.abs(delta)
@@ -320,7 +340,9 @@ class MinkCollisionGuard:
         involved = np.zeros(len(self._group_joints), dtype=bool)
         candidate = desired.copy()
         # Each failing pass reduces at least one chain, eventually to zero.
-        attempts = 9 if backtrack else 1
+        attempts = 1
+        if backtrack:
+            attempts = 3 if self.search_budget_ms is not None else 9
         for _ in range(attempts * len(reductions) + 1):
             blockers = (self._path_blockers(q, candidate)
                         or self._path_blockers(self.q, candidate))
@@ -353,8 +375,8 @@ class MinkCollisionGuard:
         matrix, bound = self._contact_constraints(q)
         active = np.isfinite(bound)
         matrix, bound = matrix[active], bound[active]
-        lower = np.maximum(self.lower - q, -.12)[joints]
-        upper = np.minimum(self.upper - q, .12)[joints]
+        lower = np.maximum(self.lower - q, -self.contact_step_rad)[joints]
+        upper = np.minimum(self.upper - q, self.contact_step_rad)[joints]
         hessian = self._hessian[np.ix_(joints, joints)]
         linear = (q - target)[joints]
         step = self.solve_qp(hessian, linear, matrix[:, joints], bound,
@@ -368,6 +390,7 @@ class MinkCollisionGuard:
         # and jointly correct the joints, instead of only shrinking their motion
         # until the entire finger stalls on the clearance boundary.
         for _ in range(3):
+            self._check_deadline()
             candidate = q + delta
             violated = self._violating_pairs(candidate)
             if not violated:
@@ -390,43 +413,83 @@ class MinkCollisionGuard:
             delta[joints] = restored
         return delta
 
-    def project(self, pose):
+    def _tracking_destination(self, q, target, started, budget_s):
+        if not self._feasible(target):
+            return target  # The blocked pairs will select the fingers for the QP.
+        # Reserve most of the frame for a verified short move if proving the
+        # whole jump is expensive. Completed proofs are in the per-frame cache.
+        self._deadline = started + budget_s * .25
+        try:
+            self._path_feasible(q, target)
+            return target
+        except _SearchExpired:
+            delta = target - q
+            desired = target.copy()
+            for joints in self._group_joints:
+                largest = float(np.max(np.abs(delta[joints])))
+                if largest > self.contact_step_rad:
+                    desired[joints] = q[joints] + delta[joints] * (self.contact_step_rad / largest)
+            return desired
+
+    def project(self, pose, *, confirmed_pose=None):
         started = time.perf_counter()
         self._begin_frame()
         target = self._vector(pose)
+        if confirmed_pose is not None:
+            anchor = self._vector(confirmed_pose)
+            if any(abs(confirmed_pose[n] - a) > 1e-8 for n, a in zip(self.names, anchor)):
+                raise ValueError("已下发姿态超出 Mink 关节范围")
+            if not self._feasible(anchor):
+                raise ValueError("已下发姿态不满足 Mink 最小间距")
+            self.q = anchor.copy()
         raw_distances = self._distances(target)
         q = self.q.copy()
+        desired = target
         iterations = 0
         status = "clear"
-        if self._path_feasible(q, target):
-            q = target
-        else:
-            status = "limited"
-            # First deliver independently safe finger targets exactly. Only the
-            # blocked chains enter the iterative contact-normal projection.
-            q, involved = self._advance_fingers(q, target, backtrack=False)
-            for iterations in range(1, 13):
-                joints = np.flatnonzero(involved[self._joint_group])
-                # Uninvolved chains are already at their requested targets.
-                # Keep all joints of the involved chains free: Mink imposes
-                # only n.T @ (J_b - J_a) @ dq >= margin - distance, not a lock
-                # on individual joints or on tangential contact-point motion.
-                delta = self._contact_step(q, target, joints)
-                if delta is None:
-                    status = "held_solver_failure"
-                    break
-                if np.max(np.abs(delta)) < 1e-5:
-                    break
-                candidate, blocked = self._advance_fingers(
-                    q, np.clip(q + delta, self.lower, self.upper), backtrack=True)
-                expanded = np.any(blocked & ~involved)
-                involved |= blocked
-                if np.array_equal(candidate, q) and not expanded:
-                    status = "held_distance_check"
-                    break
-                q = candidate
-                if np.max(np.abs(target - q)) < 1e-4:
-                    break
+        realtime = self.search_budget_ms is not None
+        try:
+            if realtime:
+                budget_s = self.search_budget_ms / 1000
+                desired = self._tracking_destination(q, target, started, budget_s)
+                self._deadline = started + budget_s
+            if self._path_feasible(q, desired):
+                q = desired
+                if not np.array_equal(desired, target):
+                    status = "limited"
+            else:
+                status = "limited"
+                # First deliver independently safe finger targets exactly. Only the
+                # blocked chains enter the iterative contact-normal projection.
+                q, involved = self._advance_fingers(q, desired, backtrack=False)
+                max_iterations = 1 if realtime else 12
+                for iterations in range(1, max_iterations + 1):
+                    self._check_deadline()
+                    joints = np.flatnonzero(involved[self._joint_group])
+                    # Uninvolved chains are already at their requested targets.
+                    # Keep all joints of the involved chains free: Mink imposes
+                    # only n.T @ (J_b - J_a) @ dq >= margin - distance, not a lock
+                    # on individual joints or on tangential contact-point motion.
+                    delta = self._contact_step(q, target, joints)
+                    if delta is None:
+                        status = "held_solver_failure"
+                        break
+                    if np.max(np.abs(delta)) < 1e-5:
+                        break
+                    candidate, blocked = self._advance_fingers(
+                        q, np.clip(q + delta, self.lower, self.upper), backtrack=True)
+                    expanded = np.any(blocked & ~involved)
+                    involved |= blocked
+                    if np.array_equal(candidate, q) and not expanded:
+                        status = "held_distance_check"
+                        break
+                    q = candidate
+                    if np.max(np.abs(target - q)) < 1e-4:
+                        break
+        except _SearchExpired:
+            status = "limited_time_budget"
+        finally:
+            self._deadline = None
         final_distances = self._distances(q)
         if np.any(final_distances < self.margins - 1e-7):
             raise RuntimeError("Mink 输出距离校验失败")
@@ -450,6 +513,8 @@ class MinkCollisionGuard:
             "cache_hits": self._cache_hits,
             "kinematics_calls": self._kinematics_calls,
             "witness_certificates": self._witness_certificates,
+            "path_checks": self._path_checks, "search_budget_ms": self.search_budget_ms,
+            "search_budget_exhausted": status == "limited_time_budget",
             "path_refinements": self._path_refinements,
             "path_refinement_budget": self.max_path_refinements,
             "path_budget_exhausted": self._path_budget_exhausted,

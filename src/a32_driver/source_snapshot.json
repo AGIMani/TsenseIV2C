@@ -1,18 +1,17 @@
 {
-  "sdk_version": "1.1.15",
+  "sdk_version": "2.0.0",
   "abi_version": 2,
   "platform": "linux",
   "source_sdk": "vendor/a3-cpp-sdk",
-  "source_repository": "https://github.com/AGIMani/a3.2_cpp_sdk",
-  "source_ref": "fd676e5a3296e5e3ada2734d290acc443206e000",
-  "source_archive": "a3.2_cpp_sdk-main.zip",
-  "source_archive_sha256": "aad3365c2e536fa9be32f03fed0b3f4bc445a63e3615de48d4052b5ce8cc6056",
+  "source_repository": "https://github.com/AGIMani/a3.2_cpp_sdk_v2",
+  "source_ref": "75068daa34c80b8692ea09bee6e94f0da377564b",
   "imported_source_manifest": "vendor/a3-cpp-sdk/sdk-source.json",
   "native_implementation": "a3-sdk-protocol-linux-abi2/1.0",
   "native_library_file": "bin/liba32_native.so",
-  "native_library_sha256": "c777a44976bdcb686ad171b45a7ff19ae305c21a9a3321626b80f7082fce9dd6",
-  "hardware_config_sha256": "0aca186af226fc9c46f68c7215630f58a30123086de579ccd96c83bfa73f7d93",
-  "conversion": "sdk-1.1.15-calibrated-linkage",
+  "native_library_sha256": "f3c47cd1b02b7a0dd3e49535400bbc46cb10a7f9f58150aed1e787f88df7529b",
+  "hardware_config_sha256": "2ff02f8aa142202bc4e42bb45740b65d6f861b33c4f410c4a3c965c087ea895f",
+  "conversion": "sdk-2.0.0-calibrated-linkage",
   "conversion_source": "vendor/a3-cpp-sdk/src/Stroke.cpp",
-  "conversion_source_sha256": "b06f545a97146ea3fc5fb5086ff11d7230566e1c248a3b0fb1d94f32b6e196a2"
+  "conversion_source_sha256": "b7724dcd31cd52bcd76e458b64f7bf1565de502d6b14f72481d88978e11e7bda",
+  "conversion_upstream_sha256": "aa9c95be2d96ebb49027f0503616ab5c847433191ece65914ee795454015ac49"
 }

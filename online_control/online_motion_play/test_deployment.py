@@ -89,9 +89,8 @@ def test_bundle_manifest_excludes_runtime_secrets_and_environment():
             "app/src/a32_driver/device.py"} <= manifest.keys()
     assert not {"serial-worker.js", "worker-client.js", "a30_session.py", "v2_session.py"} & manifest.keys()
     assert not any(name.startswith('bench-worker') for name in manifest)
-    assert any(name.startswith("app/assets/hands/TsenseI_hand_v3_2_withid/urdf/") for name in manifest)
-    assert not any(name.startswith("app/assets/hands/") and
-                   not name.startswith("app/assets/hands/TsenseI_hand_v3_2_withid/") for name in manifest)
+    models = {name.split("/")[3] for name in manifest if name.startswith("app/assets/hands/")}
+    assert models == {"TsenseI_hand_v3_2_withid", "TsenseI_A3.2_withid_piano"}
     assert not any(part in ("runtime", ".venv", "__pycache__", ".git") for name in manifest for part in name.split("/"))
     assert "config.json" not in manifest and "access-password.txt" not in manifest
 

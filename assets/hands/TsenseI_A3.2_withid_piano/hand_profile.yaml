@@ -1,0 +1,35 @@
+schema_version: 1
+model_id: TsenseI_A3.2_withid_piano
+display_name: TsenseI A3.2 with ID 钢琴手
+coordinate_space: urdf_radians
+mirror_axis: y
+mirror_plane_offset_m: 0.004
+sides:
+  left:
+    urdf: TsenseI_A3.2_withid_piano_left.urdf
+    keypoints: robot_keypoints_21.yaml
+    mjcf: mjcf/mjmodel.xml
+    eval_config: eval_config.yaml
+  right:
+    urdf: TsenseI_A3.2_withid_piano_right.urdf
+    keypoints: robot_keypoints_21_right.yaml
+    mjcf: mjcf/mjmodel_right.xml
+    eval_config: eval_config_right.yaml
+fixed_joints: {}
+retarget_backend: tsensei-retarget
+retarget:
+  pinch_enabled: true
+  pinch_full_ratio: 0.15
+  pinch_index_full_ratio: 0.15
+  pinch_start_ratio: 0.5
+  pinch_weight: 65.0
+  pinch_index_weight: 65.0
+  lambda_smooth: 0.1
+  lambda_reg: 0.1
+  init_max_iters: 2
+  topo_max_iters: 3
+collision_scope: different_fingers_only
+source_archive: TsenseI_both_hands_urdf_meshes.zip
+notes:
+- Keypoint coordinates use metres in the named URDF link frame.
+- This is a geometry-based draft calibration pending physical review.

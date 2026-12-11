@@ -361,7 +361,8 @@ def test_model_files_urdf_and_import_are_isolated(tmp_path, model_id, side):
                 s.dispatch("import", {"text": json.dumps(value)})
             assert s.path.read_bytes() == before
         assert json.loads(before)["_model_id"] == model_id
-        assert s.path.name == f"motions_a32{'_withid' if model_id.endswith('_withid') else ''}_{side}.json"
+        prefix = {"TsenseI_v3_2_withid": "a32_withid", "TsenseI_A3.2_withid_piano": "a32_withid_piano"}[model_id]
+        assert s.path.name == f"motions_{prefix}_{side}.json"
     finally:
         s.close()
 
@@ -410,10 +411,11 @@ def test_bundle_contains_withid_native_config_and_no_exe():
     assert "app/src/a32_driver/bin/liba32_native.so" in manifest
     assert "docs/a32_motion_play.md" in manifest and "docs/A32_NATIVE_SDK.md" in manifest
     for model in MODEL_IDS:
-        folder = "TsenseI_hand_" + model.removeprefix("TsenseI_")
+        profile = load_hand_profile(model)
+        folder = profile.root.name
         assert f"app/assets/hands/{folder}/hand_profile.yaml" in manifest
         for side in ("left", "right"):
-            assert f"app/assets/hands/{folder}/urdf/TsenseI_hand_{side}_{model.removeprefix('TsenseI_')}.urdf" in manifest
+            assert "app/" + profile.path("urdf", side).relative_to(server.ROOT).as_posix() in manifest
     assert all(path.is_file() for path in manifest.values())
     assert not any(path.suffix.lower() in {".exe", ".dll", ".ps1"} for path in manifest.values())
     assert not any("/a32_driver/build/" in name for name in manifest)

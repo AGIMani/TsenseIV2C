@@ -44,14 +44,12 @@ class A32WebSession(WebSession):
         self.solver = None
         try:
             self.control = A32Control(self.pipeline.session.profile, side, collision_mode, recording_dir=log_dir)
-            # Inline execution remains available for deterministic, non-running
-            # controls and legacy server-side angle recording. The browser's
-            # normal control recorder remains active in the parent process.
-            # Isolate every live source from the 500 Hz control interpreter.
-            if not recording and self.control.thread.is_alive():
+            # A live device always solves in its own process. The parent owns
+            # the optional angle log and writes it after committing the target.
+            if self.control.thread.is_alive() and (self.control.native is not None or not recording):
                 from .solver_process import SolverProcess
                 self.solver = SolverProcess(side=side, collision_mode=collision_mode,
-                    model_id=model_id, input_source=input_source)
+                    model_id=model_id, input_source=input_source, return_angle_frame=recording)
         except Exception:
             if hasattr(self, 'control'):
                 self.control.close()
@@ -82,6 +80,15 @@ class A32WebSession(WebSession):
         # Keep browser liveness independent of an expensive retarget solve.
         if action == "status":
             return self.status(data.get("after_tick"))
+        if action in ("emergency_stop", "disable", "cancel_home") or (action == "arm" and data.get("enabled") is False):
+            if self.closed:
+                raise ValueError("会话已停止")
+            # Revoke before logging or waiting for any outstanding solver response.
+            self.control.stop()
+            self.control.record_action(action)
+            return self.status(data.get("after_tick"))
+        with self.control.lock:
+            expected_generation = self.control.generation
         with self.lock:
             if self.closed:
                 raise ValueError("会话已停止")
@@ -94,7 +101,7 @@ class A32WebSession(WebSession):
             self.control.record_action("requested", request_action=action,
                                        request={k: v for k, v in data.items() if k != "session"})
             try:
-                self._command(action, data, device)
+                self._command(action, data, device, expected_generation)
             except Exception as exc:
                 self.control._record("record_error", exc, action=action)
                 if action == "connect" and not device.is_connected:
@@ -105,7 +112,7 @@ class A32WebSession(WebSession):
                 self.control._record("stop", reason="disconnected")
             return self.status(data.get("after_tick"))
 
-    def _command(self, action, data, device):
+    def _command(self, action, data, device, expected_generation):
         """Execute with the session lock held; command() records its outcome."""
         if action == "set_direct_mode":
             self.set_direct_mode(data.get("enabled"))
@@ -127,15 +134,11 @@ class A32WebSession(WebSession):
                 device.disconnect()
                 self.control.reset_connection()
         elif action == "arm":
-            self.control.arm(data.get("enabled"), prepare_seed=self._prepare_seed)
-        elif action in ("emergency_stop", "cancel_home", "disable"):
-            self.control.stop()
-        elif action == "home":
-            self.control.stop()
-            device.home(slot=data.get("slot"), iq_counts=data.get("iq_counts", 80))
-        elif action == "reset_home":
-            self.control.stop()
-            device.reset_home(slot=data.get("slot"))
+            self.control.arm(data.get("enabled"), prepare_seed=self._prepare_seed,
+                             expected_generation=expected_generation)
+        elif action in ("home", "reset_home"):
+            self.control.home(reset=action == "reset_home", slot=data.get("slot"),
+                              iq_counts=data.get("iq_counts", 80), expected_generation=expected_generation)
         elif action == "tracking_start":
             if self.solver:
                 self.solver.call('reset')
@@ -240,6 +243,7 @@ class A32WebSession(WebSession):
         with self.lock:
             if self.closed:
                 raise ValueError("会话已停止，请重新开始")
+            self.control.reset_source()
             if self.solver:
                 self.solver.call('reset')
             self.filter.reset()
@@ -262,6 +266,9 @@ class A32WebSession(WebSession):
         # Start before acquiring the session lock: queued requests and a slow
         # solver must not make an old observation appear fresh at control.push.
         received_at = time.perf_counter()
+        received_monotonic = time.monotonic()
+        with self.control.lock:
+            received_generation = self.control.generation
         camera_input = packet.get("source", self.input_source) == "mediapipe"
         capture_age, camera_age_error = (_camera_age_at_receive(packet, time.time() * 1000)
                                          if camera_input else (None, None))
@@ -270,8 +277,14 @@ class A32WebSession(WebSession):
                 raise ValueError("会话已停止，请重新开始")
             began = time.perf_counter()
             stage = "骨架求解"
+            generation, anchor = self.control.solver_anchor()
+            if generation != received_generation:
+                raise StaleFrameError("丢弃上一轮下发会话排队的帧")
+            self.pipeline.command_anchor = anchor
             try:
-                if self.solver:
+                if self.solver and anchor is not None and self.pipeline.mink_guard and not self.control.direct_mode:
+                    result = self.solver.process(packet, confirmed_pose=anchor)
+                elif self.solver:
                     result = self.solver.process(packet)
                 elif touch_client:
                     result = super().process(packet)
@@ -279,6 +292,7 @@ class A32WebSession(WebSession):
                     result = super().process(packet, touch_client=False)
                 result["direct_mode"] = self.control.direct_mode
                 solved = time.perf_counter()
+                angle_frame = result.pop("_angle_record", None)
                 result["control_accepted"] = False
                 result["control_skip_reason"] = None
                 result["control_message"] = ""
@@ -287,8 +301,12 @@ class A32WebSession(WebSession):
                                                         if capture_age is not None else None)
                 stage = "更新控制目标"
                 def apply_result():
-                    if result["tracking"]:
-                        with self.control.lock:
+                    with self.control.lock:
+                        if self.control.generation != generation:
+                            result["control_skip_reason"] = "retired_generation"
+                            result["control_message"] = "下发会话已变更，丢弃迟到的目标"
+                            return
+                        if result["tracking"]:
                             if camera_input:
                                 age = (capture_age + (time.perf_counter()-received_at)*1000
                                        if capture_age is not None else None)
@@ -299,21 +317,34 @@ class A32WebSession(WebSession):
                                     result["control_skip_reason"] = reason
                                     result["control_message"] = "相机观测已过期或时间无效；仅更新预览，不提交 H7 新目标"
                                     return
-                            self.control.push(result["pose"], result["sequence"])
-                            result["control_accepted"] = True
-                    elif packet.get("hand") is None or packet["hand"].get("label") != self.pipeline.expected_label:
-                        self.control.hold()
-                    else:
-                        self.control.reject_input(result["message"])
-                if commit is not None:
-                    if not commit(apply_result):
-                        return {**result, "tracking": False, "background_discarded": True,
-                                "control_accepted": False, "control_skip_reason": "source_cancelled_or_expired",
-                                "message": "输入已取消或过期，等待新数据",
-                                "discard_reason": "source_cancelled_or_expired"}
-                else:
+                            source_age = capture_age if camera_input else (packet.get("source_metadata") or {}).get("age_ms")
+                            captured = received_monotonic
+                            if isinstance(source_age, Real) and math.isfinite(source_age):
+                                captured -= max(0., source_age) / 1000.
+                            accepted = self.control.push(result["pose"], result["sequence"],
+                                generation=generation, captured_monotonic=captured)
+                            result["control_accepted"] = accepted is not False
+                            if accepted is False:
+                                result["control_skip_reason"] = "control_target_rejected"
+                                result["control_message"] = "控制端已丢弃过期或失效目标"
+                        elif packet.get("hand") is None or packet["hand"].get("label") != self.pipeline.expected_label:
+                            self.control.hold()
+                        else:
+                            self.control.reject_input(result["message"])
+                if commit is None:
                     apply_result()
+                    current = True
+                else:
+                    current = commit(apply_result)
                 committed = time.perf_counter()
+                if angle_frame is not None:
+                    args, kwargs = angle_frame
+                    self.recorder.record_frame(*args, **kwargs)
+                if not current:
+                    return {**result, "tracking": False, "background_discarded": True,
+                            "control_accepted": False, "control_skip_reason": "source_cancelled_or_expired",
+                            "message": "输入已取消或过期，等待新数据",
+                            "discard_reason": "source_cancelled_or_expired"}
                 stage = "记录骨架"
                 self._record_frame(packet, result)
                 recorded = time.perf_counter()
@@ -343,11 +374,14 @@ class A32WebSession(WebSession):
                                      exception_type=type(exc).__name__)
                 reason = f"{stage}失败：{exc}；已停止下发"
                 try:
+                    def reject_current():
+                        with self.control.lock:
+                            if self.control.generation == generation:
+                                self.control.reject_input(reason)
                     if commit is None:
-                        self.control.reject_input(reason)
+                        reject_current()
                     else:
-                        # A retired solve must not stop a newer source epoch.
-                        commit(lambda: self.control.reject_input(reason))
+                        commit(reject_current)
                 except Exception as stop_error:
                     self.control.last_error = f"{reason}；停止命令失败：{stop_error}"
                 raise

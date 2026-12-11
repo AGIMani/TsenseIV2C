@@ -6,7 +6,7 @@ import time
 
 import numpy as np
 
-from hand_profiles import HandModelSession
+from hand_profiles import A32_MODEL_IDS, HandModelSession
 from a32_kinematics import A32StrokeMapper
 from utils.mediapipe_frame import apply_mediapipe_transformations
 from online_control.online_motion_track.command_compensation import compensate_command_pose
@@ -58,7 +58,7 @@ def prepare_points(points, hand_side: str) -> np.ndarray:
 
     MANO wrist alignment is a proper rotation. V3.2 has separate left/right
     solvers, so the shared-left V2 pipeline's extra reflection is NOT applied.
-    TopoRetarget handles palm-width normalization itself.
+    The SDK consumes these wrist-frame metres and normalizes palm width.
     """
     arr = np.asarray(points, dtype=np.float64)
     if arr.shape != (21, 3) or not np.isfinite(arr).all():
@@ -81,23 +81,24 @@ class MediaPipeHandPipeline:
                  model_id=MODEL_ID, stroke_mapper=None, collision_guard=None):
         if collision_mode not in COLLISION_MODES:
             raise ValueError(f"Invalid collision mode: {collision_mode}")
-        if model_id != MODEL_ID:
-            raise ValueError("仅支持 A3.2 with ID")
+        if model_id not in A32_MODEL_IDS:
+            raise ValueError("未知 A3.2 手型")
         self.session = HandModelSession(model_id, hand_side)
         self.stroke_mapper = stroke_mapper if stroke_mapper is not None else A32StrokeMapper(hand_side, model_id=model_id)
         if retarget_options:
             self.session.profile = replace(self.session.profile, retarget_options={
                 **self.session.profile.retarget_options, **retarget_options})
-        self.session.retargeter = self.session.profile.create_retargeter(hand_side)
+        self.session.ensure_retargeter()
         self.expected_label = expected_label or hand_side.title()
         self.collision_mode = collision_mode
         self.collision_bypass = False
         self.contacts = 0
         self.capsules = []
+        self.command_anchor = None
         self.mink_guard = collision_guard
         if collision_guard is None and collision_mode == "mink":
             from online_control.online_motion_track.mink_guard import MinkCollisionGuard
-            self.mink_guard = MinkCollisionGuard(self.session.profile, hand_side)
+            self.mink_guard = MinkCollisionGuard(self.session.profile, hand_side, search_budget_ms=20.0)
 
     def _hold(self, message, *, retarget_pose=None, points=None, depth_source="none"):
         if self.collision_bypass:
@@ -137,12 +138,15 @@ class MediaPipeHandPipeline:
         try:
             retarget_pose = self.session.retarget(points, collision=False)
             target = compensate_command_pose(retarget_pose, self.session.limits)
-            target = guard.project(target) if guard else target
-            pose = self.session.set_pose(target)
             if guard:
-                solver = self.session.retargeter
-                solver.previous_q = np.array([pose[n] for n in solver.joint_names])
-                solver.previous_init_q = solver.previous_q.copy()
+                # Keep the SDK's observation history across collision corrections.
+                # The guard owns the safe command history; a blocked joint must
+                # not force the other fingers to restart IK on every frame.
+                if self.command_anchor is None:
+                    target = guard.project(target)
+                else:
+                    target = guard.project(target, confirmed_pose=self.command_anchor)
+            pose = self.session.set_pose(target)
         except (ValueError, RuntimeError, FloatingPointError) as exc:
             self.session.pose = previous
             self.session.retargeter.reset()

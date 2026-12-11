@@ -1,4 +1,4 @@
-"""Map A3.2 URDF radians to SDK 1.1.15 actuator inputs (mm / deg).
+"""Map A3.2 URDF radians to SDK 2.0.0 actuator inputs (mm / deg).
 
 Motor indices retain the source model's 1..20 numbering and are NOT V2 USB
 slots. Mirrored right-hand URDFs use equal joint coordinates. Conversion and
@@ -23,7 +23,7 @@ SOURCE_TO_PROJECT = {
     "left_hand_pinky_SWING_joint": "left_hand_pinky_swing_joint",
 }
 
-A32_MODEL_IDS = ("TsenseI_v3_2", "TsenseI_v3_2_withid")
+A32_MODEL_IDS = ("TsenseI_v3_2", "TsenseI_v3_2_withid", "TsenseI_A3.2_withid_piano")
 
 
 def model_joint_to_source_sign(model_id: str, joint_name: str) -> float:

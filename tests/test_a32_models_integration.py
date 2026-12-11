@@ -35,9 +35,9 @@ def test_profiles_load_all_assets_without_missing_meshes(model_id, side):
     assert all(point["link"] in model.links for point in points["keypoints"])
 
 
-def test_only_shell_profile_is_registered_and_retired_models_fail_clearly():
+def test_shell_and_piano_are_registered_and_retired_models_fail_clearly():
     from hand_profiles import PROFILE_PATHS
-    assert tuple(PROFILE_PATHS) == ("TsenseI_v3_2_withid",)
+    assert tuple(PROFILE_PATHS) == ("TsenseI_v3_2_withid", "TsenseI_A3.2_withid_piano")
     profile = load_hand_profile()
     assert profile.mirror_axis == "y" and not profile.right_hand_provisional
     for name in ("TsenseI_v2", "TsenseI_v3_0", "TsenseI_v3_0_withid", "TsenseI_v3_2"):
@@ -115,7 +115,7 @@ def test_retargeter_loads_each_hands_own_calibration(model_id, side):
     before = {hand: profile.path("keypoints", hand).read_bytes() for hand in ("left", "right")}
     expected = yaml.safe_load(before[side])["keypoints"]
     solver = profile.create_retargeter(side)
-    assert solver.keypoint_path == profile.path("keypoints", side)
+    assert solver.config.keypoints_path == profile.path("keypoints", side)
     actual = {point.id: point.to_dict() for point in solver.fk.keypoints.keypoints}
     assert actual == {point["id"]: point for point in expected}
     assert before == {hand: profile.path("keypoints", hand).read_bytes() for hand in ("left", "right")}

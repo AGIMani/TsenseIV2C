@@ -8,6 +8,7 @@ import ruckig
 
 from a32_driver import A32Device
 from a32_driver.recording import A32SessionRecorder
+from a32_driver.tracker import TrackingDevice
 from utils.control_clock import precise_control_timer, control_waiter
 from utils.motion_limits import configure_ruckig
 from ..a30.grouped_ruckig import GroupedRuckig, GroupedOutput
@@ -26,7 +27,16 @@ class A32Control(SafeTrajectoryMixin):
             raise ValueError("碰撞模式必须为 off 或 mink")
         self.profile, self.side, self.mode = profile, side, collision_mode
         self.direct_mode = False
-        self.device = device if device is not None else A32Device(side, model_id=profile.model_id)
+        if device is None:
+            device = TrackingDevice(side, profile) if start else A32Device(side, model_id=profile.model_id)
+        self.device = device
+        self.native = device.tracker if isinstance(device, TrackingDevice) else None
+        self.generation = 0
+        self._native_sample_cursor = 0
+        self._native_tick_offset = 0
+        self._native_child_id = None
+        self._native_drops = 0
+        self._native_status = {}
         self.pose = profile.init_pose(side)
         self.names = tuple(self.pose)
         self.target = dict(self.pose)
@@ -64,20 +74,26 @@ class A32Control(SafeTrajectoryMixin):
         self._state_cache_error = None
         self._recording_cache = None
         self.guard = None
-        if collision_mode == "mink":
+        if collision_mode == "mink" and not self.native:
             from online_control.online_motion_track.pipeline_v3_0.collision import StopCollisionGuard
             self.guard = StopCollisionGuard(profile, side)
         self._normal_guard = self.guard
-        self.otg = GroupedRuckig(self.names, self.PERIOD)
-        self.input = ruckig.InputParameter(len(self.names))
-        self.output = GroupedOutput(len(self.names))
-        configure_ruckig(self.input, self.names)
+        if not self.native:
+            self.otg = GroupedRuckig(self.names, self.PERIOD)
+            self.input = ruckig.InputParameter(len(self.names))
+            self.output = GroupedOutput(len(self.names))
+            configure_ruckig(self.input, self.names)
         self._seed(self.pose)
-        self.thread = threading.Thread(target=self._run, name="A32Tracking", daemon=True)
+        self.thread = threading.Thread(target=self._observe_writes if self.native else self._run,
+                                       name="A32WriteLog" if self.native else "A32Tracking", daemon=True)
         self.observer = threading.Thread(target=self._observe, name='A32TelemetryLog', daemon=True)
         if start:
             self.thread.start()
             self.observer.start()
+
+    @property
+    def collision_enabled(self):
+        return (self.mode == "mink" and not self.direct_mode) if self.native else self.guard is not None
 
     def start_recording(self, **metadata):
         with self.lock:
@@ -87,7 +103,7 @@ class A32Control(SafeTrajectoryMixin):
                                           "collision_mode": "off" if self.direct_mode else self.mode,
                                           "direct_mode": self.direct_mode,
                                           "ruckig_enabled": not self.direct_mode,
-                                          "collision_protection_enabled": self.guard is not None})
+                                          "collision_protection_enabled": self.collision_enabled})
             self.recording_error = ""
             self._recording_state_at = 0.
 
@@ -99,13 +115,17 @@ class A32Control(SafeTrajectoryMixin):
             self.recording_error = str(exc)
 
     def record_action(self, action, **details):
-        with self.lock:
-            try:
-                state = self.device.get_state()
-            except Exception as exc:
-                self._record("record_error", exc, action="observe_action", request_action=action)
-                state = None
-            self._record("record_action", action, state, **details)
+        try:
+            if self.native and action not in ("connect", "disconnect", "home", "reset_home"):
+                cached = self._state_cache
+                state = cached[1] if cached else None
+                details["state_source"] = "latest_telemetry_snapshot"
+            else:
+                state = self._read_state()
+        except Exception as exc:
+            self._record("record_error", exc, action="observe_action", request_action=action)
+            state = None
+        self._record("record_action", action, state, **details)
 
     def record_event(self, event, **details):
         # Raw skeleton deepcopy/recording must not own the motor control lock.
@@ -131,7 +151,7 @@ class A32Control(SafeTrajectoryMixin):
                                       "collision_mode": "off" if self.direct_mode else self.mode,
                                       "direct_mode": self.direct_mode,
                                       "ruckig_enabled": not self.direct_mode,
-                                      "collision_protection_enabled": self.guard is not None,
+                                      "collision_protection_enabled": self.collision_enabled,
                                       "sample_ticks": self.ticks, "frame_id": self.frame_id})
 
     def _preview_targets(self, pose):
@@ -163,12 +183,14 @@ class A32Control(SafeTrajectoryMixin):
     def _snapshot_state(self, refresh):
         cached = self._state_cache
         age = time.monotonic() - cached[0] if cached else float('inf')
-        if refresh or age > .1:
+        if cached is None or (not self.native and (refresh or age > .1)):
             state = self._read_state()
             return {**state, 'sdk_snapshot_age_ms': 0.}
-        if self._state_cache_error is not None:
+        if self._state_cache_error is not None and not self.native:
             raise self._state_cache_error
         state = dict(cached[1])
+        if self.native and self._state_cache_error is not None:
+            state['sdk_snapshot_error'] = str(self._state_cache_error)
         # A cached telemetry age must keep advancing while no new packet arrives.
         telemetry_age = state.get('telemetry_age_ms', -1)
         if isinstance(telemetry_age, (int, float)) and telemetry_age >= 0:
@@ -193,6 +215,8 @@ class A32Control(SafeTrajectoryMixin):
     def _seed(self, pose):
         self.ruckig_output_joint_angles_rad = None
         self.pose = dict(pose)
+        if self.native:
+            return
         self.input.current_position = [pose[n] for n in self.names]
         self.input.current_velocity = [0.] * len(self.names)
         self.input.current_acceleration = [0.] * len(self.names)
@@ -207,14 +231,31 @@ class A32Control(SafeTrajectoryMixin):
     def touch(self):
         with self.lock:
             self.client_at = time.monotonic()
+            if self.native and self.armed:
+                self.native.heartbeat()
+
+    def solver_anchor(self):
+        with self.lock:
+            # The last successful write (or acknowledged seed) is published by
+            # the observer. A solver/stop never waits for telemetry JSON here.
+            return self.generation, dict(self.pose) if self.armed else None
+
+    def reset_source(self):
+        with self.lock:
+            self.generation += 1
+            if self.native and self.native.started:
+                self.native.command("RESET_SOURCE")
+            self.frame_id = -1
 
     def start_tracking(self):
         with self.lock:
+            self.reset_source()
             self.tracking_started = True
             self.hold()
 
     def reset_connection(self):
         with self.lock:
+            self.generation += 1
             self.armed = False
             self.telemetry_seen = False
             self.target_at = 0.
@@ -234,6 +275,7 @@ class A32Control(SafeTrajectoryMixin):
                 raise ValueError("请先关闭下发，再切换直接控制模式")
             if enabled == self.direct_mode:
                 return
+            self.generation += 1
             self.direct_mode = enabled
             self.guard = None if enabled else self._normal_guard
             self._seed(self.pose)
@@ -267,16 +309,26 @@ class A32Control(SafeTrajectoryMixin):
     def arm_issue(self, state):
         if not self.tracking_started:
             return "请先开始识别"
-        if not self.direct_mode and self.guard is None and self.mode != "off":
+        if not self.direct_mode and not self.collision_enabled and self.mode != "off":
             return "Mink 避碰的采样碰撞检查尚未就绪"
         if state.get("homing_active"):
             return "自研电机找零中"
         return self.telemetry_issue(state)
 
-    def push(self, pose, frame_id):
+    def push(self, pose, frame_id, *, generation=None, captured_monotonic=None):
         with self.lock:
+            now = time.monotonic()
+            if generation is not None and generation != self.generation:
+                return False
+            if captured_monotonic is None:
+                captured_monotonic = now
+            if not math.isfinite(captured_monotonic) or not 0 <= now - captured_monotonic < self.INPUT_TIMEOUT:
+                return False
             target = self.device.constrain_pose(pose)
-            for finger, requested in list(self.finger_holds.items()):
+            if self.native and self.armed:
+                if not self.native.publish(target, frame_id, int(captured_monotonic * 1e9)):
+                    return False
+            for finger, requested in (() if self.native else list(self.finger_holds.items())):
                 context = self.finger_hold_context.get(finger, {})
                 neighbour_moved = any(abs(self.pose[n] - q) > 1e-7 for n, q in context.items())
                 if neighbour_moved or max(abs(target[n] - q) for n, q in requested.items()) > .005:
@@ -286,11 +338,12 @@ class A32Control(SafeTrajectoryMixin):
             self.target_at = time.monotonic()
             self.frame_id = frame_id
             if self.armed:
-                if not self.direct_mode:
+                if not self.native and not self.direct_mode:
                     self.input.target_position = [target[n] for n in self.names]
                     for finger in self.finger_holds:
                         self._stop_joints(self._finger_joints(finger), hold=True)
                 self.phase = "tracking"
+            return True
 
     def hold(self):
         with self.lock:
@@ -299,34 +352,66 @@ class A32Control(SafeTrajectoryMixin):
             if not self.last_error and not self.finger_holds:
                 self.phase = "holding"
 
-    def arm(self, enabled, *, prepare_seed=None):
+    def home(self, *, reset=False, slot=None, iq_counts=80., expected_generation=None):
+        with self.lock:
+            if expected_generation is not None and self.generation != expected_generation:
+                raise ValueError("A3.2 homing request belongs to a retired generation")
+            self.stop()
+            options = {"epoch": self.native.epoch} if self.native else {}
+        if reset:
+            return self.device.reset_home(slot=slot, **options)
+        return self.device.home(slot=slot, iq_counts=iq_counts, **options)
+
+    def arm(self, enabled, *, prepare_seed=None, expected_generation=None):
         if not isinstance(enabled, bool):
             raise ValueError("enabled 必须为布尔值")
         with self.lock:
             if not enabled:
                 self.stop()
                 return
+            if expected_generation is not None and expected_generation != self.generation:
+                raise ValueError("A3.2 enable request belongs to a retired generation")
             if self.armed:
                 return
-            issue = self.arm_issue(self.device.get_state())
+            generation = self.generation
+            expected_epoch = self.native.epoch if self.native else None
+            fallback = dict(self.pose)
+        # Feedback reads use the observation channel and may wait for a
+        # snapshot. An explicit STOP can retire this arm throughout.
+        state = self.device.get_state()
+        with self.lock:
+            if generation != self.generation:
+                raise ValueError("A3.2 enable was cancelled while reading feedback")
+            issue = self.arm_issue(state)
             if issue:
                 raise ValueError(issue)
-            # Prefer measured feedback, falling back to the current software pose.
-            seed = self.device.starting_pose(self.pose)
+        seed = self.device.starting_pose(fallback)
+        with self.lock:
+            if generation != self.generation:
+                raise ValueError("A3.2 enable was cancelled while reading feedback")
             if self.guard is not None:
                 self.guard.filter.sync_pose_from_dict(seed)
                 if self.guard.filter.data.ncon:
                     raise ValueError("起步姿态存在碰撞，请先调整姿态")
-            if prepare_seed is not None:
-                prepare_seed(seed)
+        # Preparing the solver seed can block in IPC. Stop can revoke this
+        # attempt while it is pending, before any enable frame is written.
+        if prepare_seed is not None:
+            prepare_seed(seed)
+        with self.lock:
+            if generation != self.generation:
+                raise ValueError("A3.2 enable was cancelled while preparing the start pose")
             self._seed(seed)
             try:
-                self.device.enable_all(start_pose=seed)
+                if self.native:
+                    self.device.arm_tracking(seed, self.direct_mode, self.collision_enabled, expected_epoch)
+                else:
+                    self.device.enable_all(start_pose=seed)
             except Exception as exc:
                 self._record("record_error", exc, action="enable", start_pose=seed)
                 raise
-            self._record("record_command", self._preview_targets(seed), pose=seed,
-                         frame_id=self.frame_id, source="a32_enable_seed")
+            if not self.native:
+                self._record("record_command", self._preview_targets(seed), pose=seed,
+                             frame_id=self.frame_id, source="a32_enable_seed")
             self.target = dict(seed)
             self.target_at = 0.
             self.finger_holds.clear()
@@ -335,6 +420,7 @@ class A32Control(SafeTrajectoryMixin):
             self.phase = "holding"
             self.last_error = ""
             self.client_at = time.monotonic()
+            self.generation += 1
             self.armed = True
             self._last_write_at = 0.
             self.timing_violations = {'below_1ms': 0, 'above_4ms': 0, 'samples': 0}
@@ -351,6 +437,7 @@ class A32Control(SafeTrajectoryMixin):
 
     def stop(self, reason=""):
         with self.lock:
+            self.generation += 1
             self.armed = False
             self._seed(self.pose)
             self.target = dict(self.pose)
@@ -360,11 +447,114 @@ class A32Control(SafeTrajectoryMixin):
                 self.phase = "blocked"
             try:
                 self.stop_pending = True
-                if self.device.is_connected:
+                if self.native:
+                    self.device.stop_tracking()
+                elif self.device.is_connected:
                     self.device.stop()
                 self.stop_pending = False
             finally:
-                self.record_action("stop", reason=reason, frame_id=self.frame_id)
+                if self.native:
+                    cached = self._state_cache
+                    self._record("record_action", "stop", cached[1] if cached else None,
+                                 reason=reason, frame_id=self.frame_id)
+                else:
+                    self.record_action("stop", reason=reason, frame_id=self.frame_id)
+
+    def _apply_native_status(self, status):
+        if not status:
+            return
+        self._native_status = status
+        if self.armed and (not status["armed"] or status["epoch"] != self.native.epoch):
+            self.generation += 1
+            self.armed = False
+            self.last_error = status.get("error") or "A3.2 原生控制进程已停止下发"
+            self.phase = "blocked"
+            self.device.revoke_tracking()
+            self.native.epoch = status["epoch"]
+        if status["armed"] and self.armed:
+            self.pose = dict(zip(self.native.names, status["pose"]))
+            self.ruckig_output_joint_angles_rad = (None if self.direct_mode else
+                dict(zip(self.native.names, status["raw"])))
+            held = status.get("held_mask", 0)
+            self.finger_holds = {name: {} for i, name in enumerate(("thumb", "index", "mid", "ring", "pinky"))
+                                 if held & (1 << i)}
+            self.phase = "collision_limited" if held else (
+                "tracking" if time.monotonic() - self.target_at < self.INPUT_TIMEOUT else "holding")
+            self.sample_collision = {"mode": "stop", "checked": self.collision_enabled,
+                                     "limited": bool(held), "held_fingers": list(self.finger_holds)}
+        self.timing_violations = {key: status[key] for key in ("below_1ms", "above_4ms", "samples")}
+
+    def _observe_writes(self):
+        # Device writes never wait for this consumer. Catch up in bounded pages
+        # and surface the exact loss count if the native history wrapped.
+        while not self.done.wait(.01):
+            if not self.native.started:
+                with self.lock:
+                    if self.armed and not self.native.started:
+                        self.generation += 1
+                        self.armed = False
+                        self.phase = "blocked"
+                        self.last_error = "A3.2 native tracking process lost"
+                        self.device.revoke_tracking()
+                continue
+            try:
+                generation = self.generation
+                status = self.native.status()
+                with self.lock:
+                    if generation == self.generation:
+                        self._apply_native_status(status)
+                    if self._native_child_id != self.native.process_id:
+                        self._native_child_id = self.native.process_id
+                        self._native_tick_offset = self.ticks
+                        self._native_sample_cursor = 0
+                self._drain_native_samples(8)
+            except Exception as exc:
+                # Dropped diagnostics do not revoke the independent writer.
+                # A dead controller is detected on the following pass, while
+                # its own CPU-side watchdogs remain authoritative for motion.
+                self._record("record_error", exc, action="observe_native_writes")
+
+    def _drain_native_samples(self, max_pages):
+        for _ in range(max_pages):
+            batch = self.native.samples(self._native_sample_cursor)
+            rows = batch["samples"]
+            if not rows:
+                break
+            dropped = batch.get("dropped", 0)
+            if dropped:
+                self._native_drops += dropped
+                self.record_event("native_samples_dropped", count=dropped)
+            for row in rows:
+                self._record_native_sample(row)
+            if len(rows) < 32:
+                break
+
+    def _record_native_sample(self, row):
+        names = self.native.names
+        pose = dict(zip(names, row["pose"]))
+        direct = row.get("direct", self.direct_mode)
+        raw = None if direct else dict(zip(names, row["raw"]))
+        timing = {"native_write_sequence": row["sequence"], "native_write_started_ns": row["started_ns"],
+                  "native_write_finished_ns": row["finished_ns"], "native_write_interval_ms": row["interval_ms"],
+                  "native_write_duration_ms": row["duration_ms"],
+                  "target_first_write_age_ms": row.get("target_first_write_age_ms")}
+        dt = row.get("control_dt_s")
+        targets = {"self": row["self"], "mit_pos": row["mit_pos"], "applied_pose": pose}
+        wall_ms = row["sent_at_unix_ms"]
+        with self.lock:
+            self._native_sample_cursor = row["tick"]
+            self.ticks = self._native_tick_offset + row["tick"]
+            self.control_timing = timing
+            self.last_sent = targets
+            self.samples.append({"tick": self.ticks, "frame_id": row["frame_id"], "joints": pose,
+                                 "direct_mode": direct, "sent_at_unix_ms": wall_ms,
+                                 "ruckig_output_joint_angles_rad": raw, "self": row["self"],
+                                 "mit_pos": row["mit_pos"], "control_timing": timing})
+        if raw is not None and dt:
+            self.record_event("ruckig", joints=raw, frame_id=row["frame_id"])
+        self._record("record_command", targets, pose=pose, frame_id=row["frame_id"], control_dt_s=dt,
+                     planner_dt_s=row.get("planner_dt_s"), control_timing=timing,
+                     source=("a32_enable_seed" if not dt else "a32_tracking_direct" if direct else "a32_tracking"))
 
     def step(self, dt):
         entered = time.perf_counter()
@@ -496,8 +686,8 @@ class A32Control(SafeTrajectoryMixin):
 
     def snapshot(self, after_tick=None, *, refresh_device=True):
         # SDK JSON and filesystem enumeration do not hold the planner lock.
-        state = self._snapshot_state(refresh_device)
-        recording = self._snapshot_recording(refresh_device)
+        state = self._snapshot_state(refresh_device and not self.native)
+        recording = self._snapshot_recording(refresh_device and not self.native)
         with self.lock:
             telemetry_issue = self.telemetry_issue(state)
             result = {**state, "model_id": self.profile.model_id, "hand_side": self.side,
@@ -509,10 +699,10 @@ class A32Control(SafeTrajectoryMixin):
                     "hand_recent": time.monotonic() - self.target_at <= self.INPUT_TIMEOUT,
                     "tracking_started": self.tracking_started, "arm_issue": self.arm_issue(state),
                     "telemetry_seen": self.telemetry_seen, "control_telemetry_issue": telemetry_issue,
-                    "sample_collision_ready": self.guard is not None,
+                    "sample_collision_ready": self.collision_enabled,
                     "collision_mode": "off" if self.direct_mode else self.mode,
                     "direct_mode": self.direct_mode,
-                    "collision_protection_enabled": self.guard is not None,
+                    "collision_protection_enabled": self.collision_enabled,
                     "tracking_transition": {"phase": self.phase},
                     "held_fingers": sorted(self.finger_holds),
                     "limit_recoveries": self.limit_recoveries, "last_limit_event": self.last_limit_event,
@@ -522,13 +712,18 @@ class A32Control(SafeTrajectoryMixin):
                     "ruckig_joint_angles_rad": dict(self.pose), "target_joint_angles_rad": dict(self.target),
                     "ruckig_output_joint_angles_rad": (dict(self.ruckig_output_joint_angles_rad)
                         if not self.direct_mode and self.ruckig_output_joint_angles_rad is not None else None),
-                    "sample_collision": self.sample_collision if self.guard is not None else {
+                    "sample_collision": self.sample_collision if self.collision_enabled else {
                         "mode": "off" if self.direct_mode else self.mode,
                         "checked": False, "protection_enabled": False,
                         "resolution": "disabled"}, "last_sent": self.last_sent,
-                    "transport": "native_sdk", "sample_period_s": self.PERIOD,
+                    "transport": "native_sdk", "control_process": "cpp" if self.native else "python",
+                    "dropped_native_samples": self._native_drops, "sample_period_s": self.PERIOD,
                     "recording": {**recording,
                                   "error": self.recording_error or self.recorder.writer.error}}
+            if self.native:
+                result["accepted_frame_id"] = self._native_status.get("accepted_frame_id", -1)
+                result["last_sent_frame_id"] = self._native_status.get("frame_id", -1)
+                result["rejected_native_targets"] = self._native_status.get("rejected_targets", 0)
             if after_tick is not None:
                 if isinstance(after_tick, bool) or not isinstance(after_tick, int) or after_tick < 0:
                     raise ValueError("after_tick 必须为非负整数")
@@ -539,15 +734,18 @@ class A32Control(SafeTrajectoryMixin):
 
     def close(self):
         self.done.set()
-        with self.lock:
+        try:
+            self.stop()
+        finally:
+            if self.thread.is_alive():
+                self.thread.join(timeout=3)
+            if self.observer.is_alive():
+                self.observer.join(timeout=3)
             try:
-                self.stop()
+                if self.native and self.native.started and not self.thread.is_alive():
+                    self._drain_native_samples(32)
             finally:
                 try:
                     self.device.close()
                 finally:
                     self._record("stop", reason="session_closed")
-        if self.thread.is_alive():
-            self.thread.join(timeout=2)
-        if self.observer.is_alive():
-            self.observer.join(timeout=2)

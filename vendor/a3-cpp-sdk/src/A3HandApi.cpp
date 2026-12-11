@@ -5,6 +5,7 @@
 #include "a3/Tcp5001.h"
 #include "a3/UsbCdc.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -57,13 +58,62 @@ struct CallbackScope {
 bool homingActive(HomingState st) {
     return st == HomingState::Seek || st == HomingState::Release;
 }
-bool validAddress(uint8_t bus, uint8_t node, bool broadcast) {
+/** Command address. CAN3 accepts USB node 1–2, or 1–4 when firmware reports absolute rotary. */
+bool usbLogicalNode(uint8_t bus, uint8_t node, bool rot_abs = false) {
+    if (bus <= 1) return node >= 1 && node <= 8;
+    if (bus == 2) return node >= 1 && node <= (rot_abs ? 4 : 2);
+    return false;
+}
+bool validAddress(uint8_t bus, uint8_t node, bool broadcast, bool rot_abs = false) {
     return (broadcast && bus == kBusAll && node == kNodeAll) ||
-        (bus <= 2 && ((broadcast && node == kNodeAll) || busNodeToSlot(bus, node) >= 0));
+        (bus <= 2 && ((broadcast && node == kNodeAll) || usbLogicalNode(bus, node, rot_abs)));
+}
+struct BusNode {
+    uint8_t bus = 0;
+    uint8_t node = 0;
+};
+void appendBusNodes(uint8_t bus, std::vector<BusNode> *out, bool rot_abs = false) {
+    const uint8_t nmax = (bus == 2) ? (rot_abs ? 4 : 2) : 8;
+    for (uint8_t n = 1; n <= nmax; ++n) out->push_back(BusNode{bus, n});
+}
+/** USB node 2 and CAN motor_id 5 are both slot #17. */
+bool sameAckNode(uint8_t bus, uint8_t a, uint8_t b) {
+    if (a == b) return true;
+    const int sa = busNodeToSlot(bus, a);
+    const int sb = busNodeToSlot(bus, b);
+    return sa >= 0 && sa == sb;
+}
+/** Nodes that reply with their real id. bus/node 0xFF is expanded the same way H7 sends. */
+std::vector<BusNode> ackTargets(uint8_t bus, uint8_t node, bool rot_abs = false) {
+    std::vector<BusNode> out;
+    if (bus == kBusAll && node == kNodeAll) {
+        appendBusNodes(0, &out, rot_abs);
+        appendBusNodes(1, &out, rot_abs);
+        appendBusNodes(2, &out, rot_abs);
+    } else if (node == kNodeAll) {
+        appendBusNodes(bus, &out, rot_abs);
+    } else {
+        out.push_back(BusNode{bus, node});
+    }
+    return out;
 }
 bool finiteMit(const MitCmd &c) {
     return std::isfinite(c.pos_out_deg) && std::isfinite(c.vel_out_rpm) &&
         std::isfinite(c.iq_a) && std::isfinite(c.vel_out_rpm * kMitGearRatio);
+}
+
+bool limitTempsOk(float power_off_c, float recover_c) {
+    return std::isfinite(power_off_c) && std::isfinite(recover_c) &&
+           recover_c >= -40.f && recover_c < power_off_c && power_off_c <= 150.f;
+}
+
+const char *limitStatusMessage(uint8_t status) {
+    switch (status) {
+    case 1: return "current limit rejected: invalid parameter";
+    case 2: return "current limit rejected: flash error";
+    case 3: return "current limit rejected: invalid node";
+    default: return "current limit rejected";
+    }
 }
 
 class TimerRes {
@@ -80,7 +130,6 @@ public:
     }
 };
 
-
 } // namespace
 
 struct A3HandApi::Impl {
@@ -90,6 +139,8 @@ struct A3HandApi::Impl {
     std::atomic<uint64_t> session_{0};
     std::atomic<int> callback_depth_{0};
     mutable std::mutex io_mu_;
+    std::condition_variable io_cv_;
+    int io_users_ = 0;
     mutable std::mutex state_mu_;
     std::mutex cb_mu_;
     std::unique_ptr<ITransport> transport_;
@@ -104,6 +155,7 @@ struct A3HandApi::Impl {
     std::atomic<double> rx_hz_{0};
     std::atomic<double> tx_hz_{0};
     std::atomic<uint8_t> seq_{0};
+    std::atomic<uint8_t> touch_iq_seq_{0};
 
     std::array<float, kSelfMotorNum> self_pos_{};
     std::array<MitCmd, kMitMotorNum> mit_{};
@@ -113,11 +165,42 @@ struct A3HandApi::Impl {
     std::array<std::chrono::steady_clock::time_point, kSelfMotorNum> protect_t_{};
     BoardTelem board_{};
     std::array<TouchSlot, kTouchSlotNum> touch_{};
+    struct TouchZeroPart {
+        bool used = false;
+        int rows = 0;
+        int cols = 0;
+        std::vector<float> vals;
+    };
+    struct TouchZeroSlot {
+        bool used = false;
+        TouchKind kind = TouchKind::None;
+        uint8_t mode = 0;
+        std::array<TouchZeroPart, 3> parts{};
+    };
+    std::array<TouchZeroSlot, kTouchSlotNum> touch_zero_{};
+    std::array<TouchZeroSlot, kTouchSlotNum> touch_zero_acc_{};
+    bool touch_zero_arm_ = false;
+    uint32_t touch_zero_epoch_ = 0;
     FwInfo fw_{};
     HandSide hand_side_ = HandSide::Unset;
     uint8_t hand_side_status_ = 0;
     uint32_t hand_query_epoch_ = 0;
     uint32_t hand_reply_epoch_ = 0;
+    uint32_t ver_epoch_ = 0;
+    uint32_t ver_reply_epoch_ = 0;
+    uint8_t ver_bus_ = 0;
+    uint8_t ver_node_ = 0;
+    bool ver_rotary_ = false;
+    MotorVersion ver_reply_{};
+    uint32_t lim_epoch_ = 0;
+    uint32_t lim_reply_epoch_ = 0;
+    uint32_t soft_epoch_ = 0;
+    uint32_t soft_reply_epoch_ = 0;
+    SoftPower soft_reply_{};
+    uint8_t lim_bus_ = 0;
+    uint8_t lim_node_ = 0;
+    uint8_t lim_op_ = 0;
+    CurrentLimit lim_reply_{};
     std::chrono::steady_clock::time_point hand_t_{}, board_t_{};
     std::array<std::chrono::steady_clock::time_point, kTouchSlotNum> touch_t_{};
     uint64_t hand_generation_ = 0;
@@ -132,6 +215,16 @@ struct A3HandApi::Impl {
     std::array<HomingState, kSelfMotorNum> home_reset_state_{};
     uint32_t rx_mask_ = 0;
     uint16_t telem_seq_ = 0;
+    struct OriginAck {
+        uint8_t fun = 0;
+        uint8_t bus = 0;
+        uint8_t node = 0;
+        uint8_t cmd = 0;
+        uint8_t drv = 0;
+        bool has_cmd = false;
+        bool has_drv = false;
+    };
+    std::vector<OriginAck> origin_acks_;
     uint32_t tick_ms_ = 0;
     Err last_code_ = Err::Ok;
     std::string last_err_;
@@ -139,6 +232,10 @@ struct A3HandApi::Impl {
     std::vector<uint8_t> rx_buf_;
     TelemCallback telem_cb_;
     DisconnectCallback disconnect_cb_;
+
+    void applyTouchZero(std::array<TouchSlot, kTouchSlotNum> &touch) const;
+    void foldTouchMax(TouchZeroSlot &acc, const TouchSlot &cur);
+    int touchZeroPartCount() const;
 
     bool fail(std::string *err, Err code, std::string extra = {}) {
         std::lock_guard<std::mutex> lock(state_mu_);
@@ -163,11 +260,24 @@ struct A3HandApi::Impl {
         protect_t_ = {};
         board_ = {};
         touch_ = {};
+        touch_zero_ = {};
+        touch_zero_acc_ = {};
+        touch_zero_arm_ = false;
+        ++touch_zero_epoch_;
         fw_ = {};
         hand_side_ = HandSide::Unset;
         hand_side_status_ = 0;
         hand_query_epoch_ = 0;
         hand_reply_epoch_ = 0;
+        ver_epoch_ = 0;
+        ver_reply_epoch_ = 0;
+        ver_reply_ = {};
+        lim_epoch_ = 0;
+        lim_reply_epoch_ = 0;
+        lim_reply_ = {};
+        soft_epoch_ = 0;
+        soft_reply_epoch_ = 0;
+        soft_reply_ = {};
         hand_t_ = {}; board_t_ = {}; touch_t_ = {};
         home_generation_ = {};
         hand_generation_ = 0;
@@ -179,7 +289,13 @@ struct A3HandApi::Impl {
         home_reset_state_ = {};
         rx_mask_ = 0;
         telem_seq_ = 0;
+        origin_acks_.clear();
         tick_ms_ = 0;
+    }
+
+    bool rotAbs() const {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        return fw_.rot_abs;
     }
 
     void noteHome(uint8_t bus, uint8_t node) {
@@ -288,20 +404,53 @@ struct A3HandApi::Impl {
         return transport_ && transport_->isOpen();
     }
 
-    bool sendRaw(const std::vector<uint8_t> &frame, std::string *err) {
+    enum class WireSend { Ok, Unwritten, Failed };
+
+    /** Borrow the transport without holding io_mu_ across the actual read or write. */
+    ITransport *borrowTransport() {
         std::lock_guard<std::mutex> lock(io_mu_);
-        if (!transport_ || !transport_->isOpen()) {
-            return fail(err, Err::NotConnected);
-        }
-        if (!transport_->send(frame.data(), frame.size())) {
-            if (!keep_link_on_send_error) transport_->close();
-            return fail(err, Err::Io);
-        }
-        clearError();
-        return true;
+        if (!transport_ || !transport_->isOpen()) return nullptr;
+        ++io_users_;
+        return transport_.get();
     }
 
-    bool packAndSendBatch(std::string *err) {
+    void releaseTransport() {
+        std::lock_guard<std::mutex> lock(io_mu_);
+        if (io_users_ > 0) --io_users_;
+        if (io_users_ == 0) io_cv_.notify_all();
+    }
+
+    void closeTransport() {
+        std::lock_guard<std::mutex> lock(io_mu_);
+        if (transport_) transport_->close();
+    }
+
+    WireSend sendWire(const uint8_t *p, size_t n, std::string *err) {
+        ITransport *t = borrowTransport();
+        if (!t) {
+            fail(err, Err::NotConnected);
+            return WireSend::Failed;
+        }
+        const SendStatus st = t->sendFrame(p, n);
+        releaseTransport();
+        if (st == SendStatus::Ok) {
+            clearError();
+            return WireSend::Ok;
+        }
+        if (st == SendStatus::Unwritten) return WireSend::Unwritten;
+        if (!keep_link_on_send_error) closeTransport();
+        fail(err, Err::Io);
+        return WireSend::Failed;
+    }
+
+    bool sendRaw(const std::vector<uint8_t> &frame, std::string *err) {
+        const WireSend st = sendWire(frame.data(), frame.size(), err);
+        if (st == WireSend::Ok) return true;
+        if (st == WireSend::Unwritten) return fail(err, Err::Io);
+        return false;
+    }
+
+    WireSend packAndSendBatch(std::string *err) {
         float self[kSelfMotorNum];
         float mpos[kMitMotorNum];
         float mvel[kMitMotorNum];
@@ -309,24 +458,20 @@ struct A3HandApi::Impl {
         {
             std::lock_guard<std::mutex> lock(state_mu_);
             std::memcpy(self, self_pos_.data(), sizeof(self));
+            const bool rot_abs = fw_.rot_abs;
             for (int i = 0; i < kMitMotorNum; ++i) {
-                mpos[i] = mitOutToMotor(mit_[static_cast<size_t>(i)].pos_out_deg);
-                mvel[i] = mitOutToMotor(mit_[static_cast<size_t>(i)].vel_out_rpm);
+                const float pos = mit_[static_cast<size_t>(i)].pos_out_deg;
+                const float vel = mit_[static_cast<size_t>(i)].vel_out_rpm;
+                mpos[i] = rot_abs ? pos : mitOutToMotor(pos);
+                mvel[i] = rot_abs ? 0.f : mitOutToMotor(vel);
                 miq[i] = mit_[static_cast<size_t>(i)].iq_a;
             }
         }
         uint8_t wire[kHandBatchWireLen];
         packHandBatch(wire, seq_++, self, mpos, mvel, miq);
-        std::lock_guard<std::mutex> lock(io_mu_);
-        if (!transport_ || !transport_->isOpen()) {
-            return fail(err, Err::NotConnected);
-        }
-        if (!transport_->send(wire, kHandBatchWireLen)) {
-            transport_->close();
-            return fail(err, Err::Io);
-        }
-        tx_ok_++;
-        return true;
+        const WireSend st = sendWire(wire, kHandBatchWireLen, err);
+        if (st == WireSend::Ok) tx_ok_++;
+        return st;
     }
 
     bool waitUntil(const std::function<int()> &step, int timeout_ms, Err timeout_code, std::string *err) {
@@ -358,9 +503,141 @@ struct A3HandApi::Impl {
         }
     }
 
+    void pushOrigin(const OriginAck &ack) {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        if (origin_acks_.size() >= 32) origin_acks_.erase(origin_acks_.begin());
+        origin_acks_.push_back(ack);
+    }
+
+    void forgetOrigin(uint8_t fun, uint8_t bus, uint8_t node) {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        origin_acks_.erase(std::remove_if(origin_acks_.begin(), origin_acks_.end(),
+                                          [&](const OriginAck &a) {
+                                              return a.fun == fun && sameAckNode(bus, a.node, node) && a.bus == bus;
+                                          }),
+                           origin_acks_.end());
+    }
+
+    bool takeOrigin(uint8_t fun, uint8_t bus, uint8_t node, int cmd, int drv) {
+        std::lock_guard<std::mutex> lock(state_mu_);
+        for (auto it = origin_acks_.begin(); it != origin_acks_.end(); ++it) {
+            if (it->fun != fun || !sameAckNode(bus, it->node, node) || it->bus != bus) continue;
+            if (cmd >= 0 && (!it->has_cmd || it->cmd != static_cast<uint8_t>(cmd))) continue;
+            if (drv >= 0 && (!it->has_drv || it->drv != static_cast<uint8_t>(drv))) continue;
+            origin_acks_.erase(it);
+            return true;
+        }
+        return false;
+    }
+
+    void dropOrigins(uint8_t fun, const std::vector<BusNode> &targets) {
+        for (const BusNode &t : targets) forgetOrigin(fun, t.bus, t.node);
+    }
+
+    /** Wait until each target motor answers origin 0x02. 300 ms covers the whole set. */
+    bool waitOrigins(uint8_t fun, const std::vector<BusNode> &targets, int cmd, int drv, std::string *err) {
+        if (targets.empty()) return fail(err, Err::InvalidArg);
+        std::vector<char> got(targets.size(), 0);
+        const bool ok = waitUntil([&]() {
+            for (size_t i = 0; i < targets.size(); ++i) {
+                if (!got[i] && takeOrigin(fun, targets[i].bus, targets[i].node, cmd, drv)) got[i] = 1;
+            }
+            for (char g : got)
+                if (!g) return 0;
+            return 1;
+        }, 300, Err::Timeout, err);
+        if (!ok) {
+            Err code = Err::Ok;
+            {
+                std::lock_guard<std::mutex> lock(state_mu_);
+                code = last_code_;
+            }
+            if (code == Err::Timeout)
+                return fail(err, Err::Timeout, "motor did not confirm with origin 0x02");
+        }
+        return ok;
+    }
+
+    bool finishCurrentLimit(uint32_t epoch, int timeout_ms, CurrentLimit *out, std::string *err) {
+        const bool ok = waitUntil(
+            [this, epoch]() {
+                std::lock_guard<std::mutex> lock(state_mu_);
+                return lim_reply_epoch_ == epoch ? 1 : 0;
+            },
+            timeout_ms, Err::Timeout, err);
+        CurrentLimit reply;
+        bool have = false;
+        Err code = Err::Ok;
+        {
+            std::lock_guard<std::mutex> lock(state_mu_);
+            code = last_code_;
+            if (lim_reply_epoch_ == epoch && lim_reply_.valid) {
+                reply = lim_reply_;
+                have = true;
+            }
+        }
+        if (have && out) *out = reply;
+        if (!ok) {
+            if (code == Err::Timeout)
+                return fail(err, Err::Timeout, "current limit query timed out");
+            return false;
+        }
+        if (reply.status != 0) return fail(err, Err::Io, limitStatusMessage(reply.status));
+        return true;
+    }
+
     void handleFrame(const std::vector<uint8_t> &raw) {
         FrameView fv;
         if (!parseFrame(raw, &fv) || fv.dev != kDevTelem) return;
+        if (fv.fun == kFunSelfPwr || fv.fun == kFunSelfHoming || fv.fun == kFunSelfPosPid ||
+            fv.fun == kFunSelfCurPid || fv.fun == kFunSelfSleep || fv.fun == kFunSelfOtThresh) {
+            OriginAck ack;
+            ack.fun = fv.fun;
+            ack.bus = fv.plen ? fv.payload[0] : 0;
+            ack.node = fv.plen > 1 ? fv.payload[1] : 0;
+            if (fv.fun == kFunSelfPwr && fv.plen == 5 && fv.payload[4] == 0x02) {
+                ack.cmd = fv.payload[2];
+                ack.drv = fv.payload[3];
+                ack.has_cmd = true;
+                ack.has_drv = true;
+                pushOrigin(ack);
+            } else if ((fv.fun == kFunSelfHoming || fv.fun == kFunSelfSleep) &&
+                       fv.plen == 4 && fv.payload[3] == 0x02) {
+                ack.cmd = fv.payload[2];
+                ack.has_cmd = true;
+                pushOrigin(ack);
+            } else if ((fv.fun == kFunSelfPosPid || fv.fun == kFunSelfCurPid || fv.fun == kFunSelfOtThresh) &&
+                       fv.plen == 3 && fv.payload[2] == 0x02) {
+                pushOrigin(ack);
+            }
+            return;
+        }
+        if (fv.fun == kFunSelfVer && fv.plen == 12) {
+            std::lock_guard<std::mutex> lock(state_mu_);
+            if (fv.payload[0] != ver_bus_ || fv.payload[1] != ver_node_) return;
+            MotorVersion ver;
+            if (!parseMotorVersion(fv.payload, fv.plen, ver_rotary_, &ver)) return;
+            ver_reply_ = ver;
+            ver_reply_epoch_ = ver_epoch_;
+            return;
+        }
+        if (fv.fun == kFunSelfLim && fv.plen == 28) {
+            std::lock_guard<std::mutex> lock(state_mu_);
+            if (fv.payload[0] != lim_bus_ || fv.payload[1] != lim_node_ || fv.payload[2] != lim_op_) return;
+            CurrentLimit lim;
+            if (!parseCurrentLimit(fv.payload, fv.plen, &lim)) return;
+            lim_reply_ = lim;
+            lim_reply_epoch_ = lim_epoch_;
+            return;
+        }
+        if (fv.fun == kFunSoftPower && fv.plen == 2) {
+            SoftPower sp;
+            if (!parseSoftPower(fv.payload, fv.plen, &sp)) return;
+            std::lock_guard<std::mutex> lock(state_mu_);
+            soft_reply_ = sp;
+            soft_reply_epoch_ = soft_epoch_;
+            return;
+        }
         if (fv.fun == kFunHostInfo) {
             FwInfo fw;
             if (parseHostInfo(fv.payload, fv.plen, &fw)) {
@@ -386,7 +663,12 @@ struct A3HandApi::Impl {
             std::array<MitTelem, kMitMotorNum> mit{};
             uint16_t seq = 0;
             uint32_t tick = 0;
-            if (!parseHandTelem(fv.payload, fv.plen, &self, &mit, &seq, &tick)) return;
+            bool rot_abs = false;
+            {
+                std::lock_guard<std::mutex> lock(state_mu_);
+                rot_abs = fw_.rot_abs;
+            }
+            if (!parseHandTelem(fv.payload, fv.plen, &self, &mit, &seq, &tick, rot_abs)) return;
             uint32_t mask = 0;
             if (fv.plen >= 12) {
                 mask = static_cast<uint32_t>(fv.payload[8]) |
@@ -427,6 +709,7 @@ struct A3HandApi::Impl {
         if (fv.fun == kFunProtect) {
             ProtectEvent ev;
             if (!parseProtect(fv.payload, fv.plen, &ev)) return;
+            if (ev.slot < 0 || ev.slot >= kSelfMotorNum) return;
             std::lock_guard<std::mutex> lock(state_mu_);
             protect_[static_cast<size_t>(ev.slot)] = ev;
             protect_t_[static_cast<size_t>(ev.slot)] = std::chrono::steady_clock::now();
@@ -458,6 +741,7 @@ struct A3HandApi::Impl {
                 touch_[src] = std::move(slot);
                 touch_[src].online = true;
                 touch_t_[src] = std::chrono::steady_clock::now();
+                if (touch_zero_arm_) foldTouchMax(touch_zero_acc_[src], touch_[src]);
             }
             return;
         }
@@ -524,7 +808,8 @@ struct A3HandApi::Impl {
         auto t0 = next;
         uint64_t n0 = tx_ok_.load();
         while (streaming_.load() && run_.load() && !lost_.load()) {
-            if (!packAndSendBatch(nullptr)) {
+            const WireSend st = packAndSendBatch(nullptr);
+            if (st == WireSend::Failed) {
                 if (run_.load() && !lost_.load())
                     notifyDisconnect(Err::Io, errMessage(Err::Io));
                 break;
@@ -532,6 +817,11 @@ struct A3HandApi::Impl {
             if (!transportOpen() && run_.load()) {
                 notifyDisconnect(Err::Disconnected, errMessage(Err::Disconnected));
                 break;
+            }
+            if (!streaming_.load() || !run_.load() || lost_.load()) break;
+            if (st == WireSend::Unwritten) {
+                next = std::chrono::steady_clock::now();
+                continue;
             }
             int hz = stream_hz_.load();
             next += std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(1.0 / hz));
@@ -551,6 +841,94 @@ struct A3HandApi::Impl {
         }
     }
 };
+
+namespace {
+
+bool touchPartHasSample(const TouchPart &part) {
+    if (!part.valid) return false;
+    for (float v : part.vals) {
+        if (std::isfinite(v)) return true;
+    }
+    return false;
+}
+
+} // namespace
+
+void A3HandApi::Impl::foldTouchMax(TouchZeroSlot &acc, const TouchSlot &cur) {
+    if (cur.kind == TouchKind::None) return;
+    if (acc.used && (acc.kind != cur.kind || acc.mode != cur.mode)) acc = {};
+    acc.kind = cur.kind;
+    acc.mode = cur.mode;
+    for (size_t i = 0; i < cur.parts.size(); ++i) {
+        const TouchPart &part = cur.parts[i];
+        if (!touchPartHasSample(part)) continue;
+        TouchZeroPart &saved = acc.parts[i];
+        if (saved.used && (saved.rows != part.rows || saved.cols != part.cols ||
+                           saved.vals.size() != part.vals.size())) {
+            saved = {};
+        }
+        if (!saved.used) {
+            saved.used = true;
+            saved.rows = part.rows;
+            saved.cols = part.cols;
+            saved.vals = part.vals;
+            acc.used = true;
+            continue;
+        }
+        for (size_t k = 0; k < saved.vals.size(); ++k) {
+            const float v = part.vals[k];
+            if (!std::isfinite(v)) continue;
+            float &b = saved.vals[k];
+            if (!std::isfinite(b) || v > b) b = v;
+        }
+        acc.used = true;
+    }
+}
+
+void A3HandApi::Impl::applyTouchZero(std::array<TouchSlot, kTouchSlotNum> &touch) const {
+    for (size_t src = 0; src < touch.size(); ++src) {
+        const TouchZeroSlot &base = touch_zero_[src];
+        TouchSlot &slot = touch[src];
+        if (!base.used || slot.kind != base.kind || slot.mode != base.mode) continue;
+        for (size_t pi = 0; pi < slot.parts.size(); ++pi) {
+            const TouchZeroPart &saved = base.parts[pi];
+            TouchPart &part = slot.parts[pi];
+            if (!saved.used) continue;
+            if (part.rows != saved.rows || part.cols != saved.cols) continue;
+            if (part.vals.size() != saved.vals.size()) continue;
+            double sum = 0.0;
+            float mx = 0.f;
+            int ok = 0;
+            for (size_t i = 0; i < part.vals.size(); ++i) {
+                float v = part.vals[i];
+                const float b = saved.vals[i];
+                if (!std::isfinite(v)) continue;
+                if (std::isfinite(b)) {
+                    const float d = v - b;
+                    v = d > 0.f ? d : 0.f;
+                    part.vals[i] = v;
+                }
+                sum += v;
+                if (v > mx) mx = v;
+                ++ok;
+            }
+            part.ok = ok;
+            part.mean = ok ? static_cast<float>(sum / ok) : 0.f;
+            part.mx = mx;
+        }
+    }
+}
+
+int A3HandApi::Impl::touchZeroPartCount() const {
+    int n = 0;
+    for (const TouchZeroSlot &slot : touch_zero_) {
+        if (!slot.used) continue;
+        for (const TouchZeroPart &part : slot.parts) {
+            if (part.used) ++n;
+        }
+    }
+    return n;
+}
 
 A3HandApi::A3HandApi() : impl_(std::make_unique<Impl>()) {}
 
@@ -590,16 +968,24 @@ bool A3HandApi::handshake(int timeout_ms, std::string *err) {
     if (lifecycle_internal == 0 && (in_callback || impl_->callback_depth_.load(std::memory_order_acquire) > 0)) return impl_->fail(err, Err::InvalidArg, "commands and waits are not allowed in callbacks");
     std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
     { std::lock_guard<std::mutex> lock(impl_->state_mu_); impl_->fw_ = {}; }
-    if (!impl_->sendRaw(packHostInfo(), err)) return false;
+    auto last_send = std::chrono::steady_clock::time_point{};
     return impl_->waitUntil(
-        [this]() {
+        [this, &last_send]() {
             const FwInfo fw = firmware();
-            if (!fw.valid) return 0;
-            if (!fwCompatible(fw)) {
-                impl_->fail(nullptr, Err::FwIncompatible);
-                return -1;
+            if (fw.valid) {
+                if (!fwCompatible(fw)) {
+                    impl_->fail(nullptr, Err::FwIncompatible);
+                    return -1;
+                }
+                return 1;
             }
-            return 1;
+            const auto now = std::chrono::steady_clock::now();
+            if (last_send.time_since_epoch().count() == 0 ||
+                now - last_send >= std::chrono::milliseconds(200)) {
+                if (!impl_->sendRaw(packHostInfo(), nullptr)) return -1;
+                last_send = now;
+            }
+            return 0;
         },
         timeout_ms, Err::FwTimeout, err);
 }
@@ -716,18 +1102,39 @@ bool A3HandApi::queryHandSide(HandSide *side, int timeout_ms, std::string *err) 
     return true;
 }
 
+bool A3HandApi::setHandTargets(const float self_pos[kSelfMotorNum], const MitCmd mit[kMitMotorNum]) {
+    if (!self_pos || !mit) return impl_->fail(nullptr, Err::InvalidArg);
+    float self[kSelfMotorNum];
+    MitCmd cmd[kMitMotorNum];
+    for (int i = 0; i < kSelfMotorNum; ++i) {
+        if (!std::isfinite(self_pos[i])) return impl_->fail(nullptr, Err::InvalidArg);
+        self[i] = clampSlotPos(i, self_pos[i]);
+    }
+    for (int i = 0; i < kMitMotorNum; ++i) {
+        if (!finiteMit(mit[i])) return impl_->fail(nullptr, Err::InvalidArg);
+        cmd[i] = mit[i];
+        cmd[i].pos_out_deg = clampMitPos(mit[i].pos_out_deg);
+    }
+    std::lock_guard<std::mutex> lock(impl_->state_mu_);
+    for (int i = 0; i < kSelfMotorNum; ++i)
+        impl_->self_pos_[static_cast<size_t>(i)] = self[i];
+    for (int i = 0; i < kMitMotorNum; ++i)
+        impl_->mit_[static_cast<size_t>(i)] = cmd[i];
+    impl_->last_code_ = Err::Ok;
+    impl_->last_err_.clear();
+    return true;
+}
+
 bool A3HandApi::setJointAnglesDeg(const float angle_deg[kJointNum]) {
     if (!angle_deg) return impl_->fail(nullptr, Err::InvalidArg);
     float actuator[kJointNum];
     float self[kSelfMotorNum];
-    float mit[kMitMotorNum];
-    if (!anglesDegToActuator(angle_deg, actuator) || !actuatorToHand(actuator, self, mit))
+    float mit_pos[kMitMotorNum];
+    if (!anglesDegToActuator(angle_deg, actuator) || !actuatorToHand(actuator, self, mit_pos))
         return impl_->fail(nullptr, Err::InvalidArg);
-    if (!setPositions(self)) return false;
-    for (int i = 0; i < kMitMotorNum; ++i) {
-        if (!setMit(i, mit[i], 0.f, 0.f)) return false;
-    }
-    return true;
+    MitCmd mit[kMitMotorNum];
+    for (int i = 0; i < kMitMotorNum; ++i) mit[i] = {mit_pos[i], 0.f, 0.f};
+    return setHandTargets(self, mit);
 }
 
 bool A3HandApi::setPositions(const float self_pos[kSelfMotorNum]) {
@@ -770,12 +1177,12 @@ bool A3HandApi::setMitAll(const MitCmd mit[kMitMotorNum]) {
 bool A3HandApi::sendOnce(std::string *err) {
     if (lifecycle_internal == 0 && (in_callback || impl_->callback_depth_.load(std::memory_order_acquire) > 0)) return impl_->fail(err, Err::InvalidArg, "commands and waits are not allowed in callbacks");
     std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
-    if (!impl_->packAndSendBatch(err)) {
-        if (lastErr() == Err::Io && impl_->run_.load() && !impl_->lost_.load())
-            impl_->notifyDisconnect(Err::Io, lastError());
-        return false;
-    }
-    return true;
+    const auto st = impl_->packAndSendBatch(err);
+    if (st == Impl::WireSend::Ok) return true;
+    if (st == Impl::WireSend::Unwritten) return impl_->fail(err, Err::Io);
+    if (st == Impl::WireSend::Failed && lastErr() == Err::Io && impl_->run_.load() && !impl_->lost_.load())
+        impl_->notifyDisconnect(Err::Io, lastError());
+    return false;
 }
 
 bool A3HandApi::startStream(int hz, std::string *err) {
@@ -801,6 +1208,10 @@ void A3HandApi::stopStream() {
     std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
     impl_->streaming_ = false;
     impl_->stream_wait_cv_.notify_all();
+    {
+        std::lock_guard<std::mutex> lock(impl_->io_mu_);
+        if (impl_->transport_) impl_->transport_->cancelIo();
+    }
     if (impl_->tx_th_.joinable()) impl_->tx_th_.join();
 }
 
@@ -813,9 +1224,13 @@ uint64_t A3HandApi::rxOk() const { return impl_->rx_ok_.load(); }
 bool A3HandApi::enable(uint8_t bus, uint8_t node, bool on, uint8_t drv, std::string *err) {
     if (lifecycle_internal == 0 && (in_callback || impl_->callback_depth_.load(std::memory_order_acquire) > 0)) return impl_->fail(err, Err::InvalidArg, "commands and waits are not allowed in callbacks");
     std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
-    if (!validAddress(bus, node, true) || drv == 0 || (drv & ~kPwrDrvAll))
+    if (!validAddress(bus, node, true, impl_->rotAbs()) || drv == 0 || (drv & ~kPwrDrvAll))
         return impl_->fail(err, Err::InvalidArg);
-    return impl_->sendRaw(packSelfPwr(bus, node, on ? kCmdEnable : kCmdDisable, drv), err);
+    const uint8_t cmd = on ? kCmdEnable : kCmdDisable;
+    const auto targets = ackTargets(bus, node, impl_->rotAbs());
+    impl_->dropOrigins(kFunSelfPwr, targets);
+    if (!impl_->sendRaw(packSelfPwr(bus, node, cmd, drv), err)) return false;
+    return impl_->waitOrigins(kFunSelfPwr, targets, cmd, drv, err);
 }
 
 bool A3HandApi::enableSlot(int slot, bool on, uint8_t drv, std::string *err) {
@@ -832,6 +1247,7 @@ bool A3HandApi::enableBusKind(int bus, bool rotary, bool on, uint8_t drv, std::s
     InternalLifecycle nested;
     std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
     auto nodes = busKindNodes(bus, rotary);
+    if (impl_->rotAbs() && bus == 2 && rotary) nodes = {3, 4};
     if (nodes.empty()) return impl_->fail(err, Err::InvalidArg);
     for (uint8_t n : nodes) {
         if (!enable(static_cast<uint8_t>(bus), n, on, drv, err)) return false;
@@ -842,18 +1258,23 @@ bool A3HandApi::enableBusKind(int bus, bool rotary, bool on, uint8_t drv, std::s
 bool A3HandApi::home(uint8_t bus, uint8_t node, IqSeekCounts iq, std::string *err) {
     if (lifecycle_internal == 0 && (in_callback || impl_->callback_depth_.load(std::memory_order_acquire) > 0)) return impl_->fail(err, Err::InvalidArg, "commands and waits are not allowed in callbacks");
     std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
-    if (!validAddress(bus, node, false) || !std::isfinite(iq.counts) || iq.counts <= 0)
+    if (!validAddress(bus, node, false, impl_->rotAbs()) || !std::isfinite(iq.counts) || iq.counts <= 0)
         return impl_->fail(err, Err::InvalidArg);
     impl_->noteHome(bus, node);
+    const auto targets = ackTargets(bus, node, impl_->rotAbs());
+    impl_->dropOrigins(kFunSelfHoming, targets);
     if (!impl_->sendRaw(packSelfHoming(bus, node, kCmdHome, iq.counts), err)) {
-        std::lock_guard<std::mutex> lock(impl_->state_mu_);
-        const auto slot = static_cast<size_t>(busNodeToSlot(bus, node));
-        impl_->home_need_seek_[slot] = false;
-        impl_->home_seen_seek_[slot] = false;
-        impl_->home_need_gap_[slot] = false;
+        const int slot = busNodeToSlot(bus, node);
+        if (slot >= 0) {
+            std::lock_guard<std::mutex> lock(impl_->state_mu_);
+            const auto i = static_cast<size_t>(slot);
+            impl_->home_need_seek_[i] = false;
+            impl_->home_seen_seek_[i] = false;
+            impl_->home_need_gap_[i] = false;
+        }
         return false;
     }
-    return true;
+    return impl_->waitOrigins(kFunSelfHoming, targets, kCmdHome, -1, err);
 }
 
 bool A3HandApi::homeSlot(int slot, IqSeekCounts iq, std::string *err) {
@@ -869,6 +1290,7 @@ bool A3HandApi::homeBusKind(int bus, bool rotary, IqSeekCounts iq, std::string *
     if (lifecycle_internal == 0 && (in_callback || impl_->callback_depth_.load(std::memory_order_acquire) > 0)) return impl_->fail(err, Err::InvalidArg, "commands and waits are not allowed in callbacks");
     std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
     auto nodes = busKindNodes(bus, rotary);
+    if (impl_->rotAbs() && bus == 2 && rotary) nodes = {3, 4};
     if (nodes.empty()) return impl_->fail(err, Err::InvalidArg);
     InternalLifecycle nested;
     struct KeepLink {
@@ -898,8 +1320,11 @@ bool A3HandApi::homeBusKind(int bus, bool rotary, IqSeekCounts iq, std::string *
 bool A3HandApi::homeReset(uint8_t bus, uint8_t node, std::string *err) {
     if (lifecycle_internal == 0 && (in_callback || impl_->callback_depth_.load(std::memory_order_acquire) > 0)) return impl_->fail(err, Err::InvalidArg, "commands and waits are not allowed in callbacks");
     std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
-    if (!validAddress(bus, node, false)) return impl_->fail(err, Err::InvalidArg);
+    if (!validAddress(bus, node, false, impl_->rotAbs())) return impl_->fail(err, Err::InvalidArg);
+    const auto targets = ackTargets(bus, node, impl_->rotAbs());
+    impl_->dropOrigins(kFunSelfHoming, targets);
     if (!impl_->sendRaw(packSelfHoming(bus, node, kCmdHomeReset, 0.f), err)) return false;
+    if (!impl_->waitOrigins(kFunSelfHoming, targets, kCmdHomeReset, -1, err)) return false;
     impl_->noteReset(bus, node);
     return true;
 }
@@ -951,7 +1376,10 @@ bool A3HandApi::setPosPid(int slot, float kp, float ki, float kd, std::string *e
         return impl_->fail(err, Err::InvalidArg);
     uint8_t bus = 0, node = 0;
     if (!slotToBusNode(slot, &bus, &node)) return impl_->fail(err, Err::InvalidSlot);
-    return impl_->sendRaw(packSelfPosPid(bus, node, kp, ki, kd), err);
+    const auto targets = ackTargets(bus, node, impl_->rotAbs());
+    impl_->dropOrigins(kFunSelfPosPid, targets);
+    if (!impl_->sendRaw(packSelfPosPid(bus, node, kp, ki, kd), err)) return false;
+    return impl_->waitOrigins(kFunSelfPosPid, targets, -1, -1, err);
 }
 
 bool A3HandApi::setCurPid(int slot,
@@ -964,18 +1392,281 @@ bool A3HandApi::setCurPid(int slot,
         if (!std::isfinite(v) || v < 0) return impl_->fail(err, Err::InvalidArg);
     uint8_t bus = 0, node = 0;
     if (!slotToBusNode(slot, &bus, &node)) return impl_->fail(err, Err::InvalidSlot);
-    return impl_->sendRaw(packSelfCurPid(bus, node, id_kp, id_ki, id_kd, iq_kp, iq_ki, iq_kd), err);
+    const auto targets = ackTargets(bus, node, impl_->rotAbs());
+    impl_->dropOrigins(kFunSelfCurPid, targets);
+    if (!impl_->sendRaw(packSelfCurPid(bus, node, id_kp, id_ki, id_kd, iq_kp, iq_ki, iq_kd), err)) return false;
+    return impl_->waitOrigins(kFunSelfCurPid, targets, -1, -1, err);
 }
 
-bool A3HandApi::openSpin(int slot, bool start, float freq_hz, float half_s, std::string *err) {
+bool A3HandApi::setTouchIqFeed(const TouchIqFeed slots[kSelfMotorNum], std::string *err) {
     if (lifecycle_internal == 0 && (in_callback || impl_->callback_depth_.load(std::memory_order_acquire) > 0)) return impl_->fail(err, Err::InvalidArg, "commands and waits are not allowed in callbacks");
     std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
-    if (!std::isfinite(freq_hz) || !std::isfinite(half_s) || (start && (freq_hz <= 0 || half_s <= 0)))
+    if (!slots) return impl_->fail(err, Err::InvalidArg);
+    for (int i = 0; i < kSelfMotorNum; ++i)
+        if (slots[i].touched > 1) return impl_->fail(err, Err::InvalidArg);
+    const uint8_t seq = impl_->touch_iq_seq_.fetch_add(1);
+    return impl_->sendRaw(packTouchIq(seq, slots), err);
+}
+
+static const char *softPowerStatusMessage(uint8_t status) {
+    switch (status) {
+    case 1: return "soft power command rejected";
+    case 2: return "motor IAP is busy";
+    case 3: return "soft power sequence is busy";
+    default: return "soft power failed";
+    }
+}
+
+bool A3HandApi::softPower(uint8_t cmd, SoftPower *out, int timeout_ms, std::string *err) {
+    if (lifecycle_internal == 0 && (in_callback || impl_->callback_depth_.load(std::memory_order_acquire) > 0)) return impl_->fail(err, Err::InvalidArg, "commands and waits are not allowed in callbacks");
+    std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
+    if (cmd > kSoftPowerOn) return impl_->fail(err, Err::InvalidArg);
+    uint32_t epoch = 0;
+    {
+        std::lock_guard<std::mutex> lock(impl_->state_mu_);
+        epoch = ++impl_->soft_epoch_;
+        impl_->soft_reply_epoch_ = 0;
+        impl_->soft_reply_ = {};
+    }
+    if (!impl_->sendRaw(packSoftPower(cmd), err)) return false;
+    const bool ok = impl_->waitUntil(
+        [this, epoch]() {
+            std::lock_guard<std::mutex> lock(impl_->state_mu_);
+            return impl_->soft_reply_epoch_ == epoch ? 1 : 0;
+        },
+        timeout_ms, Err::Timeout, err);
+    SoftPower reply;
+    bool have = false;
+    Err code = Err::Ok;
+    {
+        std::lock_guard<std::mutex> lock(impl_->state_mu_);
+        code = impl_->last_code_;
+        if (impl_->soft_reply_epoch_ == epoch && impl_->soft_reply_.valid) {
+            reply = impl_->soft_reply_;
+            have = true;
+        }
+    }
+    if (have && out) *out = reply;
+    if (!ok) {
+        if (code == Err::Timeout)
+            return impl_->fail(err, Err::Timeout, "soft power timed out");
+        return false;
+    }
+    if (!have) return impl_->fail(err, Err::Io, "soft power reply missing");
+    if (reply.status != 0) return impl_->fail(err, Err::Io, softPowerStatusMessage(reply.status));
+    return true;
+}
+
+bool A3HandApi::clearMitOvercurrent(uint8_t which, std::string *err) {
+    if (lifecycle_internal == 0 && (in_callback || impl_->callback_depth_.load(std::memory_order_acquire) > 0)) return impl_->fail(err, Err::InvalidArg, "commands and waits are not allowed in callbacks");
+    std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
+    if (which != 0 && which != 1 && which != kMitOcAll) return impl_->fail(err, Err::InvalidArg);
+    return impl_->sendRaw(packMitOcClear(which), err);
+}
+
+bool A3HandApi::queryMotorVersion(int slot, MotorVersion *out, int timeout_ms, std::string *err) {
+    if (lifecycle_internal == 0 && (in_callback || impl_->callback_depth_.load(std::memory_order_acquire) > 0)) return impl_->fail(err, Err::InvalidArg, "commands and waits are not allowed in callbacks");
+    std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
+    if (!out) return impl_->fail(err, Err::InvalidArg);
+    uint8_t bus = 0, node = 0;
+    if (!slotToBusNode(slot, &bus, &node)) return impl_->fail(err, Err::InvalidSlot);
+    uint32_t epoch = 0;
+    {
+        std::lock_guard<std::mutex> lock(impl_->state_mu_);
+        epoch = ++impl_->ver_epoch_;
+        impl_->ver_bus_ = bus;
+        impl_->ver_node_ = node;
+        impl_->ver_rotary_ = slotIsRotary(slot);
+        impl_->ver_reply_epoch_ = 0;
+        impl_->ver_reply_ = {};
+    }
+    if (!impl_->sendRaw(packSelfVerQuery(bus, node), err)) return false;
+    const bool ok = impl_->waitUntil(
+        [this, epoch]() {
+            std::lock_guard<std::mutex> lock(impl_->state_mu_);
+            return impl_->ver_reply_epoch_ == epoch ? 1 : 0;
+        },
+        timeout_ms, Err::Timeout, err);
+    if (!ok) {
+        Err code = Err::Ok;
+        {
+            std::lock_guard<std::mutex> lock(impl_->state_mu_);
+            code = impl_->last_code_;
+        }
+        if (code == Err::Timeout)
+            return impl_->fail(err, Err::Timeout, "motor version query timed out");
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(impl_->state_mu_);
+    *out = impl_->ver_reply_;
+    return true;
+}
+
+bool A3HandApi::readCurrentLimit(int slot, CurrentLimit *out, int timeout_ms, std::string *err) {
+    if (lifecycle_internal == 0 && (in_callback || impl_->callback_depth_.load(std::memory_order_acquire) > 0)) return impl_->fail(err, Err::InvalidArg, "commands and waits are not allowed in callbacks");
+    std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
+    if (!out) return impl_->fail(err, Err::InvalidArg);
+    uint8_t bus = 0, node = 0;
+    if (!slotToBusNode(slot, &bus, &node)) return impl_->fail(err, Err::InvalidSlot);
+    uint32_t epoch = 0;
+    {
+        std::lock_guard<std::mutex> lock(impl_->state_mu_);
+        epoch = ++impl_->lim_epoch_;
+        impl_->lim_bus_ = bus;
+        impl_->lim_node_ = node;
+        impl_->lim_op_ = kLimOpRead;
+        impl_->lim_reply_epoch_ = 0;
+        impl_->lim_reply_ = {};
+    }
+    if (!impl_->sendRaw(packSelfLimRead(bus, node), err)) return false;
+    return impl_->finishCurrentLimit(epoch, timeout_ms, out, err);
+}
+
+bool A3HandApi::saveCurrentLimit(int slot, float limit_a, float power_off_c, float recover_c,
+                                 uint32_t off_ms, uint32_t recover_ms, CurrentLimit *out,
+                                 int timeout_ms, std::string *err) {
+    if (lifecycle_internal == 0 && (in_callback || impl_->callback_depth_.load(std::memory_order_acquire) > 0)) return impl_->fail(err, Err::InvalidArg, "commands and waits are not allowed in callbacks");
+    std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
+    if (!std::isfinite(limit_a) || !(limit_a > 0.f && limit_a <= kLimCurrentMaxA) ||
+        !limitTempsOk(power_off_c, recover_c))
         return impl_->fail(err, Err::InvalidArg);
     uint8_t bus = 0, node = 0;
     if (!slotToBusNode(slot, &bus, &node)) return impl_->fail(err, Err::InvalidSlot);
-    return impl_->sendRaw(packSelfOpenSpin(bus, node, start ? kCmdSpinStart : kCmdSpinStop, freq_hz, half_s),
-                          err);
+    uint32_t epoch = 0;
+    {
+        std::lock_guard<std::mutex> lock(impl_->state_mu_);
+        epoch = ++impl_->lim_epoch_;
+        impl_->lim_bus_ = bus;
+        impl_->lim_node_ = node;
+        impl_->lim_op_ = kLimOpSave;
+        impl_->lim_reply_epoch_ = 0;
+        impl_->lim_reply_ = {};
+    }
+    if (!impl_->sendRaw(packSelfLimSave(bus, node, limit_a, power_off_c, recover_c, off_ms, recover_ms), err))
+        return false;
+    return impl_->finishCurrentLimit(epoch, timeout_ms, out, err);
+}
+
+bool A3HandApi::setCanSleep(uint8_t bus, uint8_t node, bool enter, std::string *err) {
+    if (lifecycle_internal == 0 && (in_callback || impl_->callback_depth_.load(std::memory_order_acquire) > 0)) return impl_->fail(err, Err::InvalidArg, "commands and waits are not allowed in callbacks");
+    std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
+    if (!validAddress(bus, node, true, impl_->rotAbs())) return impl_->fail(err, Err::InvalidArg);
+    const uint8_t cmd = enter ? kCmdCanSleep : kCmdCanWake;
+    const auto targets = ackTargets(bus, node, impl_->rotAbs());
+    impl_->dropOrigins(kFunSelfSleep, targets);
+    if (!impl_->sendRaw(packSelfSleep(bus, node, cmd), err)) return false;
+    return impl_->waitOrigins(kFunSelfSleep, targets, cmd, -1, err);
+}
+
+bool A3HandApi::setCanSleepSlot(int slot, bool enter, std::string *err) {
+    if (lifecycle_internal == 0 && (in_callback || impl_->callback_depth_.load(std::memory_order_acquire) > 0)) return impl_->fail(err, Err::InvalidArg, "commands and waits are not allowed in callbacks");
+    InternalLifecycle nested;
+    std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
+    uint8_t bus = 0, node = 0;
+    if (!slotToBusNode(slot, &bus, &node)) return impl_->fail(err, Err::InvalidSlot);
+    return setCanSleep(bus, node, enter, err);
+}
+
+bool A3HandApi::setOtThresh(uint8_t bus, uint8_t node,
+                            float power_off_c, float recover_c, std::string *err) {
+    if (lifecycle_internal == 0 && (in_callback || impl_->callback_depth_.load(std::memory_order_acquire) > 0)) return impl_->fail(err, Err::InvalidArg, "commands and waits are not allowed in callbacks");
+    std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
+    if (!std::isfinite(power_off_c) || !std::isfinite(recover_c) ||
+        !(recover_c >= -40.f && recover_c < power_off_c && power_off_c <= 150.f))
+        return impl_->fail(err, Err::InvalidArg);
+    if (!validAddress(bus, node, true, impl_->rotAbs())) return impl_->fail(err, Err::InvalidArg);
+    const auto targets = ackTargets(bus, node, impl_->rotAbs());
+    impl_->dropOrigins(kFunSelfOtThresh, targets);
+    if (!impl_->sendRaw(packSelfOtThresh(bus, node, power_off_c, recover_c), err)) return false;
+    return impl_->waitOrigins(kFunSelfOtThresh, targets, -1, -1, err);
+}
+
+bool A3HandApi::setOtThreshSlot(int slot, float power_off_c, float recover_c, std::string *err) {
+    if (lifecycle_internal == 0 && (in_callback || impl_->callback_depth_.load(std::memory_order_acquire) > 0)) return impl_->fail(err, Err::InvalidArg, "commands and waits are not allowed in callbacks");
+    InternalLifecycle nested;
+    std::lock_guard<std::recursive_mutex> lifecycle(impl_->lifecycle_mu_);
+    uint8_t bus = 0, node = 0;
+    if (!slotToBusNode(slot, &bus, &node)) return impl_->fail(err, Err::InvalidSlot);
+    return setOtThresh(bus, node, power_off_c, recover_c, err);
+}
+
+bool A3HandApi::zeroTouch(std::string *err, int window_ms) {
+    if (lifecycle_internal == 0 && (in_callback || impl_->callback_depth_.load(std::memory_order_acquire) > 0))
+        return impl_->fail(err, Err::InvalidArg, "commands and waits are not allowed in callbacks");
+    if (window_ms < 0) return impl_->fail(err, Err::InvalidArg);
+    uint32_t epoch = 0;
+    {
+        std::lock_guard<std::mutex> lock(impl_->state_mu_);
+        epoch = impl_->touch_zero_epoch_;
+        impl_->touch_zero_acc_ = {};
+        const auto now = std::chrono::steady_clock::now();
+        for (size_t src = 0; src < impl_->touch_.size(); ++src) {
+            const auto seen = impl_->touch_t_[src];
+            if (seen == std::chrono::steady_clock::time_point{}) continue;
+            if (now - seen > std::chrono::milliseconds(kTelemetryStaleMs)) continue;
+            impl_->foldTouchMax(impl_->touch_zero_acc_[src], impl_->touch_[src]);
+        }
+        impl_->touch_zero_arm_ = true;
+    }
+    bool cancelled = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(window_ms);
+    while (std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        std::lock_guard<std::mutex> lock(impl_->state_mu_);
+        if (impl_->touch_zero_epoch_ != epoch) {
+            impl_->touch_zero_arm_ = false;
+            impl_->touch_zero_acc_ = {};
+            cancelled = true;
+            break;
+        }
+    }
+    int updated = 0;
+    if (!cancelled) {
+        std::lock_guard<std::mutex> lock(impl_->state_mu_);
+        impl_->touch_zero_arm_ = false;
+        if (impl_->touch_zero_epoch_ != epoch) {
+            impl_->touch_zero_acc_ = {};
+            cancelled = true;
+        } else {
+            auto next = impl_->touch_zero_;
+            for (size_t src = 0; src < impl_->touch_zero_acc_.size(); ++src) {
+                Impl::TouchZeroSlot &slot = impl_->touch_zero_acc_[src];
+                if (!slot.used) continue;
+                int parts = 0;
+                for (const Impl::TouchZeroPart &part : slot.parts) {
+                    if (part.used) ++parts;
+                }
+                if (!parts) continue;
+                updated += parts;
+                next[src] = std::move(slot);
+            }
+            impl_->touch_zero_acc_ = {};
+            if (updated == 0) {
+                impl_->last_code_ = Err::InvalidArg;
+                impl_->last_err_ = "还没有有效的触觉数据，无法清零";
+                if (err) *err = impl_->last_err_;
+                return false;
+            }
+            impl_->touch_zero_ = std::move(next);
+            impl_->last_code_ = Err::Ok;
+            impl_->last_err_.clear();
+        }
+    }
+    if (cancelled) return impl_->fail(err, Err::InvalidArg, "清零已取消");
+    return true;
+}
+
+void A3HandApi::clearTouchZero() {
+    std::lock_guard<std::mutex> lock(impl_->state_mu_);
+    impl_->touch_zero_ = {};
+    impl_->touch_zero_arm_ = false;
+    impl_->touch_zero_acc_ = {};
+    ++impl_->touch_zero_epoch_;
+}
+
+int A3HandApi::touchZeroParts() const {
+    std::lock_guard<std::mutex> lock(impl_->state_mu_);
+    return impl_->touchZeroPartCount();
 }
 
 bool A3HandApi::sendTouch(uint8_t src, uint8_t cmd, const uint8_t *data, size_t n, std::string *err) {
@@ -1000,6 +1691,7 @@ TelemetrySnapshot A3HandApi::telemetrySnapshot() const {
     TelemetrySnapshot out;
     out.self = impl_->self_telem_; out.mit = impl_->mit_telem_;
     out.protect = impl_->protect_; out.board = impl_->board_; out.touch = impl_->touch_;
+    impl_->applyTouchZero(out.touch);
     out.seq = impl_->telem_seq_; out.tick_ms = impl_->tick_ms_; out.rx_mask = impl_->rx_mask_;
     const auto now = std::chrono::steady_clock::now();
     const auto age = [now](auto time) -> int64_t {

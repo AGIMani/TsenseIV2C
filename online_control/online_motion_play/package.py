@@ -32,17 +32,11 @@ def files():
     for path in sorted((ROOT / "src").rglob("*.py")):
         if path.parts[len((ROOT / "src").parts)] in ("a32_driver", "a32_kinematics", "utils") or path.name in ("hand_profiles.py", "config_path.py"):
             yield path, "app/" + path.relative_to(ROOT).as_posix()
-    for folder in ("TsenseI_hand_v3_2_withid",):
+    for folder in ("TsenseI_hand_v3_2_withid", "TsenseI_A3.2_withid_piano"):
         models = ROOT / "assets/hands" / folder
-        for directory, suffix in (("urdf", ".urdf"), ("meshes", ".stl")):
-            for path in sorted((models / directory).rglob("*")):
-                if path.is_file() and path.suffix.lower() == suffix:
-                    yield path, "app/" + path.relative_to(ROOT).as_posix()
-        if folder != "TsenseI_hand":
-            for path in sorted((models / "mjcf/collision_meshes").glob("*.stl")):
+        for path in sorted(models.rglob("*")):
+            if path.is_file() and (path.suffix.lower() in (".urdf", ".stl") or path.name == "hand_profile.yaml"):
                 yield path, "app/" + path.relative_to(ROOT).as_posix()
-            path = models / "hand_profile.yaml"
-            yield path, "app/" + path.relative_to(ROOT).as_posix()
     # Native shim source/config and an explicitly built shared library only.
     # SDK example/bridge executable programs are never deployed or invoked.
     for path in sorted((ROOT / "src/a32_driver").rglob("*")):
@@ -55,7 +49,7 @@ def files():
     sdk = ROOT / "vendor/a3-cpp-sdk"
     source_manifest = json.loads((sdk / "sdk-source.json").read_text(encoding="utf-8"))
     sdk_files = {"CMakeLists.txt", "LICENSE", "CHANGELOG.md", "COMPAT.md", "README.md", "README.en.md",
-                 "examples/CommandJson.h", "linux/99-a3-h7-cdc.rules"}
+                 "examples/CommandJson.h", "examples/web_bridge.cpp", "linux/99-a3-h7-cdc.rules"}
     for relative in sorted(source_manifest["files"]):
         path = Path(relative)
         if path.is_absolute() or ".." in path.parts:

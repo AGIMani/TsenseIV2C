@@ -6,6 +6,8 @@
 #include "CommandJson.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -27,8 +29,10 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <mmsystem.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "ws2_32.lib")
 using socklen_t = int;
 static void sock_close(SOCKET s) { closesocket(s); }
@@ -53,6 +57,322 @@ static std::vector<std::string> g_logs;
 static std::string g_webroot;
 static int g_http_port = 8080;
 static bool g_bind_lan = false;
+
+struct SineSender {
+    std::mutex mu;
+    bool latched = false;
+    bool cyclic = false;
+    double t = 0;
+    double period = 2;
+    std::atomic<int> hz{500};
+    float amp_self[kSelfMotorNum]{};
+    float amp_mit[kMitMotorNum]{};
+    float mit_vel[kMitMotorNum]{};
+    float mit_iq[kMitMotorNum]{};
+    std::atomic<bool> run{false};
+    std::atomic<double> tx_hz{0};
+    std::thread th;
+    bool touch_iq = false;
+    int touch_slot = 0;
+    int32_t touch_iq_counts = 0;
+    bool touch_have_prev = false;
+    float touch_prev = 0.f;
+    bool touch_on = false;
+    bool touch_short_logged = false;
+};
+
+static SineSender g_sine;
+static std::mutex g_touch_send_mu;
+
+static void log_line(const std::string &s);
+static void touch_iq_on_sample(const float self[kSelfMotorNum]);
+
+static void sine_scale(double t, double period, bool cyclic, double *scale, double *t_out) {
+    if (period < 0.05) period = 0.05;
+    if (t < 0.0) t = 0.0;
+    if (cyclic) {
+        t = std::fmod(t, period);
+        *scale = 0.5 * (1.0 - std::cos(2.0 * 3.14159265358979323846 * t / period));
+        *t_out = t;
+        return;
+    }
+    if (t >= period) {
+        *scale = 1.0;
+        *t_out = period;
+        return;
+    }
+    *scale = 0.5 * (1.0 - std::cos(3.14159265358979323846 * t / period));
+    *t_out = t;
+}
+
+struct WinTimerRes {
+    WinTimerRes() {
+#ifdef _WIN32
+        timeBeginPeriod(1);
+#endif
+    }
+    ~WinTimerRes() {
+#ifdef _WIN32
+        timeEndPeriod(1);
+#endif
+    }
+};
+
+static void sine_wait(std::chrono::steady_clock::time_point deadline) {
+    using clock = std::chrono::steady_clock;
+    while (g_sine.run.load()) {
+        const auto remain = deadline - clock::now();
+        if (remain <= clock::duration::zero()) return;
+        if (remain > std::chrono::milliseconds(2))
+            std::this_thread::sleep_for(remain - std::chrono::milliseconds(1));
+        else
+            std::this_thread::yield();
+    }
+}
+
+static void sine_loop() {
+    WinTimerRes timer;
+    using clock = std::chrono::steady_clock;
+    const double dt = 1.0 / g_sine.hz.load();
+    auto next = clock::now();
+    auto t0 = next;
+    int count = 0;
+    while (g_sine.run.load()) {
+        sine_wait(next);
+        if (!g_sine.run.load()) break;
+        float self[kSelfMotorNum];
+        float mpos[kMitMotorNum];
+        float mvel[kMitMotorNum];
+        float miq[kMitMotorNum];
+        {
+            std::lock_guard<std::mutex> lock(g_sine.mu);
+            double scale = 0;
+            double t_now = 0;
+            sine_scale(g_sine.t, g_sine.period, g_sine.cyclic, &scale, &t_now);
+            g_sine.t = t_now + dt;
+            for (int i = 0; i < kSelfMotorNum; ++i)
+                self[i] = static_cast<float>(g_sine.amp_self[i] * scale);
+            for (int i = 0; i < kMitMotorNum; ++i) {
+                mpos[i] = static_cast<float>(g_sine.amp_mit[i] * scale);
+                mvel[i] = g_sine.mit_vel[i];
+                miq[i] = g_sine.mit_iq[i];
+            }
+        }
+        MitCmd mit[kMitMotorNum];
+        for (int i = 0; i < kMitMotorNum; ++i) mit[i] = {mpos[i], mvel[i], miq[i]};
+        std::string err;
+        if (!g_hand.setHandTargets(self, mit) || !g_hand.sendOnce(&err)) {
+            g_sine.run = false;
+            log_line("正弦发送失败: " + (err.empty() ? g_hand.lastError() : err));
+            break;
+        }
+        touch_iq_on_sample(self);
+        ++count;
+        const auto now = clock::now();
+        const double elapsed = std::chrono::duration<double>(now - t0).count();
+        if (elapsed >= 0.5) {
+            g_sine.tx_hz = count / elapsed;
+            count = 0;
+            t0 = now;
+        }
+        next += std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(dt));
+        if (clock::now() - next > std::chrono::duration<double>(dt * 2.0)) next = clock::now();
+    }
+    g_sine.tx_hz = 0;
+}
+
+static void sine_stop() {
+    g_sine.run = false;
+    if (g_sine.th.joinable()) g_sine.th.join();
+}
+
+static void sine_reset() {
+    std::lock_guard<std::mutex> lock(g_sine.mu);
+    g_sine.latched = false;
+    g_sine.t = 0;
+    std::fill(std::begin(g_sine.amp_self), std::end(g_sine.amp_self), 0.f);
+    std::fill(std::begin(g_sine.amp_mit), std::end(g_sine.amp_mit), 0.f);
+}
+
+static bool sine_start(int hz, double period, bool cyclic, std::string *err) {
+    if (!g_hand.connected()) {
+        if (err) *err = "not connected";
+        return false;
+    }
+    sine_stop();
+    g_hand.stopStream();
+    bool resume = false;
+    bool cyclic_log = false;
+    double t_log = 0;
+    double period_log = 2;
+    double scale_log = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_sine.mu);
+        const auto cur = g_hand.targetSelf();
+        const auto tm = g_hand.targetMit();
+        resume = g_sine.latched && g_sine.t > 0.0;
+        if (!g_sine.latched) {
+            if (period < 0.05) period = 0.05;
+            g_sine.period = period;
+            g_sine.cyclic = cyclic;
+            g_sine.t = 0;
+            for (int i = 0; i < kSelfMotorNum; ++i) g_sine.amp_self[i] = cur[static_cast<size_t>(i)];
+            for (int i = 0; i < kMitMotorNum; ++i)
+                g_sine.amp_mit[i] = tm[static_cast<size_t>(i)].pos_out_deg;
+            g_sine.latched = true;
+        }
+        g_sine.touch_have_prev = false;
+        g_sine.touch_short_logged = false;
+        for (int i = 0; i < kMitMotorNum; ++i) {
+            g_sine.mit_vel[i] = tm[static_cast<size_t>(i)].vel_out_rpm;
+            g_sine.mit_iq[i] = tm[static_cast<size_t>(i)].iq_a;
+        }
+        double t_now = 0;
+        sine_scale(g_sine.t, g_sine.period, g_sine.cyclic, &scale_log, &t_now);
+        t_log = g_sine.t;
+        period_log = g_sine.period;
+        cyclic_log = g_sine.cyclic;
+        g_sine.hz = hz;
+    }
+    g_sine.tx_hz = 0;
+    g_sine.run = true;
+    g_sine.th = std::thread(sine_loop);
+    char buf[192];
+    if (resume) {
+        std::snprintf(buf, sizeof(buf),
+                      "续发正弦 %s T=%.2fs 从 t=%.3fs（s=%.3f）%d Hz；转速/前馈保持框值",
+                      cyclic_log ? "循环往复" : "单次", period_log, t_log, scale_log, hz);
+    } else {
+        std::snprintf(buf, sizeof(buf),
+                      "开始正弦 %s T=%.2fs %d Hz；角度/行程 0→设定值，转速/前馈不走正弦",
+                      cyclic_log ? "循环往复" : "单次", period_log, hz);
+    }
+    log_line(buf);
+    return true;
+}
+
+static bool write_touch_iq(int slot, bool on, int32_t iq, std::string *err) {
+    TouchIqFeed feeds[kSelfMotorNum]{};
+    if (on) {
+        if (slot < 0 || slot >= kSelfMotorNum) return false;
+        feeds[slot].touched = 1;
+        feeds[slot].iq_counts = iq;
+    }
+    return g_hand.setTouchIqFeed(feeds, err);
+}
+
+static void touch_iq_on_sample(const float self[kSelfMotorNum]) {
+    std::lock_guard<std::mutex> send_lock(g_touch_send_mu);
+    int slot = 0;
+    int32_t iq = 0;
+    float cur = 0.f;
+    bool rising = false;
+    bool falling = false;
+    bool log_short = false;
+    {
+        std::lock_guard<std::mutex> lock(g_sine.mu);
+        if (!g_sine.touch_iq || g_sine.touch_slot < 0 || g_sine.touch_slot >= kSelfMotorNum) return;
+        slot = g_sine.touch_slot;
+        iq = g_sine.touch_iq_counts;
+        cur = self[slot];
+        const float amp = g_sine.amp_self[slot];
+        const float sign = amp >= 0.f ? 1.f : -1.f;
+        if (!(std::fabs(amp) > 1.f)) {
+            if (!g_sine.touch_short_logged) {
+                g_sine.touch_short_logged = true;
+                log_short = true;
+            }
+            g_sine.touch_prev = cur;
+            g_sine.touch_have_prev = true;
+        } else {
+            g_sine.touch_short_logged = false;
+            if (!g_sine.touch_have_prev) {
+                g_sine.touch_prev = cur;
+                g_sine.touch_have_prev = true;
+            } else {
+                const float thr = amp - sign * 1.f;
+                const float side_prev = sign * (g_sine.touch_prev - thr);
+                const float side_cur = sign * (cur - thr);
+                if (side_prev < 0.f && side_cur >= 0.f && !g_sine.touch_on) rising = true;
+                else if (side_prev > 0.f && side_cur <= 0.f && g_sine.touch_on) falling = true;
+                else g_sine.touch_prev = cur;
+            }
+        }
+    }
+    if (log_short) log_line("触键前馈：该槽正弦幅度不超过 1 mm，不过线");
+    if (!rising && !falling) return;
+    std::string err;
+    if (!write_touch_iq(slot, rising, iq, &err)) {
+        log_line("0x212 发送失败: " + err);
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_sine.mu);
+        if (g_sine.touch_iq && g_sine.touch_slot == slot) {
+            g_sine.touch_prev = cur;
+            g_sine.touch_on = rising;
+        }
+    }
+    char buf[160];
+    if (rising) {
+        std::snprintf(buf, sizeof(buf), "0x212 触键 槽 #%02d IQ=%ld 位置 %.3f mm",
+                      slot, static_cast<long>(iq), static_cast<double>(cur));
+    } else {
+        std::snprintf(buf, sizeof(buf), "0x212 撤销触键 槽 #%02d 位置 %.3f mm",
+                      slot, static_cast<double>(cur));
+    }
+    log_line(buf);
+}
+
+static bool touch_iq_command(bool on, int slot, int32_t iq, std::string *err) {
+    if (on && slotIsRotary(slot)) {
+        if (err) *err = "旋转槽没有毫米行程";
+        return false;
+    }
+    std::lock_guard<std::mutex> send_lock(g_touch_send_mu);
+    if (!on) {
+        bool was = false;
+        {
+            std::lock_guard<std::mutex> lock(g_sine.mu);
+            was = g_sine.touch_iq || g_sine.touch_on;
+        }
+        if (was && g_hand.connected()) {
+            if (!write_touch_iq(0, false, 0, err)) return false;
+        }
+        {
+            std::lock_guard<std::mutex> lock(g_sine.mu);
+            g_sine.touch_iq = false;
+            g_sine.touch_on = false;
+            g_sine.touch_have_prev = false;
+            g_sine.touch_short_logged = false;
+        }
+        if (was) log_line("触键前馈已关闭，已撤销 0x212");
+        return true;
+    }
+    bool clear_first = false;
+    {
+        std::lock_guard<std::mutex> lock(g_sine.mu);
+        clear_first = g_sine.touch_on;
+    }
+    if (clear_first && g_hand.connected()) {
+        if (!write_touch_iq(0, false, 0, err)) return false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_sine.mu);
+        g_sine.touch_iq = true;
+        g_sine.touch_slot = slot;
+        g_sine.touch_iq_counts = iq;
+        g_sine.touch_on = false;
+        g_sine.touch_have_prev = false;
+        g_sine.touch_short_logged = false;
+    }
+    char buf[160];
+    std::snprintf(buf, sizeof(buf),
+                  "触键前馈开启 槽 #%02d IQ=%ld；去程经过最大位置-1 mm 下发，回程经过该点撤销",
+                  slot, static_cast<long>(iq));
+    log_line(buf);
+    return true;
+}
 
 static void log_line(const std::string &s) {
     std::lock_guard<std::mutex> lock(g_log_mu);
@@ -99,21 +419,32 @@ static std::string json_state() {
     auto tgt = g_hand.targetSelf();
     auto tmit = g_hand.targetMit();
     std::ostringstream os;
+    const bool sine_on = g_sine.run.load();
     os << "{\"ok\":true,\"connected\":" << (g_hand.connected() ? "true" : "false")
        << ",\"link\":\"" << json_escape(g_hand.linkName()) << "\""
-       << ",\"streaming\":" << (g_hand.streaming() ? "true" : "false")
-       << ",\"stream_hz\":" << g_hand.streamHz()
-       << ",\"tx_hz\":" << json_num(g_hand.txHz())
+       << ",\"streaming\":" << ((g_hand.streaming() || sine_on) ? "true" : "false")
+       << ",\"stream_hz\":" << (sine_on ? g_sine.hz.load() : g_hand.streamHz())
+       << ",\"tx_hz\":" << json_num(sine_on ? g_sine.tx_hz.load() : g_hand.txHz())
        << ",\"rx_hz\":" << json_num(g_hand.rxHz())
        << ",\"rx_ok\":" << g_hand.rxOk()
        << ",\"seq\":" << snapshot.seq
        << ",\"tick_ms\":" << snapshot.tick_ms
        << ",\"fresh\":" << (snapshot.fresh ? "true" : "false")
-       << ",\"age_ms\":" << snapshot.age_ms;
+       << ",\"age_ms\":" << snapshot.age_ms
+       << ",\"touch_zero_parts\":" << g_hand.touchZeroParts();
+    {
+        std::lock_guard<std::mutex> lock(g_sine.mu);
+        os << ",\"touch_iq\":" << (g_sine.touch_iq ? "true" : "false")
+           << ",\"touch_iq_slot\":" << g_sine.touch_slot
+           << ",\"touch_iq_active\":" << (g_sine.touch_on ? "true" : "false");
+    }
     os << ",\"board\":{\"valid\":" << (board.valid ? "true" : "false")
        << ",\"ntc_c\":\"" << json_escape(decodeTempCenti(board.ntc_c_centi)) << "\""
        << ",\"ntc_b\":\"" << json_escape(decodeTempCenti(board.ntc_b_centi)) << "\""
-       << ",\"vin24\":\"" << json_escape(decodeVinMv(board.vin24_mV)) << "\"}";
+       << ",\"vin24\":\"" << json_escape(decodeVinMv(board.vin24_mV)) << "\""
+       << ",\"mcu\":\"" << json_escape(decodeTempCenti(board.mcu_centi)) << "\""
+       << ",\"mit1\":\"" << json_escape(decodeTempCenti(board.mit1_centi)) << "\""
+       << ",\"mit2\":\"" << json_escape(decodeTempCenti(board.mit2_centi)) << "\"}";
     os << ",\"self\":[";
     for (int i = 0; i < kSelfMotorNum; ++i) {
         if (i) os << ",";
@@ -157,15 +488,16 @@ static std::string json_state() {
            << ",\"faults\":\"" << json_escape(fmtMitFaults(m.fault)) << "\"}";
     }
     os << "],\"touch\":[";
-    static const int kParts[6][3] = {{0, 1, 2}, {0, 1, 2}, {0, 1, 2}, {0, 1, 2}, {0, 2, -1}, {0, -1, -1}};
-    static const char *kNames[] = {"手指1 · CAN1", "手指2 · CAN1", "手指3 · CAN2",
-                                   "手指4 · CAN2", "拇指 · CAN3", "手掌 · UART"};
+    static const int kParts[6][3] = {{0, 1, 2}, {0, 1, 2}, {0, 1, 2}, {0, 1, 2}, {0, 1, 2}, {0, -1, -1}};
+    static const char *kNames[] = {"小拇指 · CAN1", "无名指 · CAN1", "中指 · CAN2",
+                                   "食指 · CAN2", "拇指 · CAN3", "手掌 · UART"};
     for (int src = 0; src < kTouchSlotNum; ++src) {
         if (src) os << ",";
         const auto &t = touch[static_cast<size_t>(src)];
         os << "{\"src\":" << src << ",\"name\":\"" << kNames[src] << "\""
            << ",\"online\":" << (t.online ? "true" : "false")
            << ",\"seq\":" << t.seq << ",\"cmd\":" << static_cast<int>(t.cmd)
+           << ",\"mode\":" << static_cast<int>(t.mode)
            << ",\"ack\":\"" << json_escape(fmtTouchAck(t.ack)) << "\",\"parts\":[";
         bool first = true;
         for (int pi = 0; pi < 3; ++pi) {
@@ -279,9 +611,15 @@ static std::string handle_cmd(const std::string &body) {
         if (auto vel = args.get("mit_vel"))
             for (double value : vel->array) valid = valid && std::abs(value) <= std::numeric_limits<float>::max() / kMitGearRatio;
     } else if (type == "stream") {
-        allowed += "on hz "; valid = number("on", 0, 1, true, true);
+        allowed += "on hz wave period cyclic "; valid = number("on", 0, 1, true, true);
         double on = 0; args.num("on", &on);
         valid = valid && ((!on && !args.get("hz")) || number("hz", 1, 1000, true));
+        if (args.get("wave")) {
+            std::string wave;
+            valid = valid && args.str("wave", &wave) && (wave == "hold" || wave == "sine");
+        }
+        if (args.get("period")) valid = valid && number("period", std::numeric_limits<double>::min(), 3600);
+        if (args.get("cyclic")) valid = valid && number("cyclic", 0, 1, true, true);
     } else if (type == "enable" || type == "home") {
         allowed += type == "enable" ? "slot scope on drv " : "slot scope iq_seek ";
         std::string scope; valid = number("slot", 0, kSelfMotorNum-1, true) && args.str("scope", &scope);
@@ -298,11 +636,57 @@ static std::string handle_cmd(const std::string &body) {
             allowed += "id_kp id_ki id_kd iq_kp iq_ki iq_kd ";
             for (auto key : {"id_kp", "id_ki", "id_kd", "iq_kp", "iq_ki", "iq_kd"}) valid = valid && number(key, 0, std::numeric_limits<float>::max());
         }
-    } else if (type == "open_spin") {
-        allowed += "slot start freq_hz half_s ";
-        valid = number("slot", 0, kSelfMotorNum-1, true) && number("start", 0, 1, true, true);
-        double start=0; args.num("start", &start);
-        for (auto key : {"freq_hz", "half_s"}) if (start || args.get(key)) valid = valid && number(key, std::numeric_limits<float>::min(), std::numeric_limits<float>::max());
+    } else if (type == "motor_ver" || type == "lim_read") {
+        allowed += "slot ";
+        valid = number("slot", 0, kSelfMotorNum - 1, true);
+    } else if (type == "lim_save") {
+        allowed += "slot limit_a power_off_c recover_c off_ms recover_ms ";
+        valid = number("slot", 0, kSelfMotorNum - 1, true) &&
+            number("limit_a", std::numeric_limits<double>::min(), 6.0) &&
+            number("power_off_c", -40, 150) && number("recover_c", -40, 150) &&
+            number("off_ms", 0, 4294967295.0, true) &&
+            number("recover_ms", 0, 4294967295.0, true);
+        double off = 0, rec = 0, lim = 0;
+        if (valid && args.num("power_off_c", &off) && args.num("recover_c", &rec) && args.num("limit_a", &lim)) {
+            const float packed = static_cast<float>(lim);
+            valid = rec >= -40.0 && rec < off && off <= 150.0 && packed > 0.f && packed <= kLimCurrentMaxA;
+        }
+    } else if (type == "touch_iq") {
+        allowed += "on slot iq ";
+        valid = number("on", 0, 1, true, true);
+        double on_iq = 0;
+        if (valid) args.num("on", &on_iq);
+        if (valid && on_iq != 0.0) {
+            valid = number("slot", 0, kSelfMotorNum - 1, true) &&
+                    number("iq", -2147483648.0, 2147483647.0, true);
+        } else if (valid) {
+            if (args.get("slot")) valid = number("slot", 0, kSelfMotorNum - 1, true);
+            if (args.get("iq")) valid = number("iq", -2147483648.0, 2147483647.0, true);
+        }
+    } else if (type == "mit_oc") {
+        allowed += "which ";
+        valid = number("which", 0, 1, true) || number("which", 255, 255, true);
+    } else if (type == "soft_power") {
+        allowed += "cmd ";
+        valid = number("cmd", 0, 2, true);
+    } else if (type == "can_sleep") {
+        allowed += "slot scope enter ";
+        std::string scope;
+        valid = number("slot", 0, kSelfMotorNum - 1, true) && args.str("scope", &scope) &&
+            (scope == "slot" || scope == "bus" || scope == "hand") &&
+            number("enter", 0, 1, true, true);
+    } else if (type == "ot_thresh") {
+        allowed += "slot scope power_off_c recover_c ";
+        std::string scope;
+        valid = number("slot", 0, kSelfMotorNum - 1, true) && args.str("scope", &scope) &&
+            (scope == "slot" || scope == "bus" || scope == "hand" ||
+             scope == "bus_lin" || scope == "bus_rot") &&
+            number("power_off_c", -40, 150) && number("recover_c", -40, 150);
+        double off = 0, rec = 0;
+        if (valid && args.num("power_off_c", &off) && args.num("recover_c", &rec))
+            valid = rec >= -40.0 && rec < off && off <= 150.0;
+    } else if (type == "touch_zero" || type == "touch_zero_clear") {
+        valid = true;
     } else if (type == "touch") {
         allowed += "src cmd data "; auto data = args.get("data");
         valid = (number("src", 0, kTouchSlotNum-1, true) || number("src", 255, 255, true)) &&
@@ -332,6 +716,9 @@ static std::string handle_cmd(const std::string &body) {
         return json_ok("已连接");
     }
     if (type == "disconnect") {
+        touch_iq_command(false, 0, 0, &err);
+        sine_stop();
+        sine_reset();
         g_hand.disconnect();
         log_line("已断开");
         return json_ok();
@@ -339,17 +726,32 @@ static std::string handle_cmd(const std::string &body) {
     if (type == "set_positions") {
         std::vector<double> self;
         json_find_arr(body, "self", &self);
+        std::vector<double> mpos, mvel, miq;
+        json_find_arr(body, "mit_pos", &mpos);
+        json_find_arr(body, "mit_vel", &mvel);
+        json_find_arr(body, "mit_iq", &miq);
+        if (g_sine.run.load()) {
+            std::lock_guard<std::mutex> lock(g_sine.mu);
+            auto tm = g_hand.targetMit();
+            for (int i = 0; i < kMitMotorNum; ++i) {
+                if (static_cast<size_t>(i) < mvel.size())
+                    g_sine.mit_vel[i] = static_cast<float>(mvel[static_cast<size_t>(i)]);
+                else
+                    g_sine.mit_vel[i] = tm[static_cast<size_t>(i)].vel_out_rpm;
+                if (static_cast<size_t>(i) < miq.size())
+                    g_sine.mit_iq[i] = static_cast<float>(miq[static_cast<size_t>(i)]);
+                else
+                    g_sine.mit_iq[i] = tm[static_cast<size_t>(i)].iq_a;
+            }
+            return json_ok();
+        }
         float arr[kSelfMotorNum]{};
         auto cur = g_hand.targetSelf();
         for (int i = 0; i < kSelfMotorNum; ++i)
             arr[i] = (static_cast<size_t>(i) < self.size()) ? static_cast<float>(self[static_cast<size_t>(i)])
                                                             : cur[static_cast<size_t>(i)];
-        if (!g_hand.setPositions(arr)) return json_err(g_hand.lastError());
-        std::vector<double> mpos, mvel, miq;
-        json_find_arr(body, "mit_pos", &mpos);
-        json_find_arr(body, "mit_vel", &mvel);
-        json_find_arr(body, "mit_iq", &miq);
         auto tm = g_hand.targetMit();
+        MitCmd cmds[kMitMotorNum];
         for (int i = 0; i < kMitMotorNum; ++i) {
             float p = (static_cast<size_t>(i) < mpos.size()) ? static_cast<float>(mpos[static_cast<size_t>(i)])
                                                              : tm[static_cast<size_t>(i)].pos_out_deg;
@@ -357,8 +759,9 @@ static std::string handle_cmd(const std::string &body) {
                                                              : tm[static_cast<size_t>(i)].vel_out_rpm;
             float q = (static_cast<size_t>(i) < miq.size()) ? static_cast<float>(miq[static_cast<size_t>(i)])
                                                             : tm[static_cast<size_t>(i)].iq_a;
-            if (!g_hand.setMit(i, p, v, q)) return json_err(g_hand.lastError());
+            cmds[i] = {p, v, q};
         }
+        if (!g_hand.setHandTargets(arr, cmds)) return json_err(g_hand.lastError());
         return json_ok();
     }
     if (type == "send_once") {
@@ -370,19 +773,42 @@ static std::string handle_cmd(const std::string &body) {
         json_find_num(body, "on", &on);
         json_find_num(body, "hz", &hz);
         if (on) {
-            if (!g_hand.startStream(static_cast<int>(hz), &err)) return json_err(err);
-            log_line("开始连续 " + std::to_string(static_cast<int>(hz)) + " Hz");
+            std::string wave = "hold";
+            json_find_str(body, "wave", &wave);
+            if (wave == "sine") {
+                double period = 2, cyclic = 0;
+                json_find_num(body, "period", &period);
+                json_find_num(body, "cyclic", &cyclic);
+                if (!sine_start(static_cast<int>(hz), period, cyclic != 0.0, &err)) return json_err(err);
+            } else {
+                sine_stop();
+                if (!g_hand.startStream(static_cast<int>(hz), &err)) return json_err(err);
+                log_line("开始连续发送（保持设定值）" + std::to_string(static_cast<int>(hz)) + " Hz");
+            }
         } else {
+            const bool was_sine = g_sine.run.load();
+            double t_stop = 0;
+            {
+                std::lock_guard<std::mutex> lock(g_sine.mu);
+                t_stop = g_sine.t;
+            }
+            sine_stop();
             g_hand.stopStream();
-            log_line("停止连续");
+            if (was_sine) {
+                char buf[96];
+                std::snprintf(buf, sizeof(buf), "已停止（t=%.3fs），再点开始将从此位置续发", t_stop);
+                log_line(buf);
+            } else {
+                log_line("已停止连续发送");
+            }
         }
         return json_ok();
     }
     if (type == "zero") {
+        sine_reset();
         float z[kSelfMotorNum]{};
-        g_hand.setPositions(z);
-        g_hand.setMit(0, 0, 0, 0);
-        g_hand.setMit(1, 0, 0, 0);
+        MitCmd mz[kMitMotorNum]{};
+        g_hand.setHandTargets(z, mz);
         return json_ok("已置零");
     }
     if (type == "enable" || type == "home") {
@@ -441,17 +867,138 @@ static std::string handle_cmd(const std::string &body) {
         log_line("电流 PID 槽 " + std::to_string(static_cast<int>(slot)));
         return json_ok();
     }
-    if (type == "open_spin") {
-        double slot = 0, start = 1, freq = 2, half = 1;
+    if (type == "motor_ver") {
+        double slot = 0;
         json_find_num(body, "slot", &slot);
-        json_find_num(body, "start", &start);
-        json_find_num(body, "freq_hz", &freq);
-        json_find_num(body, "half_s", &half);
-        if (!g_hand.openSpin(static_cast<int>(slot), start != 0, static_cast<float>(freq),
-                             static_cast<float>(half), &err))
+        MotorVersion ver;
+        if (!g_hand.queryMotorVersion(static_cast<int>(slot), &ver, 800, &err)) return json_err(err);
+        const auto word = [](uint32_t v) {
+            return std::to_string((v >> 24) & 0xFF) + "." + std::to_string((v >> 16) & 0xFF) + "." +
+                   std::to_string((v >> 8) & 0xFF) + "." + std::to_string(v & 0xFF);
+        };
+        std::ostringstream os;
+        os << "{\"ok\":true,\"rotary\":" << (ver.rotary ? "true" : "false")
+           << ",\"image\":" << static_cast<int>(ver.image)
+           << ",\"bank\":" << static_cast<int>(ver.bank)
+           << ",\"version\":\"" << word(ver.version) << "\""
+           << ",\"boot\":\"" << word(ver.boot_version) << "\"}";
+        log_line(std::string(ver.rotary ? "旋转" : "直线") + "版本 " + word(ver.version));
+        return os.str();
+    }
+    if (type == "lim_read" || type == "lim_save") {
+        double slot = 0, limit_a = 0, off_c = 0, rec_c = 0, off_ms = 0, rec_ms = 0;
+        json_find_num(body, "slot", &slot);
+        CurrentLimit lim;
+        bool ok = false;
+        if (type == "lim_read") {
+            ok = g_hand.readCurrentLimit(static_cast<int>(slot), &lim, 1500, &err);
+        } else {
+            json_find_num(body, "limit_a", &limit_a);
+            json_find_num(body, "power_off_c", &off_c);
+            json_find_num(body, "recover_c", &rec_c);
+            json_find_num(body, "off_ms", &off_ms);
+            json_find_num(body, "recover_ms", &rec_ms);
+            ok = g_hand.saveCurrentLimit(static_cast<int>(slot), static_cast<float>(limit_a),
+                                         static_cast<float>(off_c), static_cast<float>(rec_c),
+                                         static_cast<uint32_t>(off_ms), static_cast<uint32_t>(rec_ms),
+                                         &lim, 1500, &err);
+        }
+        if (!lim.valid) return json_err(err.empty() ? g_hand.lastError() : err);
+        std::ostringstream os;
+        os << "{\"ok\":" << (ok ? "true" : "false");
+        if (!ok) os << ",\"error\":\"" << json_escape(err) << "\"";
+        os << ",\"status\":" << static_cast<int>(lim.status)
+           << ",\"source\":" << static_cast<int>(lim.source)
+           << ",\"count\":" << static_cast<int>(lim.count)
+           << ",\"fmt\":" << static_cast<int>(lim.version)
+           << ",\"limit_a\":" << lim.limit_a
+           << ",\"power_off_c\":" << lim.power_off_c
+           << ",\"recover_c\":" << lim.recover_c
+           << ",\"off_ms\":" << lim.off_ms
+           << ",\"recover_ms\":" << lim.recover_ms << "}";
+        log_line(ok ? (type == "lim_read" ? "已读取限流" : "已保存限流") : err);
+        return os.str();
+    }
+    if (type == "touch_iq") {
+        double on_iq = 0, slot = 0, iq = 0;
+        json_find_num(body, "on", &on_iq);
+        json_find_num(body, "slot", &slot);
+        json_find_num(body, "iq", &iq);
+        if (!touch_iq_command(on_iq != 0.0, static_cast<int>(slot), static_cast<int32_t>(iq), &err))
             return json_err(err);
-        log_line(start ? "开环开始" : "开环停止");
         return json_ok();
+    }
+    if (type == "mit_oc") {
+        double which = 0;
+        json_find_num(body, "which", &which);
+        if (!g_hand.clearMitOvercurrent(static_cast<uint8_t>(which), &err)) return json_err(err);
+        log_line(which == 255 ? "清除两台 MIT 过流锁存" : "清除 MIT 过流锁存");
+        return json_ok();
+    }
+    if (type == "soft_power") {
+        double cmd = 0;
+        json_find_num(body, "cmd", &cmd);
+        if (cmd == kSoftPowerOff) {
+            sine_stop();
+            g_hand.stopStream();
+        }
+        SoftPower sp;
+        const bool ok = g_hand.softPower(static_cast<uint8_t>(cmd), &sp, 800, &err);
+        if (!sp.valid) return json_err(err.empty() ? g_hand.lastError() : err);
+        const char *act = cmd == kSoftPowerOff ? "软关机" : cmd == kSoftPowerOn ? "恢复负载" : "查询软关机";
+        if (ok) log_line(std::string(act) + (sp.state ? "，已关机" : "，负载开"));
+        else log_line(err);
+        std::ostringstream os;
+        os << "{\"ok\":" << (ok ? "true" : "false");
+        if (!ok) os << ",\"error\":\"" << json_escape(err) << "\"";
+        os << ",\"status\":" << static_cast<int>(sp.status)
+           << ",\"state\":" << static_cast<int>(sp.state) << "}";
+        return os.str();
+    }
+    if (type == "can_sleep") {
+        double slot = 0, enter = 1;
+        std::string scope = "slot";
+        json_find_num(body, "slot", &slot);
+        json_find_num(body, "enter", &enter);
+        json_find_str(body, "scope", &scope);
+        uint8_t bus = 0, node = 0;
+        if (!slotToBusNode(static_cast<int>(slot), &bus, &node)) return json_err("invalid slot");
+        const bool asleep = enter != 0;
+        bool ok = true;
+        if (scope == "hand") ok = g_hand.setCanSleep(kBusAll, kNodeAll, asleep, &err);
+        else if (scope == "bus") ok = g_hand.setCanSleep(bus, kNodeAll, asleep, &err);
+        else ok = g_hand.setCanSleepSlot(static_cast<int>(slot), asleep, &err);
+        if (ok) log_line(asleep ? "进入休眠 " + scope : "唤醒 " + scope);
+        return ok ? json_ok() : json_err(err);
+    }
+    if (type == "ot_thresh") {
+        double slot = 0, power_off = 85, recover = 70;
+        std::string scope = "slot";
+        json_find_num(body, "slot", &slot);
+        json_find_num(body, "power_off_c", &power_off);
+        json_find_num(body, "recover_c", &recover);
+        json_find_str(body, "scope", &scope);
+        uint8_t bus = 0, node = 0;
+        if (!slotToBusNode(static_cast<int>(slot), &bus, &node)) return json_err("invalid slot");
+        const float off = static_cast<float>(power_off);
+        const float rec = static_cast<float>(recover);
+        bool ok = true;
+        if (scope == "hand") ok = g_hand.setOtThresh(kBusAll, kNodeAll, off, rec, &err);
+        else if (scope == "bus") ok = g_hand.setOtThresh(bus, kNodeAll, off, rec, &err);
+        else if (scope == "bus_lin" || scope == "bus_rot") {
+            auto nodes = busKindNodes(static_cast<int>(bus), scope == "bus_rot");
+            if (nodes.empty()) return json_err("该总线没有这类电机");
+            for (uint8_t n : nodes) {
+                if (!g_hand.setOtThresh(bus, n, off, rec, &err)) {
+                    ok = false;
+                    break;
+                }
+            }
+        } else {
+            ok = g_hand.setOtThreshSlot(static_cast<int>(slot), off, rec, &err);
+        }
+        if (ok) log_line("过热阈值 " + scope);
+        return ok ? json_ok() : json_err(err);
     }
     if (type == "touch") {
         double src = 0, cmd = 2;
@@ -466,6 +1013,16 @@ static std::string handle_cmd(const std::string &body) {
             return json_err(err);
         log_line("触觉 cmd=0x" + std::to_string(static_cast<int>(cmd)));
         return json_ok();
+    }
+    if (type == "touch_zero") {
+        if (!g_hand.zeroTouch(&err)) return json_err(err);
+        log_line("触觉清零：已保存 3 秒内最高值（" + std::to_string(g_hand.touchZeroParts()) + " 个部位）");
+        return json_ok("已清零");
+    }
+    if (type == "touch_zero_clear") {
+        g_hand.clearTouchZero();
+        log_line("触觉清零：已取消基准");
+        return json_ok("已取消清零");
     }
     return json_err("未知命令 " + type);
 }

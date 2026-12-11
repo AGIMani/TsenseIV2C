@@ -20,7 +20,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:18px;pa
 <p id="serialNote" role="status" style="margin:12px 28px;color:#61728a;font-size:13px">正在检查 SDK 状态…</p>
 <main>
 <div class="stack">
-<section class="card"><div class="card-head"><h2>手部模型</h2><div class="toolbar"><select id="modelSelect" aria-label="手部型号"><option value="TsenseI_v3_2_withid">A3.2 with ID · 20关节 · SDK</option></select><span id="handSide"></span><span id="dof" class="badge">20 自由度</span></div></div><div class="viewer" id="viewer"><div class="viewer-note" id="modelNote">正在载入手部模型…</div><div class="viewer-info">左键旋转 · 中键平移 · 滚轮缩放</div></div><div class="viewer-tools"><span id="realtimeJointControl"></span><button id="resetView">重置视角</button></div></section>
+<section class="card"><div class="card-head"><h2>手部模型</h2><div class="toolbar"><select id="modelSelect" aria-label="手部型号"><option value="TsenseI_v3_2_withid">A3.2 with ID · 20关节 · SDK</option><option value="TsenseI_A3.2_withid_piano">A3.2 with ID 钢琴手 · 20关节 · SDK</option></select><span id="handSide"></span><span id="dof" class="badge">20 自由度</span></div></div><div class="viewer" id="viewer"><div class="viewer-note" id="modelNote">正在载入手部模型…</div><div class="viewer-info">左键旋转 · 中键平移 · 滚轮缩放</div></div><div class="viewer-tools"><span id="realtimeJointControl"></span><button id="resetView">重置视角</button></div></section>
 <section class="card"><div class="card-head"><h2>动作与序列</h2><span id="motionCount" class="badge">0 个动作</span></div><div class="section"><div class="toolbar"><span id="choosemotion" class="motion-picker"></span><span id="loadmotion"></span></div><div class="toolbar"><span id="savemotion"></span><span id="deletemotion"></span><button id="import">选择动作文件</button><button id="export">导出动作文件</button><input type="file" id="file" accept=".txt,.json" hidden></div><div class="toolbar"><label class="field">过渡 (s)<span id="transition"></span></label><label class="field">间隔 (s)<span id="interval"></span></label></div><div class="divider"></div><div class="toolbar"><span id="motionstreamplay"></span><span id="motionStreamLoop"></span><span id="isConnectOffline"></span><span id="a32EnableMotorCompensation" title="勾选后，左右手所有姿态下发增加当前手别的补偿系数；取消勾选使用原始下发值。"></span></div><div class="file-note" id="motionSendStatus" role="status"></div><div class="file-note" id="fileNote">支持现有 .txt / .json 动作文件</div></div></section>
 <section class="card" id="motorCard"><div class="card-head"><h2>电机控制</h2></div><div class="section" id="a32Motors">
 <div class="toolbar"><span id="a32Enable"></span><span id="a32Disable"></span><span id="a32Reset"></span><span id="a32Init"></span></div>
@@ -396,6 +396,7 @@ $('connect').onclick = async () => {
   } catch (error) { notify(error.message); }
 };
 $('stop').onclick = () => { pendingJoints.clear(); command('stop',{}); };
+$('modelSelect').onchange = event => command('model',{model_id:event.target.value});
 $('control').onclick = () => command(ownsControl ? 'release' : 'control',{});
 function pauseNative() {
   if (!ownsControl || !state?.connected) return;

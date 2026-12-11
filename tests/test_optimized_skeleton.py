@@ -18,7 +18,7 @@ from test_web_v3_2 import packet
 def test_web_frame_exposes_solved_points_and_clears_on_loss(model, side):
     session = WebSession(side, recording=False, model_id=model)
     solver = session.pipeline.session.retargeter
-    world = solver._robot_points_palm_m(.7*solver.lower+.3*solver.upper)
+    world = solver.fk.compute({n: .7*lo + .3*hi for n, (lo, hi) in session.pipeline.session.limits.items()})
     try:
         result = session.process(packet(world, side))
         assert result["tracking"]
@@ -27,7 +27,7 @@ def test_web_frame_exposes_solved_points_and_clears_on_loss(model, side):
         np.testing.assert_allclose(result["optimized_points"], expected, atol=1e-10)
         assert not np.allclose(result["optimized_points"], world)
         # Display evaluation must use explicit solved angles, not seeded history.
-        solver.previous_q = solver.lower.copy()
+        solver.retarget(solver.fk.compute())
         np.testing.assert_allclose(optimized_skeleton(solver, result["retarget_joint_angles_rad"]), expected)
         lost = packet(world, side, 1)
         lost["hand"] = None

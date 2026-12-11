@@ -34,7 +34,7 @@ void usage() {
               << "  a3_example --usb /dev/ttyACM0\n"
               << "  a3_example --usb auto --hold [--home] [--hz 500]\n"
               << "  a3_example --eth auto [5001] --hold\n"
-              << "  a3_example --eth <dhcp-ip> [5001] --hold\n";
+              << "  a3_example --eth <device-ip> [5001] --hold\n";
 }
 
 } // namespace

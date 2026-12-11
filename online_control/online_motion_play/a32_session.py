@@ -25,12 +25,10 @@ from a32_kinematics.joint_coordinates import (
     POSITIVE_SWING_AXIS_ALIGNMENT, migrate_legacy_pose, migrate_positive_pose, migrate_signed_pose,
 )
 from a32_recording import A32SessionRecorder
-from hand_profiles import load_hand_profile
+from hand_profiles import A32_MODEL_IDS as MODEL_IDS, PIANO_MODEL_ID, load_hand_profile
 from utils.control_clock import precise_control_timer
 from utils.motion_limits import configure_ruckig
 
-
-MODEL_IDS = ("TsenseI_v3_2_withid",)
 
 # User-supplied compensation applies to motor outputs, not model radians.
 MOTOR_FINGER_SCALES = {
@@ -124,7 +122,8 @@ class A32Session:
 
     @property
     def path(self):
-        return self.data_dir / f"motions_a32_withid_{self.side}.json"
+        prefix = "a32_withid_piano" if self.model_id == PIANO_MODEL_ID else "a32_withid"
+        return self.data_dir / f"motions_{prefix}_{self.side}.json"
 
     @property
     def connected(self):

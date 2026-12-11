@@ -22,10 +22,13 @@ from a32_kinematics.joint_coordinates import (
     thumb_zero_manifest,
     initial_pose, is_finger_swing, requested_limits, thumb_origin_offset,
 )
+from hand_profiles import PIANO_MODEL_ID
 
 
 def apply_urdf_coordinates(root, *, model_id="TsenseI_v3_2"):
     """Apply ranges, swing alignment and the reference thumb zero once."""
+    if model_id == PIANO_MODEL_ID:
+        return root  # Its source CAD already supplies signed axes, limits and thumb zero.
     authored_cad = (model_id == "TsenseI_v3_2_withid"
                     and root.get("a32_cad_source") == WITHID_CAD_VERSION)
     replacement_cad = (model_id == "TsenseI_v3_2_withid"
@@ -128,7 +131,8 @@ def sync_installed_assets(model_ids=None):
         geometry = yaml.safe_load((profile.root / "collision_geometry.yaml").read_text(encoding="utf-8"))
         for side in ("left", "right"):
             path = profile.path("urdf", side)
-            write_xml(path, apply_urdf_coordinates(ET.parse(path).getroot(), model_id=model_id))
+            if model_id != PIANO_MODEL_ID:
+                write_xml(path, apply_urdf_coordinates(ET.parse(path).getroot(), model_id=model_id))
             model = UrdfModel(path)
             write_xml(profile.path("mjcf", side), build_mjcf(model, geometry, side, model_id))
             suffix = "" if side == "left" else "_right"
@@ -184,7 +188,7 @@ def sync_installed_assets(model_ids=None):
     hardware["joint_coordinate_version"] = COORDINATE_VERSION
     hardware["sdk_version"] = SDK_VERSION
     hardware["conversion"] = f"{METHOD}-calibrated-linkage"
-    hardware["range_note"] = f"SDK {SDK_VERSION} calibrated closed-loop conversion, one curve per motor size; thumb MCP slot 17 uses the medium 16.95 mm stroke. With-ID commands match the 2026-11-16 CAD, including thumb roots 130/100 deg and swing +/-20 deg. Bare commands retain their model-specific limits. Preserve calibrated direction/offset and source thumb zero. No hardware motion used for validation."
+    hardware["range_note"] = f"SDK {SDK_VERSION} calibrated closed-loop conversion, one curve per motor size; slots 1 and 17 use the medium 16.939022 mm stroke at 90 degrees. With-ID commands match the 2026-11-16 CAD, including thumb roots 130/100 deg and swing +/-20 deg. Bare commands retain their model-specific limits. Preserve calibrated direction/offset and source thumb zero. No hardware motion used for validation."
     path.write_text(json.dumps(hardware, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     bare = load_hand_profile("TsenseI_v3_2")
     path = bare.root / "sdk_source_mapping.yaml"

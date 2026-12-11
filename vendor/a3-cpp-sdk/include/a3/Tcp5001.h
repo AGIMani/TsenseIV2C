@@ -11,8 +11,8 @@ namespace a3 {
 
 /**
  * IPv4 hosts on this machine's subnets with TCP `port` open.
- * H7 has no static address; it prints `eth dhcp ip=` after DHCP. Prefixes wider than /24
- * are scanned as the /24 that contains the local address. Empty when no DHCP server is reachable.
+ * Prefixes with fewer than 24 bits are scanned as the /24 that contains the local address.
+ * Results can include any reachable listener on `port`, including hosts with static addresses.
  */
 A3_API std::vector<std::string> listEthHosts(uint16_t port = 5001);
 

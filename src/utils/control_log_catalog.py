@@ -53,7 +53,7 @@ def set_control_log_parent(value: str) -> Path:
 def _model_matches(model: str, value: str) -> bool:
     text = value.lower()
     return ("v3_0" in text or "a30" in text) if model == "A30" else \
-        ("v3_2" in text or "a32" in text) if model == "A32" else \
+        ("v3_2" in text or "a32" in text or "a3.2" in text) if model == "A32" else \
         ("v2" in text) if model == "V2" else False
 
 

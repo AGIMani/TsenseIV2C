@@ -26,6 +26,8 @@ bash migration/ubuntu/start-track.sh
 python server.py --check --collision-mode mink
 ```
 
+轻量包和完整包均使用 TsenseIRetarget 1.1.0 Linux x86_64 动态库。使用 `--stage` 或 `deploy.sh` 时，安装器优先复用本机已有的同版本 SDK，否则从上游固定提交下载，并校验 SHA-256。目标机需要 `libstdc++6` 和 `zlib1g`。手动解压 `--output` 归档后，在部署包目录运行 `bash app/migration/ubuntu/install-retarget-sdk.sh` 再启动服务。离线安装可在该命令后附上对应的上游 SDK 目录。
+
 不带 `--full` 的轻量包仅支持关闭碰撞检测，适用于无需避碰的预览；其中不包含完整的碰撞检查模块。两个包都不包含旧型号的网页控制实现和模型资源。
 
 ## 服务器部署

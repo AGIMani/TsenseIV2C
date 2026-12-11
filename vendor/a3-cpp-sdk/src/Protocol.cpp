@@ -40,6 +40,13 @@ void wr_u16(uint8_t *p, uint16_t v) {
     p[1] = static_cast<uint8_t>((v >> 8) & 0xFF);
 }
 
+void wr_u32(uint8_t *p, uint32_t v) {
+    p[0] = static_cast<uint8_t>(v & 0xFF);
+    p[1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+    p[2] = static_cast<uint8_t>((v >> 16) & 0xFF);
+    p[3] = static_cast<uint8_t>((v >> 24) & 0xFF);
+}
+
 void wr_f32(uint8_t *p, float v) { std::memcpy(p, &v, 4); }
 
 uint16_t rd_u16(const uint8_t *p) {
@@ -107,6 +114,18 @@ std::vector<uint8_t> packAa55(uint8_t fun, const uint8_t *payload, size_t plen) 
     uint16_t crc = crc16Modbus(out.data(), 6 + plen);
     wr_u16(&out[6 + plen], crc);
     return out;
+}
+
+std::vector<uint8_t> packTouchIq(uint8_t seq, const TouchIqFeed slots[kSelfMotorNum]) {
+    uint8_t pl[kTouchIqPayloadLen]{};
+    pl[0] = seq;
+    if (slots) {
+        for (int i = 0; i < kSelfMotorNum; ++i) {
+            pl[1 + i] = slots[i].touched;
+            wr_u32(pl + 19 + i * 4, static_cast<uint32_t>(slots[i].iq_counts));
+        }
+    }
+    return packAa55(kFunTouchIq, pl, kTouchIqPayloadLen);
 }
 
 void packHandBatch(uint8_t *wire108,
@@ -182,15 +201,107 @@ std::vector<uint8_t> packSelfCurPid(uint8_t bus, uint8_t node,
     return packAa55(kFunSelfCurPid, pl, 28);
 }
 
-std::vector<uint8_t> packSelfOpenSpin(uint8_t bus, uint8_t node, uint8_t cmd,
-                                      float freq_hz, float half_s) {
+std::vector<uint8_t> packSelfSleep(uint8_t bus, uint8_t node, uint8_t cmd) {
+    uint8_t pl[4] = {bus, node, cmd, 0};
+    return packAa55(kFunSelfSleep, pl, 4);
+}
+
+std::vector<uint8_t> packSelfOtThresh(uint8_t bus, uint8_t node,
+                                      float power_off_c, float recover_c) {
     uint8_t pl[12]{};
     pl[0] = bus;
     pl[1] = node;
-    pl[2] = cmd;
-    wr_f32(&pl[4], freq_hz);
-    wr_f32(&pl[8], half_s);
-    return packAa55(kFunSelfOpenSpin, pl, 12);
+    wr_f32(&pl[4], power_off_c);
+    wr_f32(&pl[8], recover_c);
+    return packAa55(kFunSelfOtThresh, pl, 12);
+}
+
+std::vector<uint8_t> packMitOcClear(uint8_t which) {
+    return packAa55(kFunMitOcClear, &which, 1);
+}
+
+std::vector<uint8_t> packSoftPower(uint8_t cmd) {
+    return packAa55(kFunSoftPower, &cmd, 1);
+}
+
+bool parseSoftPower(const uint8_t *payload, size_t plen, SoftPower *out) {
+    if (!payload || !out || plen != 2) return false;
+    SoftPower v;
+    v.valid = true;
+    v.status = payload[0];
+    v.state = payload[1];
+    *out = v;
+    return true;
+}
+
+std::vector<uint8_t> packSelfVerQuery(uint8_t bus, uint8_t node) {
+    const uint8_t pl[4] = {bus, node, 0, 0};
+    return packAa55(kFunSelfVer, pl, 4);
+}
+
+bool parseMotorVersion(const uint8_t *payload, size_t plen, bool rotary, MotorVersion *out) {
+    if (!payload || !out || plen != 12) return false;
+    MotorVersion v;
+    v.valid = true;
+    v.rotary = rotary;
+    v.bus = payload[0];
+    v.node = payload[1];
+    if (!rotary) {
+        v.version = rd_u32(payload + 2);
+        v.bank = payload[6];
+        v.image = payload[7];
+        if (v.bank != 0 && v.bank != 1 && v.bank != 0xFF) return false;
+        if (v.image > 1) return false;
+    } else {
+        v.image = payload[2];
+        if (v.image > 1) return false;
+        v.bank = 0xFF;
+        v.version = rd_u32(payload + 4);
+        v.boot_version = rd_u32(payload + 8);
+    }
+    *out = v;
+    return true;
+}
+
+std::vector<uint8_t> packSelfLimRead(uint8_t bus, uint8_t node) {
+    const uint8_t pl[4] = {bus, node, kLimOpRead, 0};
+    return packAa55(kFunSelfLim, pl, 4);
+}
+
+std::vector<uint8_t> packSelfLimSave(uint8_t bus, uint8_t node, float limit_a,
+                                     float power_off_c, float recover_c,
+                                     uint32_t off_ms, uint32_t recover_ms) {
+    uint8_t pl[24]{};
+    pl[0] = bus;
+    pl[1] = node;
+    pl[2] = kLimOpSave;
+    wr_f32(&pl[4], limit_a);
+    wr_f32(&pl[8], power_off_c);
+    wr_f32(&pl[12], recover_c);
+    wr_u32(&pl[16], off_ms);
+    wr_u32(&pl[20], recover_ms);
+    return packAa55(kFunSelfLim, pl, 24);
+}
+
+bool parseCurrentLimit(const uint8_t *payload, size_t plen, CurrentLimit *out) {
+    if (!payload || !out || plen != 28) return false;
+    if (payload[2] != kLimOpRead && payload[2] != kLimOpSave) return false;
+    CurrentLimit v;
+    v.valid = true;
+    v.bus = payload[0];
+    v.node = payload[1];
+    v.op = payload[2];
+    v.status = payload[3];
+    v.count = payload[4];
+    v.source = payload[5];
+    v.version = payload[6];
+    v.limit_a = rd_f32(payload + 8);
+    v.power_off_c = rd_f32(payload + 12);
+    v.recover_c = rd_f32(payload + 16);
+    v.off_ms = rd_u32(payload + 20);
+    v.recover_ms = rd_u32(payload + 24);
+    *out = v;
+    return true;
 }
 
 std::vector<uint8_t> packTouchCmd(uint8_t src, uint8_t cmd, const uint8_t *data, size_t n) {
@@ -240,6 +351,7 @@ bool parseHostInfo(const uint8_t *payload, size_t plen, FwInfo *out) {
     out->hand_side = (payload[6] <= static_cast<uint8_t>(HandSide::Left))
                          ? static_cast<HandSide>(payload[6])
                          : HandSide::Unset;
+    out->rot_abs = (payload[7] & 1u) != 0;
     return true;
 }
 
@@ -300,7 +412,7 @@ bool parseFrame(const std::vector<uint8_t> &raw, FrameView *out) {
 bool parseHandTelem(const uint8_t *payload, size_t plen,
                     std::array<SelfTelem, kSelfMotorNum> *self,
                     std::array<MitTelem, kMitMotorNum> *mit,
-                    uint16_t *seq, uint32_t *tick_ms) {
+                    uint16_t *seq, uint32_t *tick_ms, bool rot_abs) {
     if (!payload || !self || plen < kHandTelemSelfLen) return false;
     if (seq) *seq = rd_u16(payload);
     uint16_t mit_mask = rd_u16(payload + 2);
@@ -334,6 +446,25 @@ bool parseHandTelem(const uint8_t *payload, size_t plen,
             const uint8_t *raw = moff + idx * kMitStatusBytes;
             MitTelem &m = (*mit)[static_cast<size_t>(idx)];
             m.online = ((mit_mask >> idx) & 1u) != 0;
+            if (rot_abs) {
+                m.valid = m.online;
+                if (!m.valid) {
+                    m = MitTelem{};
+                    m.online = false;
+                    m.valid = false;
+                    continue;
+                }
+                m.pos_out_deg = rd_f32(raw);
+                m.vel_out_rpm = 0.f;
+                m.iq_a = rd_f32(raw + 8);
+                m.vbus_v = 0.f;
+                m.fault = 0;
+                m.state = raw[18];
+                m.calib = 0;
+                m.mode = 0;
+                m.mtype = 0;
+                continue;
+            }
             uint8_t ident0 = raw[0];
             uint8_t ident1 = raw[1];
             int n = idx + 1;
@@ -369,6 +500,9 @@ bool parseBoardTelem(const uint8_t *payload, size_t plen, BoardTelem *out) {
     out->ntc_c_centi = rd_i16(payload + 2);
     out->ntc_b_centi = rd_i16(payload + 4);
     out->vin24_mV = rd_u16(payload + 6);
+    out->mcu_centi = (plen >= 10) ? rd_i16(payload + 8) : kTempInvalid;
+    out->mit1_centi = (plen >= 12) ? rd_i16(payload + 10) : kTempInvalid;
+    out->mit2_centi = (plen >= 14) ? rd_i16(payload + 12) : kTempInvalid;
     return true;
 }
 
@@ -396,6 +530,7 @@ bool parseTouchData(uint8_t cmd, const uint8_t *data, size_t n, TouchSlot *out) 
         out->kind = TouchKind::Multi;
         out->seq = rd_u16(data + 5);
         uint8_t mode = data[4];
+        out->mode = mode;
         uint8_t flags = data[7];
         int stride = (mode == 2) ? 6 : 2;
         size_t off = 8;
@@ -422,6 +557,7 @@ bool parseTouchData(uint8_t cmd, const uint8_t *data, size_t n, TouchSlot *out) 
     if (cmd == kTouchCmdAdc || cmd == kTouchCmdForce || cmd == kTouchCmdCombined) {
         if (n < 8) return false;
         out->kind = TouchKind::Single;
+        out->mode = (cmd == kTouchCmdAdc) ? 0 : (cmd == kTouchCmdForce) ? 1 : 2;
         out->seq = rd_u16(data + 6);
         int rows = data[4];
         int cols = data[5];

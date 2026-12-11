@@ -96,6 +96,7 @@ def _worker(connection, options):
     from online_control.online_motion_track.main import WebSession
     session = None
     try:
+        return_angle_frame = options.pop('return_angle_frame', False)
         session = WebSession(recording=False, **options)
         connection.send(('ok', None))
         while True:
@@ -103,8 +104,18 @@ def _worker(connection, options):
             if action == 'close':
                 break
             try:
-                if action == 'process':
-                    result = session.process(value)
+                if action in ('process', 'process_anchored'):
+                    packet, anchor = value if action == 'process_anchored' else (value, None)
+                    session.pipeline.command_anchor = anchor
+                    if return_angle_frame:
+                        angle_record = None
+                        def capture_frame(*args, **kwargs):
+                            nonlocal angle_record
+                            angle_record = args, kwargs
+                        result = session.process(packet, angle_frame_sink=capture_frame)
+                        result['_angle_record'] = angle_record
+                    else:
+                        result = session.process(packet)
                     result['direct_mode'] = bool(getattr(session.pipeline, 'collision_bypass', False))
                 elif action == 'set_direct_mode':
                     if not isinstance(value, bool):
@@ -194,9 +205,10 @@ class SolverProcess:
                 self.process_handle.join(timeout=2.)
                 raise
 
-    def process(self, packet):
+    def process(self, packet, *, confirmed_pose=None):
         began = time.perf_counter()
-        result = self.call('process', packet)
+        result = (self.call('process_anchored', (packet, confirmed_pose)) if confirmed_pose is not None
+                  else self.call('process', packet))
         result['solver_process_roundtrip_ms'] = (time.perf_counter()-began)*1000
         return result
 

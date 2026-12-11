@@ -27,10 +27,10 @@ Bytes home(int slot,bool reset,float iq) {
     return a3::packSelfHoming(bus,node,reset?a3::kCmdHomeReset:a3::kCmdHome,reset?0.f:iq);
 }
 
-Bytes targets(uint8_t sequence,const std::array<float,18>& self,const std::array<float,2>& mit) {
+Bytes targets(uint8_t sequence,const std::array<float,18>& self,const std::array<float,2>& mit, bool rot_abs) {
     std::array<float,a3::kMitMotorNum> motor{};
     const std::array<float,a3::kMitMotorNum> zero{};
-    for (size_t i=0;i<motor.size();++i) motor[i]=a3::mitOutToMotor(mit[i]);
+    for (size_t i=0;i<motor.size();++i) motor[i]=rot_abs ? mit[i] : a3::mitOutToMotor(mit[i]);
     Bytes wire(a3::kHandBatchWireLen);
     // ABI supplies output-axis positions only; velocity/current stay zero.
     a3::packHandBatch(wire.data(),sequence,self.data(),motor.data(),zero.data(),zero.data());
@@ -67,15 +67,15 @@ bool parse_firmware(const Bytes& payload,Firmware& value) {
     a3::FwInfo decoded;
     if (!a3::parseHostInfo(payload.data(),payload.size(),&decoded)) return false;
     value={decoded.valid,decoded.proto_major,decoded.proto_minor,decoded.app_major,
-        decoded.app_minor,decoded.app_patch,decoded.app_build,static_cast<uint8_t>(decoded.hand_side)};
+        decoded.app_minor,decoded.app_patch,decoded.app_build,static_cast<uint8_t>(decoded.hand_side),decoded.rot_abs};
     return true;
 }
 
-bool parse_hand(const Bytes& payload,Hand& value) {
+bool parse_hand(const Bytes& payload,const Firmware& firmware,Hand& value) {
     std::array<a3::SelfTelem,a3::kSelfMotorNum> self{};
     std::array<a3::MitTelem,a3::kMitMotorNum> mit{};
     Hand decoded;
-    if (!a3::parseHandTelem(payload.data(),payload.size(),&self,&mit,&decoded.sequence,&decoded.tick)) return false;
+    if (!a3::parseHandTelem(payload.data(),payload.size(),&self,&mit,&decoded.sequence,&decoded.tick,firmware.rot_abs)) return false;
     for (size_t i=0;i<self.size();++i) {
         const auto& source=self[i];
         auto& row=decoded.self[i];
@@ -89,9 +89,10 @@ bool parse_hand(const Bytes& payload,Hand& value) {
     for (size_t i=0;i<mit.size();++i) {
         const auto& source=mit[i];
         auto& row=decoded.mit[i];
+        if (!firmware.valid) continue;  // External slot layout depends on the firmware reply.
         row={source.pos_out_deg,source.vel_out_rpm,source.iq_a,source.vbus_v,
             source.fault,source.state,source.calib,source.mode,source.valid,source.online};
-        if (source.valid) {
+        if (source.valid && !firmware.rot_abs) {
             // Preserve ABI-v2 precision and defined arithmetic at both uint32
             // extremes. Decode the center in int64 before converting to float;
             // the remaining telemetry interpretation is provided by the SDK.
@@ -107,7 +108,8 @@ bool parse_hand(const Bytes& payload,Hand& value) {
 bool parse_board(const Bytes& payload,Board& value) {
     a3::BoardTelem decoded;
     if (!a3::parseBoardTelem(payload.data(),payload.size(),&decoded)) return false;
-    value={decoded.valid,decoded.ntc_c_centi,decoded.ntc_b_centi,decoded.vin24_mV};
+    value={decoded.valid,decoded.ntc_c_centi,decoded.ntc_b_centi,decoded.vin24_mV,
+           decoded.mcu_centi,decoded.mit1_centi,decoded.mit2_centi};
     return true;
 }
 }
