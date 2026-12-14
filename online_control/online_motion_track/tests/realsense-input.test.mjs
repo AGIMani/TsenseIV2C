@@ -12,7 +12,7 @@ function elements() {
   const items=new Map();
   const $=id=>{
     if(!items.has(id))items.set(id,{value:id==='input-source'?'realsense_rgbd':'left',
-      parentElement:{classList:{add(){},remove(){},toggle(){}}},classList:{add(){},remove(){},toggle(){}},
+      dataset:{},parentElement:{classList:{add(){},remove(){},toggle(){}}},classList:{add(){},remove(){},toggle(){}},
       setAttribute(){},getTracks:()=>[],selectedOptions:[],play:async()=>{}});
     return items.get(id);
   };
@@ -39,7 +39,7 @@ function frameFixture(page) {
     stop:async()=>errors.push('stop'),stopInput:async()=>errors.push('stop'),
     createImageBitmap:()=>{throw Error('RGB-D must not use browser video');},
   };
-  const code=page==='app'?slice('app','async function processFrame(token)','function applyFrameUpdate')
+  const code=page==='app'?slice('app','async function processFrame(','function applyFrameUpdate')
     :slice('calibration','async function cameraFrame(','function applyDescription(');
   const handler=vm.runInNewContext(code+(page==='app'?';processFrame;':';cameraFrame;'),context);
   const points=Array.from({length:21},(_,i)=>({x:i/100,y:i/200,z:-i/500}));
@@ -78,7 +78,7 @@ for(const page of ['app','calibration']) {
     const {items,$}=elements(),events=[],requests=[];
     const context={$,active:false,starting:false,generation:0,clearTimeout,settleTimer:null,
       diagnostics:{record(){}},diagnosticState(){},refreshControls(){},refresh(){},notice:message=>{if(message)throw Error(message);},
-      ensureLocalRecording:async()=>{},isLeapCamera:()=>false,isLeapMotion:()=>false,isWuji:()=>false,isManus:()=>false,isWebXR:()=>false,isMetricInput:()=>false,
+      ensureLocalRecording:async()=>{},isBackendCamera:()=>false,isLeapCamera:()=>false,isLeapMotion:()=>false,isWuji:()=>false,isManus:()=>false,isWebXR:()=>false,isMetricInput:()=>false,
       RealSenseCameraClient:class {constructor(){events.push('rgbd');}},browserCamera:null,gpuBadge(){},
       isControlModel:()=>false,isA32:()=>false,directMode:()=>false,showResponsePose(){},recorder:{active:false},
       enumerateCameras:async()=>{throw Error('browser camera enumerated');},cameras:async()=>{throw Error('browser camera enumerated');},
@@ -124,14 +124,18 @@ test('tracking skeleton displays the optimized RGB-D solution and clears it when
 test('both pages retain ordinary RGB, Leap and all prior source choices beside RGB-D',()=>{
   for(const name of ['index','calibration']) {
     const html=readFileSync(new URL(`../static/${name}.html`,import.meta.url),'utf8');
-    for(const source of ['mediapipe','realsense_rgbd','leapmotion_camera','webxr','leapmotion','wuji_glove'])
+    if(name==='index'){
+      assert.doesNotMatch(html,/<option value="mediapipe"/);
+      assert.ok(html.includes('<option value="native_mediapipe"'));
+    }else assert.match(html,/<option value="mediapipe"/);
+    for(const source of ['realsense_rgbd','leapmotion_camera','webxr','leapmotion','wuji_glove'])
       assert.equal(html.match(new RegExp(`<option value="${source}">`,'g'))?.length,1,`${name}: ${source}`);
   }
 });
 
 test('tracking stop closes the paired camera and stops the owning backend session',async()=>{
   const {$}=elements(),events=[],requests=[];
-  const context={$,stopping:false,generation:1,active:true,starting:false,cameraOpening:null,browserCamera:null,
+  const context={$,isWuji:()=>false,stopping:false,generation:1,active:true,starting:false,cameraOpening:null,browserCamera:null,
     questReceiver:null,leapCamera:{close:()=>events.push('camera-close')},framePipeline:{close:()=>events.push('queue-close')},
     frameCallback:null,client:{close:()=>events.push('detector-close')},stream:null,overlay:{clear(){}},
     session:{session:'rgbd-session'},a32Panel:{finish:async()=>{},reset(){}},a30Preview:{stop(){}},

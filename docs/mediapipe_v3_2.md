@@ -1,5 +1,7 @@
 # V3.2 MediaPipe 实时手势
 
+当前手势工作台的相机设置、耗时指标和复测方法见[网页摄像头手势跟随延迟](mediapipe_camera_latency.md)。
+
 独立入口：`online_control/online_motion_track/pipeline_v3_2/main.py`。
 网页入口为 `online_control/online_motion_track/main.py`，使用浏览器 GPU 识别和 WebGL 原版 URDF 渲染，详见 [网页配置、node0 部署与内网访问手册](../online_control/online_motion_track/DEPLOY.md)。
 与原 `online_control/online_motion_track/pipeline_v2/` 并列，用目录后缀切换版本；原 V2 程序保持原有行为。

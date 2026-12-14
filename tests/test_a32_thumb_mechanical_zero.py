@@ -12,15 +12,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "tools")]
 from a32_driver import A32Device
 from a32_kinematics import A32StrokeMapper
-from a32_kinematics.joint_coordinates import (
-    THUMB_ZERO_REFERENCE, THUMB_ZERO_REFERENCE_SHA256, THUMB_ZERO_ALIGNMENT,
-    LEGACY_THUMB_ZERO_ALIGNMENT, LEGACY_THUMB_ROTABACK_ORIGIN_OFFSET, THUMB_ORIGIN_OFFSETS,
-    WITHID_THUMB_ZERO_ALIGNMENT,
-)
 from hand_profiles import A32_MODEL_IDS, load_hand_profile
 from TsenseI_retargeting.fk.urdf import UrdfModel
 from apply_a32_joint_ranges import apply_urdf_coordinates
-from measure_a32_thumb_zero import measure
 
 
 @pytest.mark.parametrize("model_id", A32_MODEL_IDS)
@@ -30,23 +24,15 @@ def test_zero_thumb_matches_reference_orientation_and_preserves_mirror(model_id,
     ref = UrdfModel(profile.path('urdf', 'left'))
     model = UrdfModel(profile.path("urdf", side))
     a, b = ref.forward_kinematics({}), model.forward_kinematics({})
-    palm = "Left_hand_palm_link" if side == "left" else "Right_hand_palm_link"
-    mirror = np.eye(3) if side == "left" else np.diag([-1, 1, 1] if model_id == "TsenseI_v3_2" else [1, -1, 1])
+    palm = "palm_link"
+    mirror = np.eye(3) if side == "left" else np.diag([1, -1, 1])
     for part in ("MCP", "PIP"):
-        target = a["Left_hand_palm_link"][:3, :3].T @ a[f"left_hand_thumb_{part}_link"][:3, :3]
+        target = a["palm_link"][:3, :3].T @ a[f"left_hand_thumb_{part}_link"][:3, :3]
         actual = b[palm][:3, :3].T @ b[f"{side}_hand_thumb_{part}_link"][:3, :3]
         error = Rotation.from_matrix(actual.T @ mirror @ target @ mirror).magnitude()
         assert math.degrees(error) < .001
-    if model_id == "TsenseI_v3_2":
-        reflection = np.eye(4)
-        reflection[:3, :3] = mirror
-        for name, transform in a.items():
-            if "thumb" in name:
-                np.testing.assert_allclose(b[name.replace("left_hand_", f"{side}_hand_")],
-                                           reflection @ transform @ reflection, atol=2e-12)
     root = ET.parse(profile.path("urdf", side)).getroot()
-    assert root.get("a32_thumb_zero_alignment") == (
-        WITHID_THUMB_ZERO_ALIGNMENT if model_id.endswith('withid') else THUMB_ZERO_ALIGNMENT)
+    assert root.get("a32_thumb_zero_alignment") == "source-A3.2_v1.2"
     before = ET.tostring(root)
     assert ET.tostring(apply_urdf_coordinates(root, model_id=model_id)) == before
 

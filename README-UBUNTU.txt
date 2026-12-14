@@ -1,11 +1,9 @@
 hand 原生 Ubuntu 网页版迁移包
-手势工作台、动态标定页和动作播放页支持 A3.2 with ID 外壳版与钢琴手的左右手。
+手势工作台、动态标定和动作播放仅使用 A3.2 v1.2 左右手（A3.2_v1.2）。
+模型和 21 点标定来自 AGIMani/hand-models，已随项目提供，无需另行导入。
 动作播放不提供碰撞避让。旧型号和旧碰撞模式的下文记录仅供历史参考。
-2026-11-16：A3.2 with ID 使用最新“外壳版.zip”提供的左右手，基坐标位于腕部安装孔。
-选择「A3.2 with ID 钢琴手」可加载 TsenseI_A3.2_withid_piano 的 URDF、21 点标定和独立指间碰撞模型。
-钢琴手的拇指安装角和中指末节位置有别于外壳版，手势跟踪与标定预览使用 TsenseIRetarget 1.1.0 的钢琴手原生适配库，创建会话时读取该侧 URDF 和 21 点标定。
-网页、SDK和下发限位保持新版范围（拇指根轴130°/100°，四指侧摆±20°）。
-关节名称映射、来源备份、重建和验证见 docs/a32_withid_20261116.md。
+模型来源、标定字段转换、关节限位和重建步骤见 docs/a32_v12.md。
+
 目标：Ubuntu 24.04 LTS，x86_64 / amd64，Python 3.12。
 制作日期：2026-10-06（Asia/Shanghai）
 
@@ -49,23 +47,23 @@ hand 原生 Ubuntu 网页版迁移包
 只用手势工作台可改为 track；只用动作播放为 play。
 新环境默认位于项目 .venvs/track、.venvs/play。
 依赖需联网重新下载，这不是完全离线安装包。不要合并两套依赖清单。
-play 已移除 PySide6/shiboken6；当前动作编辑器仅接受对应手别的 A3.2 with ID 动作文件。
+play 已移除 PySide6/shiboken6；当前动作编辑器仅接受对应手别的 A3.2 v1.2 动作文件。
 不再提供桌面 GUI 启动器或 GUI 环境清单。重构范围与测试详见 migration/ubuntu/VALIDATION.txt。
 
-手势工作台的 A3.2 with ID 重定向使用 AGIMani/TsenseIRetarget 1.1.0
-Linux x86_64 动态库，固定提交 e45ecdcf0363e46cabe755dce3ac6933ea112490。
+手势工作台的 A3.2 v1.2 重定向使用 AGIMani/TsenseIRetarget 1.2.0
+Linux x86_64 动态库，固定提交 fedc22caad5c7ce025450daea4e0aa0e2a754047。
 track/all 安装将 SDK 和配套数值库下载到 vendor/tsensei-retarget，并校验上游文件。
 已有 track 环境只需在项目根目录执行以下命令，再重启手势工作台：
   bash migration/ubuntu/install-retarget-sdk.sh
 离线安装可在命令后附上已解压的同版本 SDK 目录。运行时从本地加载动态库，
 需要系统 libstdc++6 和 zlib1g，play 环境独立。验证两侧求解可运行：
   bash migration/ubuntu/start-track.sh --check
-外壳版的网页跟踪、实机跟踪子进程与标定预览都使用此库。每个会话单独加载所选手的
-21 点标定；编辑器保存后，新建跟踪会话即可使用。角度录制的 session_start
+网页跟踪、实机跟踪子进程与标定预览都使用此库。每个会话单独加载所选手的
+URDF 和 21 点标定；编辑器保存后，新建跟踪会话即可使用。角度录制的 session_start
 包含 retarget_config.backend 和 sdk_version。SDK 默认开启对指吸引，可在
 hand_profile.yaml 的 retarget.pinch_enabled 切换。连续帧复用同一 SDK 句柄；
 启用 Mink 时，每帧求解结果都经过避碰检查，再交给后续控制。
-上游版本：https://github.com/AGIMani/TsenseIRetarget/tree/e45ecdcf0363e46cabe755dce3ac6933ea112490
+上游版本：https://github.com/AGIMani/TsenseIRetarget/tree/fedc22caad5c7ce025450daea4e0aa0e2a754047
 
 A3.2 动作播放和手势跟踪共用 SDK 2.0.0（2026-12-11）。
 源码固定到 AGIMani/a3.2_cpp_sdk_v2 的提交 75068daa34c80b8692ea09bee6e94f0da377564b。
@@ -95,9 +93,12 @@ MANUS 使用客户包中的 Linux SDK 3.1.1 / Python 绑定，默认 Integrated 
 入口：https://127.0.0.1:8766/?source=realsense_rgbd
 此方式优先采用设备支持的30 FPS同步模式；深度缺失/过期时不提交单目替代结果。
 依赖、原生USB权限与算法限制见 docs/realsense_rgbd_input.md。
-原有下面的 D455f 普通 RGB 相机方式保留，停止识别后可切换。
-RealSense 作为普通相机使用：选择「MediaPipe · 相机」，在「视频来源」选择
-RealSense 的 RGB/彩色视频流，再点击「开始识别」。工作台与标定页会查询该视频流
+工作台普通 RGB 摄像头由本机后端采集。选择「MediaPipe · 本机后端」，
+选好摄像头和左右手，再点击「开始识别」。
+入口 https://127.0.0.1:8766/?source=mediapipe
+
+标定页仍支持浏览器采集。RealSense 作为普通相机使用时，在标定页选择
+RealSense 的 RGB/彩色视频流，再点击「开始识别」。标定页会查询该视频流
 在当前浏览器中的最高采集帧率，允许降低分辨率，配置并核对成功后才启动 MediaPipe。
 画面状态显示分辨率与「采集设置 FPS」；这不是实测推理 FPS。其他普通相机保持 30 FPS。
 本机 D455f 的 USB 3 RGB 模式最高为 90 FPS（640×360）；640×480 最高为 60 FPS。
@@ -310,10 +311,10 @@ motion、网页配置与模型标定原样保留。
 - motions.json：V2 左手，11 个动作。
 - motions_a30_left.json：A3.0 左手 15 个动作原件。
 - motions_a30_left_migrated.json：旧版迁移时生成的 A3.0 副本。
-这些文件作为历史数据保留，当前 A3.2 with ID 网页不会导入它们。
+这些文件作为历史数据保留，当前 A3.2 v1.2 网页不会导入它们。
 
 Quest HTTPS 证书在新机按新 IP 重新生成；不附旧私钥与信任设置。
-网页 MediaPipe 在浏览器执行，Python 后端不需要旧 GUI 摄像头推理环境。
+工作台普通摄像头的 MediaPipe 由 Track 后端执行，无需 Qt。
 验收记录见 migration/ubuntu/VALIDATION.txt；软件验证不等同新机硬件验收。
 
 GitHub 源码副本说明
@@ -322,12 +323,3 @@ GitHub 源码副本说明
   为约 917 MB 的离线安装包，未纳入普通 Git 上传；原本地文件保留。
   新机器需要另外获取对应的 Ultraleap Linux 安装包。
 - FILES.sha256 是原迁移包快照校验清单，不是当前 Git 检出的完整校验清单。
-
-钢琴手快速重定向库
-  Linux x86_64 预编译库随项目提供，与普通 with ID 共用 vendor/tsensei-retarget/lib 的数值运行库。
-  钢琴手 C++ 适配保留 TsenseIRetarget 1.1.0 的求解器，通过 tsr_create_urdf 加载活动侧的 URDF 和标定 YAML。
-  修改 URDF 后新建跟踪会话即可加载。标定页可在当前会话预览改点。标定仍需实物复核。
-  开发机如需重建，使用 C/C++17 工具链、CMake 3.22+ 和 Eigen 3.4，先安装普通重定向 SDK，再在项目根目录执行
-    cmake -S src/a32_kinematics/piano_sdk -B .work/piano-retarget -DCMAKE_BUILD_TYPE=Release
-    cmake --build .work/piano-retarget --parallel 4
-    cmake --install .work/piano-retarget --prefix src/a32_kinematics/piano_sdk

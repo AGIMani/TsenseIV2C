@@ -85,7 +85,7 @@ def test_import_constructor_and_preview_do_not_load_native_or_connect():
     assert device._backend is None
 
 
-@pytest.mark.parametrize("model_id", ["TsenseI_v3_2", "TsenseI_v3_2_withid"])
+@pytest.mark.parametrize("model_id", ["TsenseI_v3_2", "A3.2_v1.2"])
 def test_channels_limits_and_feedback_roundtrip(model_id):
     device, backend = connected_device(model_id)
     limits = device.joint_limits()
@@ -118,7 +118,7 @@ def test_channels_limits_and_feedback_roundtrip(model_id):
         assert c["limits"][0] <= value <= c["limits"][1]
 
 
-@pytest.mark.parametrize("model_id", ["TsenseI_v3_2", "TsenseI_v3_2_withid"])
+@pytest.mark.parametrize("model_id", ["TsenseI_v3_2", "A3.2_v1.2"])
 def test_physical_limit_clamp_changes_joint_pose_before_conversion(model_id):
     device = A32Device(model_id=model_id)
     pose = {n: 999. for n in device.joint_limits()}
@@ -128,12 +128,12 @@ def test_physical_limit_clamp_changes_joint_pose_before_conversion(model_id):
     assert command["applied_pose"] == constrained
     assert command["joint_angles_rad"] == constrained
     assert set(command["clamped_joints_rad"]) == set(pose)
-    swing_upper = 20. if model_id.endswith("withid") else math.degrees(.34)
+    swing_upper = 20. if model_id == "A3.2_v1.2" else math.degrees(.34)
     assert -swing_upper - 1e-9 <= command["self"][6] <= swing_upper + 1e-9
     for c in device.channels:
         value = command["self" if c["channel"] == "self" else "mit_pos"][c["index"]]
         assert c["limits"][0] <= value <= c["limits"][1]
-    upper = (100., 130.) if model_id.endswith("withid") else (99., 119.)
+    upper = (100., 130.) if model_id == "A3.2_v1.2" else (99., 119.)
     assert command["mit_pos"][0] <= upper[0] and command["mit_pos"][1] <= upper[1]
     with pytest.raises(A32DriverError, match="calibrated joint limits"):
         device.prepare_targets(pose, clamp=False)
@@ -188,7 +188,7 @@ def test_enable_aligns_all_twenty_feedback_positions_before_power():
     assert device.get_state()["enabled"]
 
 
-@pytest.mark.parametrize("model_id", ["TsenseI_v3_2", "TsenseI_v3_2_withid"])
+@pytest.mark.parametrize("model_id", ["TsenseI_v3_2", "A3.2_v1.2"])
 def test_enable_without_initial_pose_does_not_set_or_send_targets(model_id):
     device, backend = connected_device(model_id)
     try:
@@ -326,7 +326,7 @@ def test_send_continues_with_missing_or_unready_feedback(fault):
     assert device.get_state()["enabled"]
 
 
-@pytest.mark.parametrize("model_id", ["TsenseI_v3_2", "TsenseI_v3_2_withid"])
+@pytest.mark.parametrize("model_id", ["TsenseI_v3_2", "A3.2_v1.2"])
 @pytest.mark.parametrize("telemetry", ["empty", "stale", "offline", "partial", "nan", "outside", "mit_fault"])
 def test_enable_uses_fallback_for_unusable_feedback(model_id, telemetry):
     device, backend = connected_device(model_id)
@@ -362,7 +362,7 @@ def test_enable_uses_fallback_for_unusable_feedback(model_id, telemetry):
 
 
 def test_explicit_seed_is_used_without_feedback_alignment_gate():
-    device, backend = connected_device("TsenseI_v3_2_withid")
+    device, backend = connected_device("A3.2_v1.2")
     seed = {n: (lo + hi) * .3 for n, (lo, hi) in device.joint_limits().items()}
     device.enable_all(start_pose=seed)
     targets = device.prepare_targets(seed, clamp=False)
@@ -424,7 +424,7 @@ def test_unexpected_disconnect_and_close_never_disable_motors():
     assert ("estop",) not in backend.calls and ("enable", False) not in backend.calls
 
 
-@pytest.mark.parametrize("model_id", ["TsenseI_v3_2", "TsenseI_v3_2_withid"])
+@pytest.mark.parametrize("model_id", ["TsenseI_v3_2", "A3.2_v1.2"])
 @pytest.mark.parametrize("action", ["stop", "emergency_stop", "disable_all", "disconnect", "close"])
 def test_every_stop_api_blocks_targets_without_sending_disable(model_id, action):
     device, backend = connected_device(model_id)
@@ -500,7 +500,7 @@ def test_native_python_stop_never_calls_legacy_disable_abi(has_stop_sending):
 
 def test_right_hand_connection_uses_shared_calibrated_slot_map():
     backend = SimulatedNativeHand()
-    device = A32Device(hand_side="right", model_id="TsenseI_v3_2_withid", backend=backend)
+    device = A32Device(hand_side="right", model_id="A3.2_v1.2", backend=backend)
     device.connect_usb("SIM_ONLY")
     assert backend.calls == [("usb", "SIM_ONLY")]
     assert device.get_state()["hand_side"] == "right"

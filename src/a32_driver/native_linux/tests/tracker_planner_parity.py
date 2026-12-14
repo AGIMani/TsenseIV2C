@@ -1,4 +1,4 @@
-"""Compare native 20-channel conversion and verified samples with the track controller offline."""
+"""Compare native 20-channel conversion and Ruckig samples with the track controller offline."""
 from pathlib import Path
 import subprocess
 import sys
@@ -11,7 +11,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 from a32_driver import A32Device
 from hand_profiles import load_hand_profile
 from online_control.online_motion_track.a32.control import A32Control
-from online_control.online_motion_track.mink_guard import MinkCollisionGuard
+from online_control.online_motion_track.a32.motion import progress_curve, rest_states
 
 
 def run_probe(executable, profile, side):
@@ -26,13 +26,10 @@ def run_probe(executable, profile, side):
         slot = row["index"] + (18 if row["channel"] == "mit" else 0)
         header.append([name, *limits[name], row["direction"], row["offset"], *row["limits"], slot])
 
-    def execute(rows, *, reject_seed=False):
+    def execute(rows):
         stream = "".join(" ".join(map(str, row)) + "\n" for row in header + rows)
-        result = subprocess.run([executable, str(profile.path("mjcf", side))], input=stream,
+        result = subprocess.run([executable], input=stream,
                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=45)
-        if reject_seed:
-            assert result.returncode and "seed pose violates collision clearance" in result.stderr
-            return
         if result.returncode:
             raise AssertionError(result.stderr)
         return np.array([[float(value) for value in line.split()] for line in result.stdout.splitlines()])
@@ -49,7 +46,7 @@ def run_probe(executable, profile, side):
     control._seed(seed)
     control.armed = True
     requests = [["seed", *[seed[name] for name in names]]]
-    samples, holds = [], []
+    samples = []
     for tick in range(1000):
         if tick % 100 == 0:
             target = poses[2 + tick // 100]
@@ -62,45 +59,44 @@ def run_probe(executable, profile, side):
         control.input.current_position = [candidate[name] for name in control.names]
         requests.append(["sample", dt])
         samples.append([candidate[name] for name in names])
-        mask = sum(1 << ("thumb", "index", "mid", "ring", "pinky").index(f) for f in control.finger_holds)
-        holds.append(mask)
 
-    unguarded = execute([["unguarded", *r[1:]] if r[0] == "sample" else r for r in requests])
-    np.testing.assert_array_equal(unguarded[:, 0], holds)
-    np.testing.assert_allclose(unguarded[:, 1:], samples, rtol=0., atol=1e-7)
-
-    # The guarded native command now maintains the upstream Mink margin,
-    # in addition to rejecting penetration of each final trajectory sample.
-    # Old penetration-only output is intentionally different near contact.
+    # With protection off, retain the original independent Ruckig planners.
     result = execute(requests)
-    guarded_poses = result[:, 1:]
-    blocks = np.flatnonzero(result[:, 0])
-    assert len(blocks) and blocks[0] > 0, "fixture must exercise near-contact holds"
-    np.testing.assert_allclose(guarded_poses[:blocks[0]], samples[:blocks[0]], rtol=0., atol=1e-7)
-    validator = MinkCollisionGuard(profile, side)
-    for sample in samples:
-        validator._begin_frame()
-        gap = min(validator.distances(dict(zip(names, sample))))
-        if 1e-5 < gap < .00045:
-            execute([["seed", *sample]], reject_seed=True)
-            break
-    else:
-        raise AssertionError("fixture must include a separated but unsafe seed below 0.5 mm")
-    min_clearance = []
-    independent_moves = 0
-    for i, row in enumerate(guarded_poses):
-        validator._begin_frame()
-        min_clearance.append(float(min(validator.distances(dict(zip(names, row))))))
-        for finger in range(5):
-            moved = np.max(abs(row[4*finger:4*finger+4] - guarded_poses[i-1,4*finger:4*finger+4]))
-            if i and result[i, 0] and not (int(result[i, 0]) & (1 << finger)) and moved > 1e-5:
-                independent_moves += 1
-    assert min(min_clearance) >= .0005 - 1e-10, min(min_clearance)
-    assert independent_moves, "a blocked finger must not freeze all other fingers"
-    print(f"{side}: {len(blocks)} held samples, min Mink clearance {min(min_clearance)*1000:.6f} mm")
+    np.testing.assert_allclose(result, samples, rtol=0., atol=1e-7)
+    print(f"{side}: {len(samples)} samples match the reference trajectory")
+
+    # A delayed writer must not skip any part of a prechecked segment.
+    start = np.array([seed[name] for name in names])
+    end = np.array([poses[2][name] for name in names])
+    curve = progress_curve(end - start)
+    rows = rest_states(start, end, curve)
+
+    def splice(states):
+        return ["splice", len(states)-1, *states.ravel()]
+
+    ticks = [["sample", (.002, .004, .003)[i % 3]] for i in range(len(curve) + 1)]
+    output = execute([["seed", *start], splice(rows), *ticks])
+    expected = [start + (end - start) * s for s in curve[:-1]] + [end, end]
+    np.testing.assert_array_equal(output, expected)
+    cut = len(curve)//3
+    output = execute([["seed", *start], splice(rows), *ticks[:cut], splice(rows[cut:]), *ticks[cut:]])
+    np.testing.assert_array_equal(output, expected)
+    mismatch = rows.copy()
+    mismatch[0, 1, 0] += .1
+    for bad, message in [
+        (splice(mismatch), "start mismatch"),
+        (splice(rows[[0, -1]]), "exceeds motion limits"),
+        (splice(rows[:-1]), "invalid trajectory length or endpoint"),
+    ]:
+        try:
+            execute([["seed", *start], bad])
+        except AssertionError as error:
+            assert message in str(error), error
+        else:
+            raise AssertionError("invalid segment accepted")
 
 
 if __name__ == "__main__":
-    model = load_hand_profile("TsenseI_v3_2_withid")
+    model = load_hand_profile("A3.2_v1.2")
     for hand_side in ("left", "right"):
         run_probe(sys.argv[1], model, hand_side)

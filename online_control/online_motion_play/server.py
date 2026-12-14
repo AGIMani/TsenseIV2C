@@ -43,7 +43,7 @@ class Bridge:
         from a32_session import A32Session
         self.data_dir = Path(data_dir) if data_dir else HERE / "runtime"
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.a32 = session if session is not None else A32Session(self.data_dir, model_id="TsenseI_v3_2_withid")
+        self.a32 = session if session is not None else A32Session(self.data_dir, model_id="A3.2_v1.2")
         self.controller = None
         self.last_seen = time.monotonic()
         self.jobs = queue.Queue()
@@ -139,7 +139,7 @@ class Bridge:
         if not trusted_local and (
             action == "connect" or self.a32.connected and action in ("widget", "import", "stop", "disconnect", "release")
         ):
-            raise ValueError("A3.2 with ID 实机操作仅允许服务电脑本机同源浏览器；远程页面可离线查看和编辑")
+            raise ValueError("A3.2 v1.2 实机操作仅允许服务电脑本机同源浏览器；远程页面可离线查看和编辑")
         if client is not None:
             self.check_lease()
             with self._ownership:
@@ -414,10 +414,10 @@ def main():
                     state = check_session.snapshot()
                     check_session.validate_pose(check_session.pose)
                     if len(state["joints"]) != 20 or not (ROOT / state["urdf"].lstrip("/")).is_file():
-                        raise ValueError("A3.2 with ID model or joint schema is incomplete")
+                        raise ValueError("A3.2 v1.2 model or joint schema is incomplete")
                 finally:
                     check_session.close()
-            print("CHECK OK: Qt-free A3.2 with ID, left/right models, Ruckig and writable data directory; no hardware connected")
+            print("CHECK OK: Qt-free A3.2 v1.2, left/right models, Ruckig and writable data directory; no hardware connected")
         finally:
             bridge.close()
         return

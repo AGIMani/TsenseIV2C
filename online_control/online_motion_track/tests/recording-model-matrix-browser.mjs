@@ -25,7 +25,7 @@ try{
   // Viewer is offline-capable; never request the live log catalogue in this test.
   await viewer.route('**/api/**',route=>route.fulfill({status:404,body:'test origin'}));
   let cases=0;
-  for(const model of ['TsenseI_v3_2_withid'])
+  for(const model of ['A3.2_v1.2'])
   for(const side of ['left','right'])for(const source of ['mediapipe','webxr','wuji_glove']){
     const maps=Object.fromEntries(['linear','rotary'].map(kind=>[kind,Object.fromEntries(channels.filter(c=>(c.unit==='mm')===(kind==='linear')).map((c,i)=>[c.joint.replace('left_hand_',side+'_hand_'),i]))]));
     const sdk={connected:true,hand_side:side,telemetry_age_ms:1,self:[],mit:[],
@@ -87,5 +87,5 @@ try{
     for(const k of ['retarget','conversion','downlink','telemetry'])assert.equal(loaded.rows[k],rows.filter(r=>r.type===k).length,filename+': '+k);
   }
   console.log(`PASS ${process.argv.length-2} native recorder files loaded in Chromium with matching event counts.`);
-  assert.deepEqual(errors,[]);console.log(`PASS ${cases} recording/export/viewer cases: A3.2 with ID × 2 sides × 3 input sources; synthetic hardware.`);
+  assert.deepEqual(errors,[]);console.log(`PASS ${cases} recording/export/viewer cases: A3.2 v1.2 × 2 sides × 3 input sources; synthetic hardware.`);
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

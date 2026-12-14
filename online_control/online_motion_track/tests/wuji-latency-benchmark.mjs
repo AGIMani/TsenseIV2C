@@ -21,7 +21,7 @@ try{
     const stats=a=>{a.sort((a,b)=>a-b);return Object.fromEntries([['p50',.5],['p95',.95],['max',1]].map(([k,p])=>[k,a[Math.floor((a.length-1)*p)]]));};
     const results=[];
     for(const mode of ['legacy','combined']){
-      const created=await api('/api/session',{model_id:'TsenseI_v3_2_withid',side:'left',input_source:'wuji_glove',recording:false,collision_mode:'mink'});
+      const created=await api('/api/session',{model_id:'A3.2_v1.2',side:'left',input_source:'wuji_glove',recording:false,collision_mode:'mink'});
       const session=created.session;await api('/api/wuji/create',{session});
       let seq=0,last=-1,pending=null,worker=null,error=null,requests=0,frames=0;
       const ages=[],solves=[],rtts=[];

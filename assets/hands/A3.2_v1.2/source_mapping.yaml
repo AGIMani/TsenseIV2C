@@ -1,0 +1,803 @@
+source: https://github.com/AGIMani/hand-models.git
+revision: 1eb417063854bf183be48152e5374804fefa84ce
+path: models/A3.2/shell/A3.2_v1.2
+name_mapping:
+  left:
+    joints:
+      thumb_base_rotation_axis1_joint: left_hand_thumb_rota_block_joint
+      thumb_base_rotation_axis2_joint: left_hand_thumb_rotaback_joint2
+      thumb_mcp_flexion_extension_joint: left_hand_thumb_MCP_joint
+      thumb_ip_flexion_extension_joint: left_hand_thumb_PIP_joint
+      index_mcp_flexion_extension_joint: left_hand_index_MCP_joint
+      index_mcp_abduction_adduction_joint: left_hand_index_swing_joint
+      index_pip_flexion_extension_joint: left_hand_index_PIP_joint
+      index_dip_flexion_extension_joint: left_hand_index_DIP_joint
+      middle_mcp_flexion_extension_joint: left_hand_mid_MCP_joint
+      middle_mcp_abduction_adduction_joint: left_hand_mid_swing_joint
+      middle_pip_flexion_extension_joint: left_hand_mid_PIP_joint
+      middle_dip_flexion_extension_joint: left_hand_mid_DIP_joint
+      ring_mcp_flexion_extension_joint: left_hand_ring_MCP_joint
+      ring_mcp_abduction_adduction_joint: left_hand_ring_swing_joint
+      ring_pip_flexion_extension_joint: left_hand_ring_PIP_joint
+      ring_dip_flexion_extension_joint: left_hand_ring_DIP_joint
+      little_mcp_flexion_extension_joint: left_hand_pinky_MCP_joint
+      little_mcp_abduction_adduction_joint: left_hand_pinky_swing_joint
+      little_pip_flexion_extension_joint: left_hand_pinky_PIP_joint
+      little_dip_flexion_extension_joint: left_hand_pinky_DIP_joint
+    links:
+      palm_link: palm_link
+      thumb_base_axis1_carrier_link: left_hand_thumb_rota_block_link
+      thumb_metacarpal_link: left_hand_thumb_rotaback_link2
+      thumb_proximal_phalanx_link: left_hand_thumb_MCP_link
+      thumb_distal_phalanx_link: left_hand_thumb_PIP_link
+      index_mcp_flexion_carrier_link: left_hand_index_MCP_link
+      index_proximal_phalanx_link: left_hand_index_swing_link
+      index_middle_phalanx_link: left_hand_index_PIP_link
+      index_distal_phalanx_link: left_hand_index_DIP_link
+      middle_mcp_flexion_carrier_link: left_hand_mid_MCP_link
+      middle_proximal_phalanx_link: left_hand_mid_swing_link
+      middle_middle_phalanx_link: left_hand_mid_PIP_link
+      middle_distal_phalanx_link: left_hand_mid_DIP_link
+      ring_mcp_flexion_carrier_link: left_hand_ring_MCP_link
+      ring_proximal_phalanx_link: left_hand_ring_swing_link
+      ring_middle_phalanx_link: left_hand_ring_PIP_link
+      ring_distal_phalanx_link: left_hand_ring_DIP_link
+      little_mcp_flexion_carrier_link: left_hand_pinky_MCP_link
+      little_proximal_phalanx_link: left_hand_pinky_swing_link
+      little_middle_phalanx_link: left_hand_pinky_PIP_link
+      little_distal_phalanx_link: left_hand_pinky_DIP_link
+    source_joints:
+      thumb_base_rotation_axis1_joint:
+        parent:
+          link: palm_link
+        child:
+          link: thumb_base_axis1_carrier_link
+        origin:
+          xyz: 0.01098844097100939 -0.02269491196484163 0.0400609747450531
+          rpy: 0.220294688752237 0.3502512280472854 -2.009803049925482
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '0.0'
+          upper: '2.2689280275926285'
+          effort: '0.01'
+          velocity: '1.0'
+      thumb_base_rotation_axis2_joint:
+        parent:
+          link: thumb_base_axis1_carrier_link
+        child:
+          link: thumb_metacarpal_link
+        origin:
+          xyz: 0.023191275535892 0.00030420816075325 -0.012300064175523
+          rpy: -1.57079632679508 -1.50994792374994 -2.80722822917483
+        axis:
+          xyz: 0 0 -1
+        limit:
+          lower: '0.0'
+          upper: '1.7453292519943295'
+          effort: '0.01'
+          velocity: '1.0'
+      thumb_mcp_flexion_extension_joint:
+        parent:
+          link: thumb_metacarpal_link
+        child:
+          link: thumb_proximal_phalanx_link
+        origin:
+          xyz: 0.053954652049451 0.002388435612516 -0.008732247738541
+          rpy: 0.67020163408399 -0.82576896491221 -2.6555023737016
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00246913168567'
+          velocity: '1.0'
+      thumb_ip_flexion_extension_joint:
+        parent:
+          link: thumb_proximal_phalanx_link
+        child:
+          link: thumb_distal_phalanx_link
+        origin:
+          xyz: -0.0090202505832335 0.024796876404412 0.0079706142472493
+          rpy: 1.0234868508263e-14 4.2188474935756e-15 0.096585558568125
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00183752386679'
+          velocity: '1.0'
+      index_mcp_flexion_extension_joint:
+        parent:
+          link: palm_link
+        child:
+          link: index_mcp_flexion_carrier_link
+        origin:
+          xyz: 0.01359970409663217 -0.03156721555707812 0.09170723475338305
+          rpy: 1.450850993164427 0.4262583385237633 3.084615774699238
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00274737826878'
+          velocity: '1.0'
+      index_mcp_abduction_adduction_joint:
+        parent:
+          link: index_mcp_flexion_carrier_link
+        child:
+          link: index_proximal_phalanx_link
+        origin:
+          xyz: 0.018196447538263 0.019340354107076 -3.2139486641145e-06
+          rpy: 1.5707963267949 8.8817841970013e-16 2.0005586058916
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '-0.3490658503988659'
+          upper: '0.3490658503988659'
+          effort: '0.01'
+          velocity: '1.0'
+      index_pip_flexion_extension_joint:
+        parent:
+          link: index_proximal_phalanx_link
+        child:
+          link: index_middle_phalanx_link
+        origin:
+          xyz: 0.041999999999999 1.1102230246252e-16 -0.026999999999999
+          rpy: 1.5707963267949 -1.1967399807955 -3.1415926535898
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00246913168569'
+          velocity: '1.0'
+      index_dip_flexion_extension_joint:
+        parent:
+          link: index_middle_phalanx_link
+        child:
+          link: index_distal_phalanx_link
+        origin:
+          xyz: -0.0053114137217825 0.02584644819459 -1.044303532538e-15
+          rpy: 0 0 0.12903783821917
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00183752386677'
+          velocity: '1.0'
+      middle_mcp_flexion_extension_joint:
+        parent:
+          link: palm_link
+        child:
+          link: middle_mcp_flexion_carrier_link
+        origin:
+          xyz: 0.01359970409663147 -0.005586068686397944 0.09213800698434299
+          rpy: 1.570796326794885 0.4297622790966797 3.134449988610637
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00274737826878'
+          velocity: '1.0'
+      middle_mcp_abduction_adduction_joint:
+        parent:
+          link: middle_mcp_flexion_carrier_link
+        child:
+          link: middle_proximal_phalanx_link
+        origin:
+          xyz: 0.016651037339347 0.018632041099237 -3.2139486491181e-06
+          rpy: 1.5707963267949 2.2204460492503e-15 2.0005586058916
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '-0.3490658503988659'
+          upper: '0.3490658503988659'
+          effort: '0.01'
+          velocity: '1.0'
+      middle_pip_flexion_extension_joint:
+        parent:
+          link: middle_proximal_phalanx_link
+        child:
+          link: middle_middle_phalanx_link
+        origin:
+          xyz: 0.042 4.2758223177397e-16 -0.025299999999999
+          rpy: 1.5707963267949 -1.1967399807956 -3.1415926535898
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00246913168567'
+          velocity: '1.0'
+      middle_dip_flexion_extension_joint:
+        parent:
+          link: middle_middle_phalanx_link
+        child:
+          link: middle_distal_phalanx_link
+        origin:
+          xyz: -0.0053114137218684 0.02584644819458 -1.0822099509936e-15
+          rpy: -7.3552275381417e-16 1.1102230246252e-15 0.12903783821913
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00183752386679'
+          velocity: '1.0'
+      ring_mcp_flexion_extension_joint:
+        parent:
+          link: palm_link
+        child:
+          link: ring_mcp_flexion_carrier_link
+        origin:
+          xyz: 0.01359970409663117 0.01848844875953193 0.08499350313007609
+          rpy: 1.666766012560973 0.428640989261067 -3.108772647613317
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00274737826878'
+          velocity: '1.0'
+      ring_mcp_abduction_adduction_joint:
+        parent:
+          link: ring_mcp_flexion_carrier_link
+        child:
+          link: ring_proximal_phalanx_link
+        origin:
+          xyz: 0.018196447538264 0.019340354107076 -3.213948663993e-06
+          rpy: 1.5707963267949 1.1546319456102e-14 2.0005586058916
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '-0.3490658503988659'
+          upper: '0.3490658503988659'
+          effort: '0.01'
+          velocity: '1.0'
+      ring_pip_flexion_extension_joint:
+        parent:
+          link: ring_proximal_phalanx_link
+        child:
+          link: ring_middle_phalanx_link
+        origin:
+          xyz: 0.041999999999999 -1.1449174941447e-16 -0.026999999999999
+          rpy: 1.5707963267949 -1.1967399807955 -3.1415926535898
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00246913168567'
+          velocity: '1.0'
+      ring_dip_flexion_extension_joint:
+        parent:
+          link: ring_middle_phalanx_link
+        child:
+          link: ring_distal_phalanx_link
+        origin:
+          xyz: -0.0053114137218725 0.02584644819458 -4.8919202022546e-16
+          rpy: 0 0 0.12903783821922
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00183752386681'
+          velocity: '1.0'
+      little_mcp_flexion_extension_joint:
+        parent:
+          link: palm_link
+        child:
+          link: little_mcp_flexion_carrier_link
+        origin:
+          xyz: 0.0135997040966305 0.0404423661926432 0.08032669606405059
+          rpy: 1.704355943328067 0.4272508287553929 -3.093171195658643
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00274737826878'
+          velocity: '1.0'
+      little_mcp_abduction_adduction_joint:
+        parent:
+          link: little_mcp_flexion_carrier_link
+        child:
+          link: little_proximal_phalanx_link
+        origin:
+          xyz: 0.01915096560230706 0.01977784155309375 -3.21394864965287e-06
+          rpy: 1.5707963267949 -2.8865798640254e-15 2.0005586058916
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '-0.3490658503988659'
+          upper: '0.3490658503988659'
+          effort: '0.01'
+          velocity: '1.0'
+      little_pip_flexion_extension_joint:
+        parent:
+          link: little_proximal_phalanx_link
+        child:
+          link: little_middle_phalanx_link
+        origin:
+          xyz: 0.041999999999999 -2.9205804441546e-14 -0.028049999999999
+          rpy: 1.5707963267949 -1.3258211702687 -3.1415926535898
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00246913168567'
+          velocity: '1.0'
+      little_dip_flexion_extension_joint:
+        parent:
+          link: little_middle_phalanx_link
+        child:
+          link: little_distal_phalanx_link
+        origin:
+          xyz: -0.0019401927236785 0.026315122120086 0.00020675515823971
+          rpy: 1.8365029549189e-16 0 -0.00012198116398564
+        axis:
+          xyz: 0 0 1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00183752386679'
+          velocity: '1.0'
+    source_urdf_sha256: 4e67112ba96ad6211caa06f4a5cf35b32fe3d7770b85bc5ac8047f7c6ec728ae
+    source_yaml_sha256: 1dcc09c7c906b92ad2f0d0034ee423f528676339056c51abbe971b2abf7ec481
+  right:
+    joints:
+      thumb_base_rotation_axis1_joint: right_hand_thumb_rota_block_joint
+      thumb_base_rotation_axis2_joint: right_hand_thumb_rotaback_joint2
+      thumb_mcp_flexion_extension_joint: right_hand_thumb_MCP_joint
+      thumb_ip_flexion_extension_joint: right_hand_thumb_PIP_joint
+      index_mcp_flexion_extension_joint: right_hand_index_MCP_joint
+      index_mcp_abduction_adduction_joint: right_hand_index_swing_joint
+      index_pip_flexion_extension_joint: right_hand_index_PIP_joint
+      index_dip_flexion_extension_joint: right_hand_index_DIP_joint
+      middle_mcp_flexion_extension_joint: right_hand_mid_MCP_joint
+      middle_mcp_abduction_adduction_joint: right_hand_mid_swing_joint
+      middle_pip_flexion_extension_joint: right_hand_mid_PIP_joint
+      middle_dip_flexion_extension_joint: right_hand_mid_DIP_joint
+      ring_mcp_flexion_extension_joint: right_hand_ring_MCP_joint
+      ring_mcp_abduction_adduction_joint: right_hand_ring_swing_joint
+      ring_pip_flexion_extension_joint: right_hand_ring_PIP_joint
+      ring_dip_flexion_extension_joint: right_hand_ring_DIP_joint
+      little_mcp_flexion_extension_joint: right_hand_pinky_MCP_joint
+      little_mcp_abduction_adduction_joint: right_hand_pinky_swing_joint
+      little_pip_flexion_extension_joint: right_hand_pinky_PIP_joint
+      little_dip_flexion_extension_joint: right_hand_pinky_DIP_joint
+    links:
+      palm_link: palm_link
+      thumb_base_axis1_carrier_link: right_hand_thumb_rota_block_link
+      thumb_metacarpal_link: right_hand_thumb_rotaback_link2
+      thumb_proximal_phalanx_link: right_hand_thumb_MCP_link
+      thumb_distal_phalanx_link: right_hand_thumb_PIP_link
+      index_mcp_flexion_carrier_link: right_hand_index_MCP_link
+      index_proximal_phalanx_link: right_hand_index_swing_link
+      index_middle_phalanx_link: right_hand_index_PIP_link
+      index_distal_phalanx_link: right_hand_index_DIP_link
+      middle_mcp_flexion_carrier_link: right_hand_mid_MCP_link
+      middle_proximal_phalanx_link: right_hand_mid_swing_link
+      middle_middle_phalanx_link: right_hand_mid_PIP_link
+      middle_distal_phalanx_link: right_hand_mid_DIP_link
+      ring_mcp_flexion_carrier_link: right_hand_ring_MCP_link
+      ring_proximal_phalanx_link: right_hand_ring_swing_link
+      ring_middle_phalanx_link: right_hand_ring_PIP_link
+      ring_distal_phalanx_link: right_hand_ring_DIP_link
+      little_mcp_flexion_carrier_link: right_hand_pinky_MCP_link
+      little_proximal_phalanx_link: right_hand_pinky_swing_link
+      little_middle_phalanx_link: right_hand_pinky_PIP_link
+      little_distal_phalanx_link: right_hand_pinky_DIP_link
+    source_joints:
+      thumb_base_rotation_axis1_joint:
+        parent:
+          link: palm_link
+        child:
+          link: thumb_base_axis1_carrier_link
+        origin:
+          xyz: 0.01098844097100939 0.02269491196484163 0.0400609747450531
+          rpy: -0.220294688752237 0.3502512280472854 2.009803049925482
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '0.0'
+          upper: '2.2689280275926285'
+          effort: '0.01'
+          velocity: '1.0'
+      thumb_base_rotation_axis2_joint:
+        parent:
+          link: thumb_base_axis1_carrier_link
+        child:
+          link: thumb_metacarpal_link
+        origin:
+          xyz: 0.023191275535892 -0.00030420816075325 -0.012300064175523
+          rpy: 1.57079632679508 -1.50994792374994 2.80722822917483
+        axis:
+          xyz: -0 0 1
+        limit:
+          lower: '0.0'
+          upper: '1.7453292519943295'
+          effort: '0.01'
+          velocity: '1.0'
+      thumb_mcp_flexion_extension_joint:
+        parent:
+          link: thumb_metacarpal_link
+        child:
+          link: thumb_proximal_phalanx_link
+        origin:
+          xyz: 0.053954652049451 -0.002388435612516 -0.008732247738541
+          rpy: -0.67020163408399 -0.82576896491221 2.6555023737016
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00246913168567'
+          velocity: '1.0'
+      thumb_ip_flexion_extension_joint:
+        parent:
+          link: thumb_proximal_phalanx_link
+        child:
+          link: thumb_distal_phalanx_link
+        origin:
+          xyz: -0.0090202505832335 -0.024796876404412 0.0079706142472493
+          rpy: -1.0234868508263e-14 4.2188474935756e-15 -0.096585558568125
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00183752386679'
+          velocity: '1.0'
+      index_mcp_flexion_extension_joint:
+        parent:
+          link: palm_link
+        child:
+          link: index_mcp_flexion_carrier_link
+        origin:
+          xyz: 0.01359970409663217 0.03156721555707812 0.09170723475338305
+          rpy: -1.450850993164427 0.4262583385237633 -3.084615774699238
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00274737826878'
+          velocity: '1.0'
+      index_mcp_abduction_adduction_joint:
+        parent:
+          link: index_mcp_flexion_carrier_link
+        child:
+          link: index_proximal_phalanx_link
+        origin:
+          xyz: 0.018196447538263 -0.019340354107076 -3.2139486641145e-06
+          rpy: -1.5707963267949 8.8817841970013e-16 -2.0005586058916
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '-0.3490658503988659'
+          upper: '0.3490658503988659'
+          effort: '0.01'
+          velocity: '1.0'
+      index_pip_flexion_extension_joint:
+        parent:
+          link: index_proximal_phalanx_link
+        child:
+          link: index_middle_phalanx_link
+        origin:
+          xyz: 0.041999999999999 -1.1102230246252e-16 -0.026999999999999
+          rpy: -1.5707963267949 -1.1967399807955 3.1415926535898
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00246913168569'
+          velocity: '1.0'
+      index_dip_flexion_extension_joint:
+        parent:
+          link: index_middle_phalanx_link
+        child:
+          link: index_distal_phalanx_link
+        origin:
+          xyz: -0.0053114137217825 -0.02584644819459 -1.044303532538e-15
+          rpy: -0 0 -0.12903783821917
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00183752386677'
+          velocity: '1.0'
+      middle_mcp_flexion_extension_joint:
+        parent:
+          link: palm_link
+        child:
+          link: middle_mcp_flexion_carrier_link
+        origin:
+          xyz: 0.01359970409663147 0.005586068686397944 0.09213800698434299
+          rpy: -1.570796326794885 0.4297622790966797 -3.134449988610637
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00274737826878'
+          velocity: '1.0'
+      middle_mcp_abduction_adduction_joint:
+        parent:
+          link: middle_mcp_flexion_carrier_link
+        child:
+          link: middle_proximal_phalanx_link
+        origin:
+          xyz: 0.016651037339347 -0.018632041099237 -3.2139486491181e-06
+          rpy: -1.5707963267949 2.2204460492503e-15 -2.0005586058916
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '-0.3490658503988659'
+          upper: '0.3490658503988659'
+          effort: '0.01'
+          velocity: '1.0'
+      middle_pip_flexion_extension_joint:
+        parent:
+          link: middle_proximal_phalanx_link
+        child:
+          link: middle_middle_phalanx_link
+        origin:
+          xyz: 0.042 -4.2758223177397e-16 -0.025299999999999
+          rpy: -1.5707963267949 -1.1967399807956 3.1415926535898
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00246913168567'
+          velocity: '1.0'
+      middle_dip_flexion_extension_joint:
+        parent:
+          link: middle_middle_phalanx_link
+        child:
+          link: middle_distal_phalanx_link
+        origin:
+          xyz: -0.0053114137218684 -0.02584644819458 -1.0822099509936e-15
+          rpy: 7.3552275381417e-16 1.1102230246252e-15 -0.12903783821913
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00183752386679'
+          velocity: '1.0'
+      ring_mcp_flexion_extension_joint:
+        parent:
+          link: palm_link
+        child:
+          link: ring_mcp_flexion_carrier_link
+        origin:
+          xyz: 0.01359970409663117 -0.01848844875953193 0.08499350313007609
+          rpy: -1.666766012560973 0.428640989261067 3.108772647613317
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00274737826878'
+          velocity: '1.0'
+      ring_mcp_abduction_adduction_joint:
+        parent:
+          link: ring_mcp_flexion_carrier_link
+        child:
+          link: ring_proximal_phalanx_link
+        origin:
+          xyz: 0.018196447538264 -0.019340354107076 -3.213948663993e-06
+          rpy: -1.5707963267949 1.1546319456102e-14 -2.0005586058916
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '-0.3490658503988659'
+          upper: '0.3490658503988659'
+          effort: '0.01'
+          velocity: '1.0'
+      ring_pip_flexion_extension_joint:
+        parent:
+          link: ring_proximal_phalanx_link
+        child:
+          link: ring_middle_phalanx_link
+        origin:
+          xyz: 0.041999999999999 1.1449174941447e-16 -0.026999999999999
+          rpy: -1.5707963267949 -1.1967399807955 3.1415926535898
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00246913168567'
+          velocity: '1.0'
+      ring_dip_flexion_extension_joint:
+        parent:
+          link: ring_middle_phalanx_link
+        child:
+          link: ring_distal_phalanx_link
+        origin:
+          xyz: -0.0053114137218725 -0.02584644819458 -4.8919202022546e-16
+          rpy: -0 0 -0.12903783821922
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00183752386681'
+          velocity: '1.0'
+      little_mcp_flexion_extension_joint:
+        parent:
+          link: palm_link
+        child:
+          link: little_mcp_flexion_carrier_link
+        origin:
+          xyz: 0.0135997040966305 -0.0404423661926432 0.08032669606405059
+          rpy: -1.704355943328067 0.4272508287553929 3.093171195658643
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00274737826878'
+          velocity: '1.0'
+      little_mcp_abduction_adduction_joint:
+        parent:
+          link: little_mcp_flexion_carrier_link
+        child:
+          link: little_proximal_phalanx_link
+        origin:
+          xyz: 0.01915096560230706 -0.01977784155309375 -3.21394864965287e-06
+          rpy: -1.5707963267949 -2.8865798640254e-15 -2.0005586058916
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '-0.3490658503988659'
+          upper: '0.3490658503988659'
+          effort: '0.01'
+          velocity: '1.0'
+      little_pip_flexion_extension_joint:
+        parent:
+          link: little_proximal_phalanx_link
+        child:
+          link: little_middle_phalanx_link
+        origin:
+          xyz: 0.041999999999999 2.9205804441546e-14 -0.028049999999999
+          rpy: -1.5707963267949 -1.3258211702687 3.1415926535898
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00246913168567'
+          velocity: '1.0'
+      little_dip_flexion_extension_joint:
+        parent:
+          link: little_middle_phalanx_link
+        child:
+          link: little_distal_phalanx_link
+        origin:
+          xyz: -0.0019401927236785 -0.026315122120086 0.00020675515823971
+          rpy: -1.8365029549189e-16 0 0.00012198116398564
+        axis:
+          xyz: -0 0 -1
+        limit:
+          lower: '0'
+          upper: '1.5707963267949'
+          effort: '0.00183752386679'
+          velocity: '1.0'
+    source_urdf_sha256: f9f95a7fbfebe879113e0f9705628cd5748e2ddb755a1fd8aa2007a164627e72
+    source_yaml_sha256: fe9c80330513fcf1cc9348d6dc54c84c380e5373878315d8fb4fbed89f21fdca
+installed_sha256:
+  meshes/left/collision/convex/surface_index_distal_phalanx_1.stl: e2f0ea0d3cb1a1ed9e988c39f41a1fd0a7b68f82afc72c1b373e1e12dd37926c
+  meshes/left/collision/convex/surface_index_mcp_flexion_carrier_1.stl: 60b4ee9a63517c0470d855ab656f3daebe08947e724f3c441a8add8c0995b5eb
+  meshes/left/collision/convex/surface_index_middle_phalanx_1.stl: 53cd9181a9060f1ab59a9816a203e9e22e4e5c08893577f7a156592985eeb120
+  meshes/left/collision/convex/surface_index_proximal_phalanx_1.stl: ef1a930520062e0af0562d75f81c37295923ed56c2f76543bc2aa4fea9112b99
+  meshes/left/collision/convex/surface_little_distal_phalanx_1.stl: 15355a684827c0faaff11c7bdeca1a43ca322bfc0dca2e57a6eade0aba7e011e
+  meshes/left/collision/convex/surface_little_mcp_flexion_carrier_1.stl: 7d4c4717c429bd748e49edb70263c8a1dbbf3f3cd2de79a216f51dd729822ba2
+  meshes/left/collision/convex/surface_little_middle_phalanx_1.stl: 6a972762e3ca21924c77620babfb8dbba5965ff7fcd19bd7e72f31d827a40dd6
+  meshes/left/collision/convex/surface_little_proximal_phalanx_1.stl: f6f73c6f2a593627d34dfe8e9aedfbd4790ca110bb17a4c914539260018d4085
+  meshes/left/collision/convex/surface_middle_distal_phalanx_1.stl: c40af9a94ab21990774cd0ed6eab5e7ad300c5b6ad3d1981d215e565326d33c2
+  meshes/left/collision/convex/surface_middle_mcp_flexion_carrier_1.stl: 07918b10d97697b925bd610ac4d7188f4fd914b3c316f3aa55c33dcef2e5099d
+  meshes/left/collision/convex/surface_middle_middle_phalanx_1.stl: d1db67298f31eb37c26260d44ca15b52753259e70803e759d41af64cf18e4dcd
+  meshes/left/collision/convex/surface_middle_proximal_phalanx_1.stl: 56658eacf5abec27c7f0e5a8bfa312548f0f944f356bdde697957b7285eb2786
+  meshes/left/collision/convex/surface_palm_1.stl: 29c738034f458cf8d98ee80b7b9116af896828314fe94fd58e0e7693a7f752f7
+  meshes/left/collision/convex/surface_palm_2.stl: b6aa7c1ed3c9da4eafa7e073aac332037f4b5575f5b6f4699c76d44bbc54f5c4
+  meshes/left/collision/convex/surface_palm_3.stl: dd92221152c7e7b76448e475eecd6f609b0caa9822257ec09e9d111631255c79
+  meshes/left/collision/convex/surface_palm_4.stl: 1e08dbba90167d65fbba2c766781efd2bbbc2e870aa913e06d4b43d5aa1dcf6e
+  meshes/left/collision/convex/surface_ring_distal_phalanx_1.stl: 76deb01dfe8b564e1b69ea7a87d7b1b371e0bd35a212272e526becaa164b6898
+  meshes/left/collision/convex/surface_ring_mcp_flexion_carrier_1.stl: 941045b4248da189dc5645b0f85d99a6f695d44e500f0d125206d4112d3edbde
+  meshes/left/collision/convex/surface_ring_middle_phalanx_1.stl: 5ec1d7abd29ca169ff094f5b625be844a4f4337f144ef635412615df5645583c
+  meshes/left/collision/convex/surface_ring_proximal_phalanx_1.stl: 34f29e2b5071144fd0f8c6a2b34eb0093b5e6a8cd50b9b4244976983ffbcadf0
+  meshes/left/collision/convex/surface_thumb_base_axis1_carrier_1.stl: 23833f987af9303b2a8f254d2a20fa5d9e3824091bebc227a5a3e42eca9f6fd0
+  meshes/left/collision/convex/surface_thumb_distal_phalanx_1.stl: 9c911494bd9fc9ec95ab92ef41116b0512cac24d8d78d756b4765cdcf4ef34dd
+  meshes/left/collision/convex/surface_thumb_metacarpal_1.stl: bafad8882ce94888b3f2186755966afdc9d2af952bbdf0365042a60fbeb74689
+  meshes/left/collision/convex/surface_thumb_proximal_phalanx_1.stl: ce2b11f39aa8de04617f1b40ebd12eabe054feecb849cc5103df4dfb25233b9e
+  meshes/left/visual/finger_knuckle_cover_surface.stl: e5681cbc26e29339eda104de3b718d204661c3a7076c92da36df904ba6ac845e
+  meshes/left/visual/fingertip_cover_surface.stl: c0adf5f17c447fdfa4839af7ada99fa1a055eac24c334bb5ca17de9eeca693eb
+  meshes/left/visual/fingertip_pad_surface.stl: 9852a8958abeddc168e9c8f2282966757a5e0b056e38883d3524945ec5361806
+  meshes/left/visual/index_mcp_flexion_carrier_rotary_fixed_skin.stl: 75335c2abb10bcf99dfb850c6be473c819a6c20b3e3d50ae61d5aad37ab88a41
+  meshes/left/visual/index_mcp_flexion_carrier_support_skin.stl: 0e6be4dc117e0165fdcdff4323ac473ced3d03013d229f19cc9f5d6cb34048da
+  meshes/left/visual/index_proximal_phalanx_rotary_output_skin.stl: 02da79bbbb2941ed1b313729dec31c0c5e76ccdcd8c78f8f478e3560f830e987
+  meshes/left/visual/index_proximal_phalanx_stator_case_skin.stl: e3d9aed8c9c273f8eeab4dd5ba1f3e6b4f5f7dfd48183f68319f2b0f94129094
+  meshes/left/visual/index_proximal_phalanx_support_skin.stl: 2c394dbf2352de6aa2a9a58571ee2efc0b0b3d6b17d77c1ff546afed76968078
+  meshes/left/visual/interphalangeal_cover_surface.stl: a22cbdeec82052d71ef3e927dee98f1aa176f0c5668621baad701340f588d95d
+  meshes/left/visual/palm_back_cover_surface.stl: 200f6c78cb9b332a4e95772f2e8eadb4a32ebffa63a63d2c620545f90d218812
+  meshes/left/visual/palm_front_cover_surface.stl: fc9de5cddeff9972da5170a011290576653f1cc0fa728ba1b175f8321e89bd1d
+  meshes/left/visual/palm_pad_surface.stl: effe84349afc192a21fe621e2682c7bc6a43c52c4840000bbdc023d31bd93d4a
+  meshes/left/visual/palm_rotary_fixed_skin.stl: b795037af4d3860389edbaa33035290565d728f9ccb1aa858ef7270eaf160c74
+  meshes/left/visual/palm_support_skin.stl: 6d4d48c485e0df90601220c543ef808122eea9857f32ebf415ca1ce777aff576
+  meshes/left/visual/proximal_finger_cover_surface.stl: d70799756ac4cfb05395f5ca0e405b3b15af39250cd46de45951f0d8d0a39c3e
+  meshes/left/visual/proximal_finger_pad_surface.stl: 4737609a7ce99306fba27d7df8499003ea43c89c795776d3eabd0b4c4818a493
+  meshes/left/visual/thumb_base_proximal_carrier_rotary_output_skin.stl: 37c2313893bf016131a92313212af374576c694823fa6a91217a60c10a443adc
+  meshes/left/visual/thumb_base_proximal_carrier_support_skin.stl: 83f3c116b3056bd65c41e95b0f045f68d62abb1856c5ba22adc1ef70a2460599
+  meshes/left/visual/thumb_distal_phalanx_support_skin.stl: 6200894aaf701f16e4e5ed34f81455141088ab258013a9c8398e33fadc7c9adc
+  meshes/left/visual/thumb_distal_phalanx_tip_sensor_pad_skin.stl: ffa615710b1d1394247c1a6a5d36d8a616cf77fa7f629bd463a4d67164dc43b2
+  meshes/left/visual/thumb_interphalangeal_pad_surface.stl: 7fbd41f0cb7e92b99e05c361db28cfe1b055d73147c17a338b63d1bf4590bf95
+  meshes/left/visual/thumb_knuckle_cover_surface.stl: fc3039fa847390023a3310331efa4d7d8c66f778d544527b85aafb4f0a8db5b8
+  meshes/left/visual/thumb_knuckle_pad_surface.stl: 6935f697af6ae70bb6cc209ac08f9ed2187894a0a808442f19090dbd0658ca27
+  meshes/left/visual/thumb_metacarpal_stator_case_skin.stl: 20d56806abcaa30d25cf1b7b6aa48f37553781d0a9b3d002398af50267e4081e
+  meshes/left/visual/thumb_metacarpal_support_skin.stl: 93faecacfe64d01dfce1b0e3dcf4380bf46a9ec2d32805ebb9e6f545928fd90b
+  meshes/left/visual/thumb_proximal_phalanx_stator_case_skin.stl: 976714a25a8798214b5bc6ace6e7ac0096d31c323b95ee407e5c0333760be424
+  meshes/right/collision/convex/surface_index_distal_phalanx_1.stl: d718065ac9a264b90e1fdf5040c0f7bc39318e2947f04c6cf487394333beac0d
+  meshes/right/collision/convex/surface_index_mcp_flexion_carrier_1.stl: 9ec2266523b04b420bf84c812e05b81e51a6a70602370556d50a1d9cc057bd8d
+  meshes/right/collision/convex/surface_index_middle_phalanx_1.stl: 617c9e0346da847617e755a52be8bf8aafae1c6c63acbb954f296eac569e94a2
+  meshes/right/collision/convex/surface_index_proximal_phalanx_1.stl: f59c0aee934cba5d587028a1b378f6609cfb6a0793f7258e703168f271c87509
+  meshes/right/collision/convex/surface_little_distal_phalanx_1.stl: a97e09ff560aee73fe798105753df080d290db409950f4870ce35cec1e294d3c
+  meshes/right/collision/convex/surface_little_mcp_flexion_carrier_1.stl: a039e619371f6590e0fd759a2db816edffd92de4395e1d2860a26b5e8b5e8656
+  meshes/right/collision/convex/surface_little_middle_phalanx_1.stl: c2939448d30a033dca1beecc0848785dcc9b8ac6125981d69938926b8a74d138
+  meshes/right/collision/convex/surface_little_proximal_phalanx_1.stl: e4eb00e09950e255dd4bf1d12d4f80a70a88244b6892a54c87a629d74b55acb0
+  meshes/right/collision/convex/surface_middle_distal_phalanx_1.stl: 0f90ed5c4af7a072e4ebb46272a724698a39f1f5bb4070319636c43134953b71
+  meshes/right/collision/convex/surface_middle_mcp_flexion_carrier_1.stl: a05d77279f4e16b73f9026d370889125bf06a53ead7f4c04c882e57ef0dab81f
+  meshes/right/collision/convex/surface_middle_middle_phalanx_1.stl: 491bf67ea6b85e37fabc20aff34b077ef791a5d0b7b5b8bffcb7df5a53b6076f
+  meshes/right/collision/convex/surface_middle_proximal_phalanx_1.stl: 7003d5bb9769497bab30a19017bc0422e0dca39a655a274ab1ec897388c6be96
+  meshes/right/collision/convex/surface_palm_1.stl: a7cc6457392f4b240b9569dbc784d236ba8c0254727cb5dd413eae5fdb876aac
+  meshes/right/collision/convex/surface_palm_2.stl: 51930af49228c74c629a4e71e0cd3b98cd27a4495cc7b9364a37782369118216
+  meshes/right/collision/convex/surface_palm_3.stl: 18711ddd194d7a9a5520f2ec9eed73022bc20159372043acf5884d7823f2bbd5
+  meshes/right/collision/convex/surface_palm_4.stl: af3dc54dfc70558ec15e21ada9164badb5a6c6a76a9f7e77e6f2b93c5d6d4fbb
+  meshes/right/collision/convex/surface_ring_distal_phalanx_1.stl: e9d87909e59a766e5afc396a02b43160371d6d73cbd3140c8a2825421b1ca208
+  meshes/right/collision/convex/surface_ring_mcp_flexion_carrier_1.stl: 97c7a343df93cca341039ed1eea43a7a2e6d24c745094ef0730777dfc75da031
+  meshes/right/collision/convex/surface_ring_middle_phalanx_1.stl: 8e554559526902bf72663f43f7cc1c84d3faf7b215d5c8b72aa93993777e83d5
+  meshes/right/collision/convex/surface_ring_proximal_phalanx_1.stl: 02dfd46afc8adb19b541f177050a79b62a7672093141811ced2af76f78736259
+  meshes/right/collision/convex/surface_thumb_base_axis1_carrier_1.stl: de9a57d20860968b61fd24c30686002bcb2c6541dc146bf95cd88dbca9e348ce
+  meshes/right/collision/convex/surface_thumb_distal_phalanx_1.stl: d949cd0ae52fab54f647a6e702ed1ad49e620731c87d03657ae644512874cbbb
+  meshes/right/collision/convex/surface_thumb_metacarpal_1.stl: abce76816eccccbc890eb6bd75bd77d91a0b8aeae25ecb38448e837efc1cb354
+  meshes/right/collision/convex/surface_thumb_proximal_phalanx_1.stl: 768d701c5c364aa60c1218a6efe519c4a7f261fc12aa1add43a5296c1ac9b3b6
+  meshes/right/visual/finger_knuckle_cover_surface.stl: 05baab35820971239e9253e5a9c62798debffe0f76f20f470f48e4950388a684
+  meshes/right/visual/fingertip_cover_surface.stl: ddfc4d6877d224cdf24cf84d11ac2b1536fabfce9ba7a01133f499fab9b20034
+  meshes/right/visual/fingertip_pad_surface.stl: 97cda37ba62bc29cf2a50719557a0c1e57ef184dfb7cc29d2aace85941299690
+  meshes/right/visual/index_mcp_flexion_carrier_rotary_fixed_skin.stl: 90c0956ac67035829c3b67024c63665f8c1453f897d7b45d40cf6279818f4a5b
+  meshes/right/visual/index_mcp_flexion_carrier_support_skin.stl: 2ff095fc3ecb9e84c1c695ea23f5ed91dba464203d53677e4e106dd1aaf96f5b
+  meshes/right/visual/index_proximal_phalanx_rotary_output_skin.stl: 069bcec3c0ffd9492dee56891c55fc4ae0a5b117acbcf360272f009b2fa1743e
+  meshes/right/visual/index_proximal_phalanx_stator_case_skin.stl: 6a1f9bda745a219aefc5cf67efee1c86e871f0071d5cd6a281c5ed1467fd56e9
+  meshes/right/visual/index_proximal_phalanx_support_skin.stl: 67b8fb9104cdcab6873d3f46dda4e3c7d12f78ba7af3cfd806c86ede5697069d
+  meshes/right/visual/interphalangeal_cover_surface.stl: 105806e61fef3996b4584f0fccb82c02b25be5d662b20e185b7c1bde60e43e6a
+  meshes/right/visual/palm_back_cover_surface.stl: a9e00ff1ca18734a7122042675fde9b626c304c78a8eb5ed660021ca50a32757
+  meshes/right/visual/palm_front_cover_surface.stl: e620650871245292315221759f01ab239871c434b561f20fffedd10714cf689a
+  meshes/right/visual/palm_pad_surface.stl: fe9f572e588116ba51fbffef42efbe6c709913a002345911ec81b38c50855609
+  meshes/right/visual/palm_rotary_fixed_skin.stl: 67f7886ee442d47da786b797dfb68f082750e28a47692a6e6a0616b82f5b2fe1
+  meshes/right/visual/palm_support_skin.stl: 4dcfc2fcb4e020f73a44eccc6aeffba5d1e1d8776711125e68011b444e96017f
+  meshes/right/visual/proximal_finger_cover_surface.stl: 7eb30ae24c7764d77e06981020834dd59026a8124149ab279479d97ab60c9417
+  meshes/right/visual/proximal_finger_pad_surface.stl: a4afe522c9a91972bc4163155609c4b5d1fce6f0c9408fbc82866e3c795f3952
+  meshes/right/visual/thumb_base_proximal_carrier_rotary_output_skin.stl: dbb7573edd6a9ffb476e3bf9827ef320abd944e297881c05f4368dec4ac67e7a
+  meshes/right/visual/thumb_base_proximal_carrier_support_skin.stl: 724cb1940ccdc0a70d67e6960519fdc377a17dffd985cff504a82dea0f8cf0e7
+  meshes/right/visual/thumb_distal_phalanx_support_skin.stl: 94ba5f320bdd7cb8abcf52516c3240928d7dacad2095a6555cfcb3aac8ed5a4f
+  meshes/right/visual/thumb_distal_phalanx_tip_sensor_pad_skin.stl: 08bc3ad6009ade2d612150ed9d95e4ce0d79d81d25f47b1bbe7813a4ce72d951
+  meshes/right/visual/thumb_interphalangeal_pad_surface.stl: 39c54d2ccaa5553ccb793e265dadb5ecfbca36baffb56bd22c43255d5f56198a
+  meshes/right/visual/thumb_knuckle_cover_surface.stl: 3b691a54f1bea74d90bf9726b87db609d9b67f27eb0c5a6099a315ac4185f645
+  meshes/right/visual/thumb_knuckle_pad_surface.stl: 78c53a28f40ec9f21b5ed973b81b6cd403c8ed52244021015f8c1dab3d6543fb
+  meshes/right/visual/thumb_metacarpal_stator_case_skin.stl: 7611ef2d26bc0e8171b3064d9268450833a14e633a99b84763cee8967eec8d63
+  meshes/right/visual/thumb_metacarpal_support_skin.stl: fb6f96198e0e47bfac48d692d835ba95ce475efc0b22286428ab40f11ccc1dd8
+  meshes/right/visual/thumb_proximal_phalanx_stator_case_skin.stl: 97e072f75a0878afcb3c22acc65ca8d94d913c356f43c0cae71d2692e925d410
+  mjcf/left.xml: 5276838bc2d42d622f5dd3233ac3307a8f728f805e51c3b4231ae7957a3056a9
+  mjcf/right.xml: aae4beede5aed39b6b5ff53f2be711effb7232dade378b2636c6ae56c2aba6ad
+  urdf/left.urdf: 172239e675dc0a9d1a01e516baafacc354e72be8dc10b3245b6c0ff4b4491842
+  urdf/right.urdf: 77ed9015d3b900f208fe47553b01f7f257a38e58bacd5d27cee01aae329cde7f

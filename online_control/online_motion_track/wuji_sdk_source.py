@@ -16,6 +16,8 @@ class SkeletonStore:
         self.clock = clock
         self.lock = threading.Lock()
         self.frames = {}
+        self.sides = set()
+        self.process_pid = None
         self.last_sequences = {}
         self.state, self.error = "waiting", None
         self.generation = 0
@@ -33,6 +35,7 @@ class SkeletonStore:
             if invalidate:
                 self.generation += 1
                 self.last_sequences.clear()
+                self.sides.clear()
             self.frames.clear()
             self.source_epoch += 1
             self.state, self.error = state, error
@@ -70,6 +73,7 @@ class SkeletonStore:
             if previous and (previous[0]['stream_id'] != stream_id or
                              (self.clock()-previous[1])*1000 >= STALE_AFTER_MS):
                 self.source_epoch += 1
+            self.sides.add(side)
             self.frames[side] = (raw, self.clock())
             self.state, self.error = "receiving", None
         self.changed()
@@ -91,7 +95,8 @@ class SkeletonStore:
                     "side": side, "age_ms": age, "frame": deepcopy(item[0]) if item else None,
                     "connected": item is not None and age < STALE_AFTER_MS,
                     "transport": {"mode": "sdk", "request_ms": 0., "cache_ms": age,
-                                  "generation": self.generation,
+                                  "generation": self.generation, "capture_pid": self.process_pid,
+                                  "device_connected": side in self.sides, "sides": sorted(self.sides),
                                   "source_epoch": self.source_epoch,
                                   "errors": self.errors, "last_error": self.error}}
 
@@ -151,7 +156,7 @@ def acquire(store, stopped, address=None, serial=None, *, sdk_loader=None,
                     break
                 locators = [{"sn": d.sn} for d in devices if d.device_type == sdk.DeviceType.WujiGlove]
             if not locators:
-                raise RuntimeError("未发现 Wuji 手套，请检查电源、以太网和 WSL 网络，或指定 --wuji-address")
+                raise RuntimeError("未发现 Wuji 手套，请检查电源和以太网，或指定 --wuji-address")
             for locator in locators:
                 if stopped.is_set():
                     break
@@ -170,6 +175,11 @@ def acquire(store, stopped, address=None, serial=None, *, sdk_loader=None,
                 if side is None or side in sides:
                     raise ValueError("手套手别无效或同侧有多台设备，请指定 --wuji-serial / --wuji-address")
                 sides.append(side)
+                with store.lock:
+                    store.sides.add(side)
+                    if not store.frames:
+                        store.state = "subscribing"
+                store.changed()
 
                 def callback(frame, side=side, sn=actual_serial, stream=uuid4().hex, generation=generation):
                     if stopped.is_set():

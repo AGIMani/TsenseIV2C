@@ -28,7 +28,7 @@ def rows(path):
     return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines()]
 
 
-@pytest.mark.parametrize("model_id", ["TsenseI_v3_2_withid"])
+@pytest.mark.parametrize("model_id", ["A3.2_v1.2"])
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_webxr_metric_geometry_and_recording_across_profiles(model_id, side, tmp_path):
     session = WebSession(side, True, tmp_path, model_id=model_id, input_source="webxr")

@@ -1,4 +1,4 @@
-"""A3.2 with ID web UI: browser detection, retargeting and native SDK control.
+"""A3.2 v1.2 web UI: browser detection, retargeting and native SDK control.
 
 python online_control/online_motion_track/main.py --port 8766
 Install browser dependencies once: npm ci --prefix online_control/online_motion_track
@@ -32,7 +32,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "src/tracking"), str(ROOT / "tools")]
-from hand_profiles import A32_MODEL_IDS as MODEL_IDS, PIANO_MODEL_ID, PROFILE_PATHS, load_hand_profile
+from hand_profiles import A32_MODEL_IDS as MODEL_IDS, PROFILE_PATHS, load_hand_profile
 from wuji_mediapipe import _OneEuroLandmarkFilter
 from online_control.online_motion_track.landmark_filter import A32LandmarkFilter
 from online_control.online_motion_track.webxr_input import WebXRInputRelay
@@ -41,9 +41,12 @@ from online_control.online_motion_track.manus_input import ManusInputRelay
 from online_control.online_motion_track.leapmotion_input import LeapMotionInputRelay
 from online_control.online_motion_track.leap_camera import LeapCameraSource, encode_frame
 from online_control.online_motion_track.realsense_source import RealSenseSource
-from online_control.online_motion_track.source_worker import SourceWorker
+from online_control.online_motion_track.source_worker import SourceWorker, CameraWorker
+from online_control.online_motion_track.mediapipe_camera import (
+    CAMERA_SOURCES, CameraRelay, cameras, mediapipe_ready)
 from online_control.online_motion_track.optimized_skeleton import optimized_skeleton
 from online_control.online_motion_track.calibration import CalibrationSession
+from online_control.online_motion_track.command_compensation import MAX_GAIN, compensation_settings
 from online_control.shared.version import downlink_version
 from online_control.online_motion_track.pipeline_v3_2.pipeline import MediaPipeHandPipeline
 from online_control.online_motion_track.pipeline_v3_2.recording import SessionRecorder, json_safe
@@ -58,8 +61,8 @@ def origin(element):
     return {"xyz": vector(element, "xyz"), "rpy": vector(element, "rpy")}
 
 
-MODEL_ID = "TsenseI_v3_2_withid"
-ASSET_PREFIXES = {MODEL_ID: "/assets-v3-2-withid/", PIANO_MODEL_ID: "/assets-v3-2-withid-piano/"}
+MODEL_ID = "A3.2_v1.2"
+ASSET_PREFIXES = {MODEL_ID: "/assets-a32-v12/"}
 
 
 def model_description(side, model_id=MODEL_ID):
@@ -106,6 +109,13 @@ def points(value):
     return arr
 
 
+INPUT_SOURCES = ("mediapipe", "webxr", "wuji_glove", "manus_glove", "leapmotion", "realsense_rgbd")
+RECORDING_SOURCES = {
+    "webxr": "quest3-webxr", "wuji_glove": "wuji-glove", "manus_glove": "manus-glove",
+    "leapmotion": "leap-motion-2", "realsense_rgbd": "realsense-rgbd",
+}
+
+
 class StaleFrameError(ValueError):
     """An obsolete observation, not a solver or control safety fault."""
 
@@ -113,8 +123,8 @@ class StaleFrameError(ValueError):
 class WebSession:
     model_id = MODEL_ID
     def __init__(self, side="left", recording=True, log_dir=None, collision_mode="off", *, model_id=MODEL_ID,
-                 input_source="mediapipe"):
-        if input_source not in ("mediapipe", "webxr", "wuji_glove", "manus_glove", "leapmotion", "realsense_rgbd"):
+                 input_source="mediapipe", command_compensation=None):
+        if input_source not in INPUT_SOURCES:
             raise ValueError("关键点来源必须为 mediapipe、webxr、wuji_glove、manus_glove、leapmotion 或 realsense_rgbd")
         self.input_source = input_source
         self.mediapipe_filter_enabled = True
@@ -127,8 +137,10 @@ class WebSession:
         if collision_mode not in a32_collision_modes(model_id):
             raise ValueError("A3.2 碰撞模式不可用，请检查依赖与模型资源")
         if collision_mode == "mink" and not mink_available(model_id):
-            raise ValueError("Mink 未安装或缺少模型，请安装 requirements-full.txt")
-        self.pipeline = MediaPipeHandPipeline(side, collision_mode, model_id=model_id)
+            raise ValueError("缺少 C++ Mink 求解库、MuJoCo 或模型，请重建 track 原生组件")
+        self.pipeline = MediaPipeHandPipeline(side, collision_mode, model_id=model_id,
+                                              command_compensation=command_compensation)
+        self.compensation_revision = 0
         self.lock = threading.Lock()
         self.closed = False
         self.last_seen = time.monotonic()
@@ -138,8 +150,29 @@ class WebSession:
         self.filter = A32LandmarkFilter()
         self.normalized_filter = _OneEuroLandmarkFilter(min_cutoff=1.5, beta=.25, derivative_cutoff=1.)
         self.recorder = SessionRecorder(log_dir or HERE / "logs", self.pipeline,
-            camera_source={"webxr": "quest3-webxr", "wuji_glove": "wuji-glove", "manus_glove": "manus-glove", "leapmotion": "leap-motion-2", "realsense_rgbd": "realsense-rgbd"}.get(input_source, "browser-webcam"),
+            camera_source=RECORDING_SOURCES.get(input_source, "browser-webcam"),
             smoothing=input_source == "mediapipe", input_source=input_source) if recording else None
+
+    def update_compensation(self, options, revision):
+        """Apply between solves. An older request must never replace a newer edit."""
+        if type(revision) is not int or revision < 1 or not isinstance(options, dict):
+            raise ValueError("下发补偿参数或版本无效")
+        with self.lock:
+            if self.closed:
+                raise ValueError("会话已停止，请重新开始")
+            current = self.pipeline.command_compensation
+            settings = compensation_settings(options, current=current)
+            if revision < self.compensation_revision or (revision == self.compensation_revision and settings != current):
+                raise ValueError("下发补偿参数已过期")
+            if settings != current:
+                self._apply_compensation(settings, revision)
+            self.compensation_revision = revision
+            if self.recorder and settings != current:
+                self.recorder.record_compensation(settings, revision)
+            return {"revision": revision, "command_compensation": settings}
+
+    def _apply_compensation(self, settings, revision):
+        self.pipeline.set_command_compensation(settings)
 
     def process(self, packet, *, touch_client=True, angle_frame_sink=None):
         with self.lock:
@@ -152,7 +185,7 @@ class WebSession:
             if timestamp <= self.last_timestamp or sequence <= self.last_sequence:
                 raise StaleFrameError("丢弃过期或重复帧")
             input_source = packet.get("source", self.input_source)
-            if input_source not in ("mediapipe", "webxr", "wuji_glove", "manus_glove", "leapmotion", "realsense_rgbd"):
+            if input_source not in INPUT_SOURCES:
                 raise ValueError("关键点来源必须为 mediapipe、webxr、wuji_glove、manus_glove、leapmotion 或 realsense_rgbd")
             filter_enabled = packet.get("mediapipe_filter_enabled", self.mediapipe_filter_enabled)
             if not isinstance(filter_enabled, bool):
@@ -257,26 +290,16 @@ class WebSession:
 
 
 def mink_available(model_id=MODEL_ID):
-    return (all(importlib.util.find_spec(name) is not None for name in ("mink", "mujoco", "qpsolvers", "daqp"))
-            and (HERE / "mink_guard.py").is_file()
+    if any(importlib.util.find_spec(name) is None for name in ("mujoco", "ruckig")):
+        return False
+    from online_control.online_motion_track.a32.native_mink import library_path
+    return (library_path().is_file()
             and all(load_hand_profile(model_id).path("mjcf", side).is_file()
                     for side in ("left", "right")))
 
 
-def _a3_sample_checker_available(model_id=MODEL_ID):
-    profile = load_hand_profile(model_id)
-    return (importlib.util.find_spec("mujoco") is not None
-            and (ROOT / "src/physics/mujoco_filter.py").is_file()
-            and (HERE / "pipeline_v2/collision_guard.py").is_file()
-            and (HERE / "pipeline_v3_0/collision.py").is_file()
-            and all(profile.path("mjcf", side).is_file() for side in ("left", "right")))
-
-
 def a32_collision_modes(model_id=MODEL_ID):
-    modes = ["off"]
-    if _a3_sample_checker_available(model_id) and mink_available(model_id):
-        modes.append("mink")
-    return modes
+    return ["off", "mink"] if mink_available(model_id) else ["off"]
 
 
 def a32_control_available():
@@ -339,7 +362,10 @@ class Application:
                 or (session.input_source == 'manus_glove' and not self.manus.supports_background)):
             return None
         worker.touch_client()
-        return worker.read(data.get('after_revision'))
+        result = worker.read(data.get('after_revision'))
+        if session.input_source == 'wuji_glove':
+            result['glove_status'] = self.wuji.client.status(session.input_side)
+        return result
 
     def create(self, data, owner="local"):
         self.expire()
@@ -348,7 +374,9 @@ class Application:
             input_source = "manus_glove"
         camera_source = data.get('camera_source', 'realsense_rgbd' if input_source == 'realsense_rgbd' else 'browser')
         self._validate_camera_source(camera_source, input_source)
-        if input_source not in ("mediapipe", "webxr", "wuji_glove", "manus_glove", "leapmotion", "realsense_rgbd"):
+        if camera_source in CAMERA_SOURCES and (self.public or data.get('mode') == 'calibration'):
+            raise ValueError("后端相机仅用于本机手势工作台")
+        if input_source not in INPUT_SOURCES:
             raise ValueError("输入源必须为 mediapipe、webxr、wuji_glove、manus_glove、leapmotion 或 realsense_rgbd")
         direct_mode = data.get("direct_mode", False)
         if not isinstance(direct_mode, bool):
@@ -360,7 +388,7 @@ class Application:
         if "collision_mode" in data and data["collision_mode"] not in allowed_collision_modes:
             raise ValueError(f"该型号的碰撞模式必须为 {' / '.join(allowed_collision_modes)}")
         if direct_mode:
-            # A3 direct control is a complete mode: no target/sample collision
+            # A3 direct control is a complete mode: no target collision
             # correction and no Ruckig, including preview-only deployments.
             data = {**data, "collision_mode": "off"}
         with self.lock:
@@ -374,12 +402,14 @@ class Application:
                 from online_control.online_motion_track.a32.session import A32WebSession
                 session = A32WebSession(data.get("side", "left"),
                     bool(data.get("recording", True)), self.log_dir,
-                    collision_mode=data.get("collision_mode", self.collision_mode), model_id=model_id, input_source=input_source)
+                    collision_mode=data.get("collision_mode", self.collision_mode), model_id=model_id,
+                    input_source=input_source, command_compensation=data.get("command_compensation"))
             else:
                 session = WebSession(data.get("side", "left"),
                                      False if self.public else bool(data.get("recording", True)), self.log_dir,
                                      collision_mode=data.get("collision_mode", self.collision_mode),
-                                     model_id=model_id, input_source=input_source)
+                                     model_id=model_id, input_source=input_source,
+                                     command_compensation=data.get("command_compensation"))
             session.input_source = input_source
             session.camera_source = camera_source
             session.input_side = data.get("side", "left")
@@ -401,6 +431,7 @@ class Application:
         if hasattr(session, "control"):
             return {"session": token, **session.description()}
         return {"session": token, "model_id": model_id, "pose": session.pipeline.session.pose,
+                "command_compensation": session.pipeline.command_compensation,
                 "direct_mode": session.direct_mode,
                 "actuation": session.pipeline.stroke_mapper.description(),
                 "collision_mode": session.pipeline.collision_mode,
@@ -415,8 +446,10 @@ class Application:
 
     @staticmethod
     def _validate_camera_source(camera_source, input_source):
-        if camera_source not in ('browser', 'leapmotion_camera', 'realsense_rgbd'):
+        if camera_source not in ('browser', 'leapmotion_camera', 'realsense_rgbd', *CAMERA_SOURCES):
             raise ValueError('未知相机来源')
+        if camera_source in CAMERA_SOURCES and CAMERA_SOURCES[camera_source] != input_source:
+            raise ValueError('后端相机与识别引擎不匹配')
         if camera_source == 'leapmotion_camera' and input_source != 'mediapipe':
             raise ValueError('Leap 相机图像仅用于 MediaPipe 输入')
         if camera_source == 'realsense_rgbd' and input_source != 'realsense_rgbd':
@@ -466,6 +499,9 @@ class Application:
                 if not any(getattr(s, 'camera_source', None) == 'leapmotion_camera' for s in self.sessions.values()):
                     self.leap_camera.close(wait=False)
             try:
+                cancel = getattr(getattr(session, 'solver', None), 'cancel_pending', None)
+                if cancel:
+                    cancel()
                 if worker:
                     worker.close()
                 if session:
@@ -513,6 +549,37 @@ class Application:
             # never keep an abandoned control page alive.
             session.last_seen = time.monotonic()
             return snapshot
+
+    def camera_create(self, data):
+        token = data['session']
+        with self.lock:
+            session = self.sessions.get(token)
+            if (self.public or not session or session.closed or session.camera_source not in CAMERA_SOURCES
+                    or session.input_source != CAMERA_SOURCES[session.camera_source] or isinstance(session, CalibrationSession)):
+                raise ValueError('请先创建本机相机会话')
+            if token in self.metric_workers:
+                raise ValueError('本次会话已启动相机')
+            relay = CameraRelay(data.get('device'), session.input_side, data.get('hands', 1),
+                                data.get('filtering', True), source=session.input_source)
+            worker = CameraWorker(token, session, relay, session.input_source)
+            self.metric_workers[token] = worker
+            worker.touch_client()
+            return dict(pid=relay.process.pid, stale_after_ms=relay.stale_after_ms)
+
+    def camera_latest(self, data):
+        worker = self.metric_workers.get(data['session'])
+        if self.public or not isinstance(worker, CameraWorker):
+            raise ValueError('后端相机会话已停止')
+        if 'filtering' in data:
+            if type(data['filtering']) is not bool:
+                raise ValueError('输入滤波必须是布尔值')
+            worker.relay.filtering = data['filtering']
+        worker.touch_client()
+        result = worker.read(data.get('after_revision'))
+        preview = worker.relay.preview
+        if preview and preview['revision'] != data.get('after_preview'):
+            result['preview'] = preview
+        return result
 
     def wuji_create(self, data):
         with self.lock:
@@ -781,6 +848,8 @@ class Application:
 
     def frame(self, data):
         session = self.get(data["session"])
+        if getattr(session, 'camera_source', None) in CAMERA_SOURCES:
+            raise ValueError('后端相机会话不接收浏览器提交的关键点')
         source = data.get("source", "mediapipe")
         if source == "manus":
             source = "manus_glove"
@@ -899,7 +968,7 @@ class Application:
     def expire(self):
         with self.lock:
             now = time.monotonic()
-            expired = [k for k, s in self.sessions.items() if now - s.last_seen > (120 if isinstance(s, CalibrationSession) else 3 if hasattr(s, "control") else 120)
+            expired = [k for k, s in self.sessions.items() if now - s.last_seen > (120 if isinstance(s, CalibrationSession) else 3 if hasattr(s, "control") or getattr(s, "camera_source", None) in CAMERA_SOURCES else 120)
                        or (self.public and now - s.created_at > 900)]
         for token in expired:
             self.remove(token)
@@ -907,6 +976,7 @@ class Application:
     def close(self):
         for token in list(self.sessions):
             self.remove(token)
+        self.wuji.client.close()
         self.manus.client.close()
         self.leap_camera.close()
         self.realsense.close_all()
@@ -1028,15 +1098,23 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": str(exc)}, 400)
             return
         if url.path == "/api/health":
+            native_cameras = (cameras() if not self.application.public and
+                              ipaddress.ip_address(self.client_address[0]).is_loopback else [])
+            engines = []
+            if native_cameras and mediapipe_ready():
+                engines.append("native_mediapipe")
             self.send_json({"ok": True, "model": MODEL_ID,
                             "server_pid": os.getpid(),
                             "recording_allowed": not self.application.public,
                             "browser_serial": False, "browser_recording": True,
-                            "input_sources": ["mediapipe", "webxr", "wuji_glove", "manus_glove", "leapmotion", "realsense_rgbd"], "webxr_stale_after_ms": self.application.webxr.stale_after_ms,
-                            "camera_sources": ["browser", "leapmotion_camera", "realsense_rgbd"], "leap_camera_target_fps": 120,
+                            "input_sources": list(INPUT_SOURCES), "webxr_stale_after_ms": self.application.webxr.stale_after_ms,
+                            "native_cameras": native_cameras,
+                            "camera_sources": ["browser", "leapmotion_camera", "realsense_rgbd"] +
+                                              engines, "leap_camera_target_fps": 120,
                             "wuji_transport": self.application.wuji.source,
                             "manus_transport": "manus_sdk", "manus_mode": self.application.manus.client.mode,
-                            "control_chain_revision": "a32-withid",
+                            "control_chain_revision": "a32-v12",
+                            "command_compensation": {"defaults": compensation_settings(), "max_gain": MAX_GAIN},
                             "downlink_sha256": downlink_version(),
                             "a32_control_available": a32_control_available() and not self.application.public,
                             "a32_collision_modes": {model: a32_collision_modes(model) for model in MODEL_IDS},
@@ -1134,6 +1212,11 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(body)
             if not isinstance(data, dict):
                 raise ValueError("需要 JSON 对象")
+            if self.path.startswith(("/api/mediapipe-camera/", "/api/hand-camera/")) and (
+                    self.application.public or not ipaddress.ip_address(self.client_address[0]).is_loopback
+                    or not origin_header):
+                self.send_json({"error": "后端相机仅允许本机同源页面使用"}, 403)
+                return
             if self.path == "/api/viewer/log-parent":
                 if (self.application.public or not ipaddress.ip_address(self.client_address[0]).is_loopback
                         or not origin_header or urlsplit(origin_header).netloc != self.headers.get("Host")):
@@ -1147,6 +1230,15 @@ class Handler(BaseHTTPRequestHandler):
                 if self.application.public and owner == "127.0.0.1":
                     owner = str(ipaddress.ip_address(self.headers.get("X-Real-IP", owner)))
                 response = self.application.create(data, owner)
+            elif self.path == "/api/command-compensation":
+                session = self.application.get(data["session"])
+                if isinstance(session, CalibrationSession):
+                    raise ValueError("下发补偿需要手势跟踪会话")
+                if hasattr(session, "control") and (
+                        not origin_header or not ipaddress.ip_address(self.client_address[0]).is_loopback):
+                    self.send_json({"error": "SDK 控制接口仅接受本机同源页面"}, 403)
+                    return
+                response = session.update_compensation(data["command_compensation"], data["revision"])
             elif self.path == "/api/frame":
                 response = self.application.frame(data)
             elif self.path in ("/api/leap-camera/frame", "/api/realsense/frame"):
@@ -1167,6 +1259,10 @@ class Handler(BaseHTTPRequestHandler):
                 response = self.application.calibration_action(data, self.path.rsplit('/', 1)[-1])
             elif self.path == "/api/webxr/create":
                 response = self.application.webxr_create(data)
+            elif self.path in ("/api/mediapipe-camera/create", "/api/hand-camera/create"):
+                response = self.application.camera_create(data)
+            elif self.path in ("/api/mediapipe-camera/latest", "/api/hand-camera/latest"):
+                response = self.application.camera_latest(data)
             elif self.path == "/api/wuji/create":
                 response = self.application.wuji_create(data)
             elif self.path == "/api/wuji/latest":
@@ -1393,7 +1489,7 @@ def main():
     parser.add_argument("--allowed-host", action="append", default=[])
     parser.add_argument("--max-sessions", type=int, default=4)
     parser.add_argument("--collision-mode", choices=("off", "mink"), default="off")
-    parser.add_argument("--check", action="store_true", help="Validate A3.2 with ID assets and the left/right TsenseIRetarget SDK; exit")
+    parser.add_argument("--check", action="store_true", help="Validate A3.2 v1.2 assets and the left/right TsenseIRetarget SDK; exit")
     args = parser.parse_args()
     try:
         wuji_config = resolve_wuji_config(args.wuji_url, source=args.wuji_source,
@@ -1403,7 +1499,7 @@ def main():
     if bool(args.tls_cert) != bool(args.tls_key):
         parser.error("--tls-cert 与 --tls-key 必须同时配置")
     if args.collision_mode == "mink" and "mink" not in a32_collision_modes():
-        parser.error("Mink 避碰依赖或采样碰撞检查缺失；请使用完整包并安装 requirements-full.txt")
+        parser.error("缺少 C++ Mink 求解库、MuJoCo 或模型，请重建 track 原生组件")
     if not (HERE / "node_modules/@mediapipe/tasks-vision/vision_bundle.mjs").is_file():
         parser.error("请先执行 npm ci --prefix online_control/online_motion_track")
     if not (ROOT / "hand_landmarker.task").is_file():

@@ -1,5 +1,4 @@
-"""Headless in-memory solver shared by the desktop and browser editors."""
-import copy
+"""Headless in-memory solver for browser calibration."""
 from time import perf_counter
 
 import numpy as np
@@ -13,10 +12,7 @@ def _signature(rows):
 class PreviewSolver:
     """Own all mutable solver state independently of the static editor."""
 
-    def __init__(self, config=None, *, solver=None):
-        if solver is None:
-            from TsenseI_retargeting import TopoRetargeter
-            solver = TopoRetargeter(copy.deepcopy(config))
+    def __init__(self, *, solver):
         self.solver = solver
         self.signature = _signature(solver.fk.keypoints.to_dict()['keypoints'])
         self.previous = None
@@ -26,9 +22,7 @@ class PreviewSolver:
         return cls(solver=profile.create_retargeter(side))
 
     def close(self):
-        close = getattr(self.solver, "close", None)
-        if close is not None:
-            close()
+        self.solver.close()
 
     def solve(self, points, calibration):
         start = perf_counter()
@@ -41,9 +35,7 @@ class PreviewSolver:
         solver = self.solver
         if signature != self.signature:
             keypoints = RobotKeypointSet.from_dict(calibration)
-            native = hasattr(solver, 'reload_keypoints')
-            initial = {} if native else solver._q_to_dict(solver.init_q)
-            zero_poses = solver.fk.model.forward_kinematics(initial)
+            zero_poses = solver.fk.model.forward_kinematics({})
             neutral = np.empty((21, 3))
             for point in keypoints.keypoints:
                 if point.link not in zero_poses or not np.isfinite(point.local_xyz).all():
@@ -51,10 +43,7 @@ class PreviewSolver:
                 neutral[point.id] = (zero_poses[point.link] @ np.r_[point.local_xyz, 1.])[:3]
             if np.linalg.norm(neutral[5] - neutral[17]) < 1e-6:
                 raise ValueError("标定掌宽过小：请分开 5 和 17 号点")
-            if native:
-                solver.reload_keypoints(keypoints)
-            else:
-                self._reload_legacy_keypoints(keypoints)
+            solver.reload_keypoints(keypoints)
             self.previous = None
             self.signature = signature
         result = solver.retarget(points, include_artifacts=False)
@@ -71,13 +60,3 @@ class PreviewSolver:
             'elapsed_ms': (perf_counter() - start) * 1000,
             'calibration_signature': self.signature,
         }
-
-    def _reload_legacy_keypoints(self, keypoints):
-        solver = self.solver
-        solver.fk.keypoints = keypoints
-        # Bind the edited points before deriving the palm and topology frames.
-        solver._analytic_kinematics, solver._analytic_kinematics_error = solver._make_analytic_kinematics()
-        solver.robot_palm_width_m = solver._robot_palm_width_m()
-        solver.robot_topo_frame = solver._robot_topo_frame()
-        solver.reset()
-

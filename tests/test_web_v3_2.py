@@ -34,7 +34,7 @@ def test_browser_points_drive_real_solver_and_recording(side, tmp_path):
             assert result["tracking"]
             assert len(result["pose"]) == 20
             assert len(result["points"]) == 21
-            assert result["actuation"]["model_id"] == "TsenseI_v3_2_withid"
+            assert result["actuation"]["model_id"] == "A3.2_v1.2"
             assert result["actuation"]["method"] == "lut"
             assert result["actuation"]["valid"]
             assert len(result["actuation"]["linear_strokes_mm"]) == 14
@@ -53,7 +53,7 @@ def test_browser_points_drive_real_solver_and_recording(side, tmp_path):
     rows = [json.loads(line) for line in session.recorder.path.read_text(encoding="utf-8").splitlines()]
     assert rows[0]["camera_source"] == "browser-webcam"
     assert rows[0]["retarget_config"]["backend"] == "tsensei-retarget"
-    assert rows[0]["retarget_config"]["sdk_version"] == "1.1.0"
+    assert rows[0]["retarget_config"]["sdk_version"] == "1.2.0"
     assert rows[-1]["frame_count"] == 7
     assert rows[1]["raw_world_points_21_m"] == world.tolist()
     assert rows[0]["actuation"]["hardware_enabled"] is False
@@ -85,12 +85,12 @@ def test_web_session_rejects_stale_malformed_and_closed_frames():
 
 @pytest.mark.parametrize("side", ["left", "right"])
 @pytest.mark.parametrize("model_id,folder,prefix,count", [
-    ('TsenseI_v3_2_withid', 'TsenseI_hand_v3_2_withid', '/assets-v3-2-withid/', 37),
+    ('A3.2_v1.2', 'A3.2_v1.2', '/assets-a32-v12/', 80),
 ])
 def test_descriptor_has_all_original_visuals_and_joint_names(side, model_id, folder, prefix, count):
     model = model_description(side, model_id)
-    assert len(model["links"]) == 22
-    assert len(model["joints"]) == 21
+    assert len(model["links"]) == 21
+    assert len(model["joints"]) == 20
     assert sum(j["type"] == "revolute" for j in model["joints"]) == 20
     assert len(model["initial_pose"]) == 20
     assert sum(len(link['visuals']) for link in model['links']) == count

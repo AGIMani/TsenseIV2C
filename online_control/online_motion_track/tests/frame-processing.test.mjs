@@ -7,7 +7,7 @@ import vm from 'node:vm';
 import {LatestFrameQueue} from '../static/latest-frame-queue.js';
 
 const app=readFileSync(new URL('../static/app.js',import.meta.url),'utf8');
-const source=app.slice(app.indexOf('async function processFrame(token)'),app.indexOf('function applyFrameUpdate'));
+const source=app.slice(app.indexOf('async function processFrame('),app.indexOf('function applyFrameUpdate'));
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 function setup({inputFiltering=true, overlaySmoothing=true}={}){
@@ -15,8 +15,9 @@ function setup({inputFiltering=true, overlaySmoothing=true}={}){
   const bitmap={closed:0,close(){this.closed++;}};
   const video={readyState:2,currentTime:1,videoWidth:640,videoHeight:480};
   const context={active:true,generation:1,lastVideoTime:-1,sequence:0,performance:{now:()=>100},Date,
-    isLeapCamera:()=>false,leapCamera:null,leapCameraStatus:()=> 'camera status',
-    $:id=>id==='video'?video:{value:'left',checked:id==='mediapipe-filter'?inputFiltering:overlaySmoothing},createImageBitmap:async()=>bitmap,
+    isLeapCamera:()=>true,leapCamera:{read:async()=>bitmap,recordInference(){},
+      meta:{source:'leapmotion_camera',width:640,height:480,age_ms:0,stale_after_ms:350}},leapCameraStatus:()=> 'camera status',
+    $:id=>id==='video'?video:{value:'left',parentElement:{classList:{toggle(){}}},checked:id==='mediapipe-filter'?inputFiltering:overlaySmoothing},createImageBitmap:async()=>bitmap,
     client:{ask:()=>{events.push('infer');return inference.promise;}},
     overlay:{setHands:(...args)=>{overlays.push(args);events.push('overlay');},clear:()=>events.push('clear')},schedule:()=>events.push('schedule'),
     recorder:{record:(type,data)=>records.push({type,data})},session:{session:'unit-session'},
@@ -66,7 +67,7 @@ test('stop or model change during inference cannot submit a late target', async(
 });
 
 test('stop during bitmap creation releases the image and never invokes inference', async()=>{
-  const h=setup(),image=deferred();h.context.createImageBitmap=()=>image.promise;
+  const h=setup(),image=deferred();h.context.leapCamera.read=()=>image.promise;
   const pending=h.process(1);h.context.generation=2;image.resolve(h.bitmap);await pending;
   assert.equal(h.bitmap.closed,1);assert.deepEqual(h.events,[]);assert.equal(h.packets.length,0);
 });
@@ -124,20 +125,22 @@ test('A3.2 sends raw detection and capture time to the server recorder', async()
   assert(packet.capture_unix_ms>0);
 });
 
-test('a new image already decoded during inference is consumed without another video wait',()=>{
-  const source=app.slice(app.indexOf('function schedule(token)'),app.indexOf('async function processFrame(token)'));
-  for(const changed of [true,false]){
-    const queued=[],calls=[];
-    const video={readyState:2,currentTime:changed?1.033:1,requestVideoFrameCallback:fn=>{calls.push('video');queued.push(fn);return 9;}};
-    const context={active:true,generation:1,lastVideoTime:1,frameCallback:null,$:()=>video,
-      isLeapCamera:()=>false,
-      queueMicrotask:fn=>{calls.push('ready');queued.push(fn);},processFrame:token=>calls.push(token)};
-    const schedule=vm.runInNewContext(source+';schedule;',context);
-    schedule(1);
-    assert.deepEqual(calls,[changed?'ready':'video']);
-    queued[0]();assert.equal(calls.at(-1),1);
-    context.active=false;schedule(1);assert.equal(queued.length,1);
-  }
+test('a slow inference consumes only the latest presentation, even if video.currentTime changes',async()=>{
+  const {CameraFrames}=await import('../static/camera-stream.js');
+  let next, cancelled=0;
+  const video={readyState:2,currentTime:1,requestVideoFrameCallback:fn=>{next=fn;return 9;},
+    cancelVideoFrameCallback:id=>{cancelled=id;}};
+  const stream=new CameraFrames(video), seen=[];
+  stream.next(frame=>seen.push(frame));
+  next(100,{presentedFrames:1,presentationTime:95});
+  next(120,{presentedFrames:2,captureTime:110});
+  next(140,{presentedFrames:3,captureTime:130});
+  stream.next(frame=>seen.push(frame));
+  stream.next(frame=>seen.push(frame));
+  video.currentTime+=.001;next(141,{presentedFrames:3,captureTime:130});
+  assert.deepEqual(seen,[{time:95,clock:'presentation'},{time:130,clock:'capture'}]);
+  stream.close();next(160,{presentedFrames:4,presentationTime:155});
+  assert.equal(cancelled,9);assert.equal(seen.length,2);
 });
 
 function cameraSetup() {
@@ -175,9 +178,9 @@ test('camera loss and an image expiring during inference both clear the hand',as
 });
 
 test('Leap IR scheduling is independent of display refresh and video readiness',()=>{
-  const source=app.slice(app.indexOf('function schedule(token)'),app.indexOf('async function processFrame(token)'));
+  const source=app.slice(app.indexOf('function schedule(token)'),app.indexOf('async function processFrame('));
   const callbacks=[];
-  const context={active:true,generation:1,isLeapCamera:()=>true,frameCallback:null,
+  const context={active:true,generation:1,isLeapCamera:()=>true,leapCamera:{},frameCallback:null,
     queueMicrotask:fn=>callbacks.push(fn),processFrame:()=>{},$:()=>{throw Error('webcam should not be queried');}};
   vm.runInNewContext(source+';schedule(1);',context);
   assert.equal(callbacks.length,1);

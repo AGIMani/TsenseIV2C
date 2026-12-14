@@ -68,6 +68,10 @@ def is_finger_swing(name: str) -> bool:
 def requested_limits(name: str, *, model_id: str = "TsenseI_v3_2"):
     """Authored model ranges, independent of SDK and hardware restrictions."""
     suffix = name.removeprefix("left_hand_").removeprefix("right_hand_")
+    if model_id == "A3.2_v1.2":
+        if suffix in WITHID_THUMB_LIMITS:
+            return WITHID_THUMB_LIMITS[suffix]
+        return WITHID_SWING_LIMITS if is_finger_swing(name) else (0., math.pi / 2.)
     if model_id == "TsenseI_v3_2_withid":
         if suffix in WITHID_THUMB_LIMITS:
             return WITHID_THUMB_LIMITS[suffix]

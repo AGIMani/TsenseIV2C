@@ -5,7 +5,7 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
-const models=['TsenseI_v3_2_withid'];
+const models=['A3.2_v1.2'];
 const root=new URL('../../../',import.meta.url), sessions=new Map(), calls=[];
 const joint='left_hand_index_PIP_joint';
 let available=true, minkAvailable=true, sequence=0;
@@ -29,10 +29,15 @@ const server=createServer(async(req,res)=>{
       const body=text?JSON.parse(text):{};calls.push({path:pathname,...body});
       const s=sessions.get(body.session);let result;
       if(pathname==='/api/health')result={models,a30_control_available:available,a32_control_available:available,
+        command_compensation:{max_gain:2,defaults:{enabled:true,
+          fingers:{thumb:true,index:true,mid:true,ring:true,pinky:true},gains:{index_PIP_joint:1.1,pinky_DIP_joint:.8}}},
         a32_collision_modes:Object.fromEntries(models.map(m=>[m,minkAvailable ? ['off','mink'] : ['off']]))};
       else if(pathname==='/api/session'){
         const id=`s${sessions.size+1}`;const entry={...body,session:id};sessions.set(id,entry);
         result={...entry,pose:pose(0),init_pose:pose(0),joint_limits:{[joint]:[0,2]},hardware:available?hardware(entry):null};
+      }else if(pathname==='/api/command-compensation'){
+        s.command_compensation=body.command_compensation;
+        result={revision:body.revision,command_compensation:s.command_compensation};
       }else if(pathname==='/api/webxr/create')result={entry_path:'/quest',pairing_code:'SYNTHETIC',combined_frame:true};
       else if(pathname==='/api/webxr/latest'){
         const q=(++sequence%5)/5+.1;
@@ -69,10 +74,16 @@ try{
     const page=await browser.newPage();latestPage=page;page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}/?model=${model}&source=webxr`);
     await page.waitForFunction(()=>window.directTest&&!document.querySelector('#direct-preview').disabled);
-    assert.deepEqual(await page.locator('#hand-model option').evaluateAll(options => options.map(option => option.value)), ['TsenseI_v3_2_withid']);
+    assert.deepEqual(await page.locator('#hand-model option').evaluateAll(options => options.map(option => option.value)), ['A3.2_v1.2']);
     assert.deepEqual(await page.locator('#collision-mode option').evaluateAll(options => options.map(option => option.value)), ['mink', 'off']);
     assert.equal(await page.locator('#collision-mode').inputValue(),'mink');
     assert.match(await page.locator('#direct-preview-note').textContent(),hasControl?/Ruckig 限速/:/预览模式/);
+    await page.locator('#gain-edit').click();
+    const indexGain=page.locator('#gain-index_PIP_joint');
+    assert.equal(await indexGain.inputValue(),'1.1');
+    await indexGain.fill('1.35');
+    await page.locator('#gain-pinky').uncheck();
+    assert(await page.locator('#gain-pinky_DIP_joint').isDisabled());
     await page.locator('label:has(#recording)').click();
     await page.locator('label:has(#direct-preview)').click();
     await page.waitForFunction(()=>!document.querySelector('#direct-preview').disabled);
@@ -83,27 +94,70 @@ try{
     await page.waitForFunction(()=>directTest.active&&directTest.viewer.poses.length>=4);
     let id=await page.evaluate(()=>directTest.session.session);
     assert.equal(sessions.get(id).direct_mode,true);assert.equal(sessions.get(id).collision_mode,'off');
+    assert.equal(sessions.get(id).command_compensation.gains.index_PIP_joint,1.35);
+    assert.equal(sessions.get(id).command_compensation.fingers.pinky,false);
+    assert(await indexGain.isEnabled());
     assert(await page.evaluate(()=>new Set(directTest.viewer.poses.map(p=>p.left_hand_index_PIP_joint)).size>=3),
       `${model}: unarmed direct preview must move despite a stationary command pose`);
     // Simulate an armed native session only in fixture state. No transport is opened.
-    if(hasControl&&model.includes('v3_2')){
+    if(hasControl){
       sessions.get(id).connected=true;sessions.get(id).armed=true;
       await page.waitForFunction(()=>directTest.sdk.state.armed===true);
     }
+    const applied=()=>page.waitForFunction(()=>document.querySelector('#gain-sync').textContent==='系数已同步');
+    const liveStart=calls.length;
+    await indexGain.fill('1.4');
+    await indexGain.fill('1.42');
+    await applied();
+    assert.equal(sessions.get(id).command_compensation.gains.index_PIP_joint,1.42);
+    await page.route('**/api/command-compensation',route=>route.fulfill({
+      status:503,json:{error:'temporary failure'},
+    }),{times:1});
+    await indexGain.fill('1.43');
+    await page.locator('#gain-retry').waitFor({state:'visible'});
+    assert.equal(sessions.get(id).command_compensation.gains.index_PIP_joint,1.42);
+    await page.locator('#gain-retry').click();
+    await applied();
+    assert.equal(sessions.get(id).command_compensation.gains.index_PIP_joint,1.43);
+    await indexGain.fill('3');
+    await page.locator('#gain-ring').uncheck();
+    await applied();
+    assert.equal(sessions.get(id).command_compensation.fingers.ring,false);
+    assert.equal(await indexGain.inputValue(),'1.43');
+    await page.locator('#gain-index').uncheck();
+    await applied();
+    assert.equal(sessions.get(id).command_compensation.fingers.index,false);
+    assert(await indexGain.isDisabled());
+    await page.locator('label:has(#gain-enabled)').click();
+    await applied();
+    assert.equal(sessions.get(id).command_compensation.enabled,false);
+    await page.locator('#gain-reset').click();
+    await applied();
+    assert.equal(sessions.get(id).command_compensation.gains.index_PIP_joint,1.1);
+    assert.equal(await page.evaluate(()=>directTest.session.session),id);
+    assert.equal(!!sessions.get(id).armed,hasControl);
+    assert(!calls.slice(liveStart).some(c=>c.path==='/api/stop'||c.action==='tracking_start'||c.action==='arm'));
     const before=calls.length;
     await page.locator('label:has(#direct-preview)').click();
     await page.waitForFunction(()=>!document.querySelector('#direct-preview').disabled&&directTest.session===null);
     assert.equal(await page.evaluate(()=>directTest.active),false);
     assert.equal(sessions.get(id).stopped,true);
-    if(hasControl&&model.includes('v3_2'))assert(calls.slice(before).some(c=>c.action==='disconnect'));
+    if(hasControl)assert(calls.slice(before).some(c=>c.action==='disconnect'));
     assert(!calls.slice(before).some(c=>c.action==='arm'&&c.enabled),'mode switch must never arm');
     assert.equal(await page.locator('#collision-mode').isDisabled(),false);
     assert.equal(await page.locator('#collision-mode').inputValue(),'off');
     await page.locator('#collision-mode').selectOption('mink');
+    await page.locator('label:has(#gain-enabled)').click();
+    assert(await indexGain.isDisabled());
     await page.locator('#start').click();
     await page.waitForFunction(()=>directTest.active&&directTest.session!==null);
     id=await page.evaluate(()=>directTest.session.session);
     assert.equal(sessions.get(id).direct_mode,false);assert.equal(sessions.get(id).collision_mode,'mink');
+    assert.equal(sessions.get(id).command_compensation.enabled,false);
+    await page.locator('label:has(#gain-enabled)').click();
+    await applied();
+    assert.equal(sessions.get(id).command_compensation.enabled,true);
+    assert(await indexGain.isEnabled());
     await page.locator('label:has(#direct-preview)').click();
     await page.waitForFunction(()=>!document.querySelector('#direct-preview').disabled&&directTest.session===null);
     assert.equal(sessions.get(id).stopped,true);assert.equal(await page.locator('#collision-mode').inputValue(),'off');
@@ -117,6 +171,6 @@ try{
   assert.equal(await page.locator('#collision-mode option[value=mink]').isDisabled(),true);
   await page.close();
   assert.deepEqual(errors,[]);
-  console.log(`PASS ${cases} A3.2 with ID UI cases (control/preview-only): collision selection, start, moving preview and direct-mode teardown; synthetic APIs only.`);
+  console.log(`PASS ${cases} A3.2 v1.2 UI cases (control/preview-only): collision selection, start, moving preview and direct-mode teardown; synthetic APIs only.`);
 }catch(error){console.error({errors,notice:await latestPage?.locator('#notice').textContent(),calls:calls.slice(-5)});throw error;}
 finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

@@ -48,7 +48,7 @@ def test_a32_rgbd_target_is_guarded_and_uses_fused_camera_axes(side, tmp_path, m
     monkeypatch.setattr(main, 'a32_control_available', lambda: True)
     app = main.Application(tmp_path)
     app.realsense = CountingCamera(side)
-    token = app.create(dict(model_id='TsenseI_v3_2_withid', side=side, collision_mode='off',
+    token = app.create(dict(model_id='A3.2_v1.2', side=side, collision_mode='off',
                             input_source='realsense_rgbd', recording=False))['session']
     session = app.get(token)
     try:
@@ -86,7 +86,7 @@ def test_a32_solver_subprocess_accepts_rgbd_packet_and_serializable_diagnostics(
     from online_control.online_motion_track.a32.solver_process import SolverProcess
     normalized, prior, depth, _ = hand_scene(prior_wrong_z=True)
     fused = fuse_hand(normalized, prior, depth, CAMERA)
-    solver = SolverProcess(side='left', collision_mode='off', model_id='TsenseI_v3_2_withid',
+    solver = SolverProcess(side='left', collision_mode='off', model_id='A3.2_v1.2',
                            input_source='realsense_rgbd')
     try:
         result = solver.process(dict(sequence=0, timestamp_ms=1000, capture_unix_ms=1000,

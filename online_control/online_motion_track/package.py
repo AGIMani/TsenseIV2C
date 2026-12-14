@@ -27,6 +27,8 @@ def files(*, full=False):
                 raise ValueError(f"Bundle checksum mismatch: {relative}")
             yield path, relative
         return
+    if full and not (ROOT / "src/a32_driver/bin/liba32_mink.so").is_file():
+        raise FileNotFoundError("Build the track runtime with src/a32_driver/build_native_linux.sh first")
     for name in DEPLOY_FILES:
         yield HERE / name, name
     for name in ("a32_platform_integration.md", "A32_NATIVE_SDK.md", "a32_motion_play.md", "a32_integration_validation.md",
@@ -44,12 +46,11 @@ def files(*, full=False):
               "src/utils/log_control.py", "src/utils/tracker_config.py", "src/utils/control_clock.py", "src/utils/motion_limits.py",
               "online_control/online_motion_track/pipeline_v3_2/pipeline.py", "online_control/online_motion_track/pipeline_v3_2/recording.py",
               "online_control/online_motion_track/pipeline_v3_2/skeleton_angles.py", "hand_landmarker.task",
-              "TsenseI_retargeting/__init__.py", "TsenseI_retargeting/toporetarget.py", "TsenseI_retargeting/landmarks.py",
               "tools/hand_control_log_viewer.html", "tools/keypoint_preview_solver.py",
               "tools/keypoint_pose_presets.py", "tools/keypoint_mediapipe_input.py"]
     for relative in shared:
         yield ROOT / relative, "app/" + relative
-    for path in sorted((ROOT / "TsenseI_retargeting/fk").glob("*.py")):
+    for path in sorted((ROOT / "src/TsenseI_retargeting").rglob("*.py")):
         yield path, "app/" + path.relative_to(ROOT).as_posix()
     for name in ("__init__.py", "grouped_ruckig.py"):
         path = ROOT / "online_control/online_motion_track/a30" / name
@@ -59,7 +60,9 @@ def files(*, full=False):
     for path in sorted((ROOT / "src/a32_driver").rglob("*")):
         if any(part in ("build", "build-linux", "staged", "__pycache__") for part in path.relative_to(ROOT / "src/a32_driver").parts):
             continue
-        if path.is_file() and (path.suffix.lower() in (".py", ".json", ".cpp", ".cmake", ".h", ".hpp", ".so", ".sh", ".md") or path.name in ("CMakeLists.txt", "SDK_LICENSE.txt", "a32_tracker")) and "build" not in path.parts:
+        if not full and path.name == "liba32_mink.so":
+            continue
+        if path.is_file() and (path.suffix.lower() in (".py", ".json", ".c", ".cpp", ".cmake", ".h", ".hpp", ".so", ".sh", ".md") or path.name in ("CMakeLists.txt", "LICENSE", "SDK_LICENSE.txt", "a32_tracker")) and "build" not in path.parts:
             yield path, "app/" + path.relative_to(ROOT).as_posix()
     # Native CMake resolves ../../../vendor/a3-cpp-sdk. Include only imported
     # source dependencies and test inputs, never the vendor CAD or binaries.
@@ -97,14 +100,10 @@ def files(*, full=False):
         for name in ("__init__.py", "collision.py"):
             path = ROOT / "online_control/online_motion_track/pipeline_v3_0" / name
             yield path, "app/" + path.relative_to(ROOT).as_posix()
-    for folder in ("TsenseI_hand_v3_2_withid", "TsenseI_A3.2_withid_piano"):
-        for path in sorted((ROOT / "assets/hands" / folder).rglob("*")):
-            if path.is_file() and path.suffix.lower() in (".urdf", ".stl", ".yaml", ".xml"):
-                yield path, "app/" + path.relative_to(ROOT).as_posix()
+    for path in sorted((ROOT / "assets/hands" / "A3.2_v1.2").rglob("*")):
+        if path.is_file() and path.suffix.lower() in (".urdf", ".stl", ".yaml", ".xml"):
+            yield path, "app/" + path.relative_to(ROOT).as_posix()
     for path in sorted((ROOT / "src/a32_kinematics").glob("*.py")):
-        yield path, "app/" + path.relative_to(ROOT).as_posix()
-    for name in ("libtsensei_retarget_piano.so", "tinyxml2-LICENSE.txt"):
-        path = ROOT / "src/a32_kinematics/piano_sdk" / name
         yield path, "app/" + path.relative_to(ROOT).as_posix()
     for name in ("geometry_inferred.mat",):
         path = ROOT / "src/a32_kinematics/model" / name
@@ -121,7 +120,7 @@ def files(*, full=False):
     yield HERE / "collision_queries.py", web + "collision_queries.py"
     yield HERE / "webxr_input.py", web + "webxr_input.py"
     yield HERE / "quest_adb_input.py", web + "quest_adb_input.py"
-    for name in ("wuji_input.py", "wuji_transport.py", "wuji_sdk_source.py", "source_worker.py", "leapmotion_input.py", "leapmotion_source.py", "leap_camera.py",
+    for name in ("wuji_input.py", "wuji_transport.py", "wuji_sdk_source.py", "wuji_process.py", "source_worker.py", "mediapipe_camera.py", "leapmotion_input.py", "leapmotion_source.py", "leap_camera.py",
                  "realsense_source.py", "rgbd_fusion.py", "rgbd_input.py",
                  "manus_input.py", "manus_source.py", "metric_input.py"):
         yield HERE / name, web + name
@@ -193,7 +192,7 @@ def build(destination, archive=False, *, full=False):
         for relative, data in payloads(full=full):
             checksums[relative] = hashlib.sha256(data).hexdigest()
             write(relative, data)
-        features = ["v3.2_withid", "TsenseI_A3.2_withid_piano", "a32_native_sdk", "tsensei_retarget_1.1.0"]
+        features = ["A3.2_v1.2", "a32_native_sdk", "tsensei_retarget_1.2.0"]
         if full:
             features.append("mink")
         write("manifest.json", json.dumps({"application": "TsenseI Hand Web",
@@ -218,6 +217,6 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--stage", type=Path)
     group.add_argument("--output", type=Path)
-    parser.add_argument("--full", action="store_true", help="Include A3.2 with ID Mink and sampled collision safety runtime")
+    parser.add_argument("--full", action="store_true", help="Include the A3.2 v1.2 C++ Mink runtime")
     args = parser.parse_args()
     print(build(args.stage or args.output, archive=args.output is not None, full=args.full))

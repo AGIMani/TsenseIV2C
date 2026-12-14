@@ -21,11 +21,6 @@ from hand_gate import (  # noqa: E402
     hand_selection_matches,
 )
 from pipeline_geometry import landmarks_ok_for_retarget, prepare_topo_points  # noqa: E402
-from replay import (  # noqa: E402
-    build_verified_h7_frame,
-    load_recording,
-    replay_recording,
-)
 from session_logger import (  # noqa: E402
     RECORDING_MEDIAPIPE,
     SessionJsonlLogger,
@@ -536,89 +531,5 @@ def test_mediapipe_recording_mode_keeps_replay_input_but_omits_outputs(
     assert "retarget_joint_angles_rad" not in rows[1]
     assert "linear_strokes_mm" not in rows[1]
 
-    metadata, replay_frames = load_recording(log_path)
-    assert metadata["replay_input_field"] == "wuji_points_21_m"
-    assert replay_frames[0]["frame_id"] == 1
-
-
-def test_offline_replay_builds_crc_verified_h7_frame():
-    frame = build_verified_h7_frame(37, [0.0] * 14, [0.0] * 7)
-    assert len(frame) == 96
-    assert frame[6] == 37
-
-
-def test_offline_replay_blocks_mismatching_hand_before_retarget_and_h7(
-    tmp_path: Path,
-):
-    logger = SessionJsonlLogger(
-        tmp_path / "logs",
-        session_metadata={
-            "hand_side": "right",
-            "requested_camera_fps": 30,
-            "self_collision_mode": "off",
-        },
-        recording_mode=RECORDING_MEDIAPIPE,
-        flush_every=1,
-    )
-    log_path = logger.path
-    logger.record_frame(
-        {
-            "frame_id": 1,
-            "hand_side": "right",
-            "detected": True,
-            "held_last_valid": False,
-            "used_fallback_hand": False,
-            "detected_label": "Left",
-            # Deliberately stale/incorrect recorded policy: replay must use
-            # the current direct-label mapping and still block this frame.
-            "expected_label": "Left",
-            "wuji_points_21_m": _hand_points(),
-        }
-    )
-    logger.close(reason="test")
-
-    summary = replay_recording(log_path, collision_mode="off")
-    assert summary["hand_mismatch_blocked_frames"] == 1
-    assert summary["retarget_frames"] == 0
-    assert summary["ruckig_ticks"] == 0
-    assert summary["h7_frames_verified"] == 0
-    assert not summary["ok"]
-
-
-def test_offline_replay_held_frames_brake_then_reacquire_without_a_pose_jump(tmp_path, monkeypatch):
-    import replay as replay_module
-
-    monkeypatch.setattr(replay_module, "set_retarget_hand_side", lambda side: None)
-    monkeypatch.setattr(replay_module, "reset_retarget_state", lambda: None)
-    monkeypatch.setattr(
-        replay_module, "retarget_hand",
-        lambda points, **kwargs: {"right_hand_index_MCP_joint": 0.3 if kwargs["frame_id"] < 31 else 1.2},
-    )
-    logger = SessionJsonlLogger(
-        tmp_path / "logs",
-        session_metadata={"hand_side": "right", "requested_camera_fps": 30, "self_collision_mode": "off"},
-        recording_mode="full",  # retain the explicit simulated frame timestamps
-    )
-    for frame_id in range(1, 151):
-        logger.record_frame({
-            "frame_id": frame_id,
-            "session_elapsed_s": frame_id / 30.0,
-            "detected": True,
-            "held_last_valid": 31 <= frame_id <= 90,
-            "detected_label": "Right",
-            "wuji_points_21_m": _hand_points(),
-        })
-    logger.close(reason="test")
-    output = tmp_path / "replayed.jsonl"
-    summary = replay_recording(logger.path, output_path=output)
-    rows = [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()]
-    assert summary["ok"]
-    assert summary["held_frames"] == 60
-    assert summary["retarget_frames"] == 86  # 90 valid minus two confirmations twice
-    assert summary["tracking_transition"]["loss_count"] == 1
-    assert summary["tracking_transition"]["recovery_count"] == 2
-    assert summary["tracking_phase_counts"]["holding"] > 0
-    assert summary["max_sample_joint_step_rad"] < 0.008001
-    assert rows[89]["ruckig_joint_angles_rad"] == rows[90]["ruckig_joint_angles_rad"]
-    assert rows[90]["tracking_transition"]["phase"] == "confirming"
-    assert rows[92]["tracking_transition"]["phase"] == "recovering"
+    assert rows[0]["replay_input_field"] == "wuji_points_21_m"
+    assert rows[1]["frame_id"] == 1

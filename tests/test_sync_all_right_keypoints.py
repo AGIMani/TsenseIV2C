@@ -1,4 +1,5 @@
 from pathlib import Path
+import hashlib
 import sys
 
 import pytest
@@ -53,10 +54,13 @@ def test_dry_run_and_invalid_model_do_not_write(tmp_path):
     assert not list(tmp_path.rglob('*.bak_*'))
 
 
-def test_current_registered_models_and_shared_v2():
-    plans = {model: (target, data) for model, target, data in map(prepare, PROFILE_PATHS.values())}
-    assert plans['TsenseI_v2'][1] is None
-    for model, (_, data) in plans.items():
-        if model != 'TsenseI_v2':
-            assert len(data['keypoints']) == 21
-            assert data['mirror_plane'] == ('YZ' if model == 'TsenseI_v3_2' else 'XZ')
+def test_right_calibration_bound_to_registered_right_urdf():
+    assert set(PROFILE_PATHS) == {"A3.2_v1.2"}
+    for path in PROFILE_PATHS.values():
+        model, target, data = prepare(path)
+        assert data["robot_name"] == model
+        assert data["hand_side"] == "right"
+        assert len(data["keypoints"]) == 21
+        assert data["mirror_plane"] == "XZ"
+        assert data["urdf_sha256"] == hashlib.sha256((path.parent / data["urdf_path"]).read_bytes()).hexdigest()
+        assert target == path.parent / "robot_keypoints_21_right.yaml"

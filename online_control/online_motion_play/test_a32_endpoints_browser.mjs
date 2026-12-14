@@ -37,7 +37,9 @@ try {
     const pipSlider = page.locator('#finger-pinky').getByRole('slider', {name:/ pip$/i});
     await expect.poll(async () => Number(await pipSlider.getAttribute('max'))).toBeCloseTo(16.928186, 5);
     await pipSlider.press('End');
-    await expect.poll(async () => (await snapshot()).pose[pip.name]).toBeCloseTo(1.57, 8);
+    // The slider retains the full URDF range even where the motor curve saturates.
+    assert(Math.abs(pip.max - Math.PI / 2) < 1e-12);
+    await expect.poll(async () => (await snapshot()).pose[pip.name]).toBeCloseTo(pip.max, 12);
     await units.click();
     for (const suffix of ['thumb_rota_block_joint','thumb_rotaback_joint2','thumb_MCP_joint','thumb_PIP_joint','index_swing_joint']) {
       const name = `${side}_hand_${suffix}`;

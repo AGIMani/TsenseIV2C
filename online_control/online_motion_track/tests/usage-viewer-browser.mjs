@@ -24,7 +24,7 @@ try{
     const {WorkerRecorder}=await import('/worker-recorder.js');
     const root=await(await navigator.storage.getDirectory()).getDirectoryHandle('test-hand-logs',{create:true}),results=[];
     const r=new WorkerRecorder();await r.setDirectory(root);
-    for(const [model,folder] of [['TsenseI_v3_2_withid','A32']]){
+    for(const [model,folder] of [['A3.2_v1.2','A32']]){
       await r.start({model_id:model,hand_side:'left',hand_name:'样机 01'});
       r.record('retarget',{frame_id:1,joints:{left_hand_index_MCP_joint:.2}});
       const file=await r.stop('test');
@@ -40,7 +40,7 @@ try{
     // Permission failure preserves export and IndexedDB instead of pretending to save.
     const {LocalRecorder}=await import('/local-recorder.js');
     const failed=new LocalRecorder(()=>{}, {dbName:'save-failure'});
-    await failed.start({model_id:'TsenseI_v3_2_withid'});failed.directory={queryPermission:async()=>'denied'};
+    await failed.start({model_id:'A3.2_v1.2'});failed.directory={queryPermission:async()=>'denied'};
     const recovery=await failed.stop('test');
     if(!recovery.saveError||!recovery.url||(await failed.list()).length!==1)throw Error('permission failure lost recovery');
     URL.revokeObjectURL(recovery.url);failed.db.close();
@@ -49,7 +49,7 @@ try{
   });
   await page.goto(base+'/viewer');
   const header={type:'session',schema:'hand-control-session/v2',session_id:'browser-usage',started_at:'2026-09-24T01:00:00Z',
-    metadata:{model_id:'TsenseI_v3_2_withid',hand_side:'left',hand_name:'样机 01'}};
+    metadata:{model_id:'A3.2_v1.2',hand_side:'left',hand_name:'样机 01'}};
   const fixture=(index)=>({name:`fixture_part00${index}.jsonl`,mimeType:'application/x-ndjson',buffer:Buffer.from([
     {...header,recording_part:{index,count:2,session_id:header.session_id}},
     {type:'joint_angles',stage:'retarget',t:index===1?0:60,hand_side:'left',joints:{left_hand_index_MCP_joint:.1}},

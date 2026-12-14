@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import csv
 from dataclasses import asdict
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -20,7 +21,6 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 from hand_profiles import load_hand_profile
-from TsenseI_retargeting import TopoRetargetConfig, TopoRetargeter
 from online_control.online_motion_track.pipeline_v3_2.recording import json_safe
 from online_control.online_motion_track.pipeline_v3_2.skeleton_angles import degrees, skeleton_joint_angles
 
@@ -47,15 +47,14 @@ def crossing_delay(t, angles, start, threshold=45.0):
     return None
 
 
-def replay(config, frames, names):
-    solver = TopoRetargeter(config)
+def replay(solver, frames, names):
     poses, durations = [], []
     for frame in frames:
         start = time.perf_counter()
         result = solver.retarget(np.asarray(frame["topo_input_points_21_m"]), include_artifacts=False)
         durations.append((time.perf_counter() - start) * 1000)
         if not result.success:
-            raise RuntimeError(f"Replay failed at frame {frame['frame_id']}: {result.diagnostics}")
+            raise RuntimeError(f"Replay failed at frame {frame['frame_id']}")
         poses.append([result.joint_values[n] for n in names])
     return np.asarray(poses), np.asarray(durations)
 
@@ -63,8 +62,6 @@ def replay(config, frames, names):
 def analyze(log, out):
     rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
     header = rows[0]
-    if header.get("retarget_config", {}).get("backend") == "tsensei-retarget":
-        raise ValueError("This offline analysis expects a Python TopoRetarget recording with per-frame joint angles.")
     frames = [r for r in rows if r["type"] == "frame"]
     valid = [r for r in frames if r["retarget_success"] and r["topo_input_points_21_m"] is not None]
     if len(valid) < 6:
@@ -75,26 +72,31 @@ def analyze(log, out):
     for key, digest in (("urdf", "urdf_sha256"), ("keypoints", "calibration_sha256")):
         if hashlib.sha256(profile.path(key, side).read_bytes()).hexdigest() != header[digest]:
             raise ValueError(f"Current {key} differs from this recording; restore the matching assets before replay")
-    current = profile.create_reference_retargeter(side).config
-    assets = {k: getattr(current, k) for k in ("robot_root", "urdf_path", "keypoints_path", "joint_names")}
-    recorded_options = {k: v for k, v in header.get("retarget_config", {}).items() if k not in assets}
-    recorded_config = TopoRetargetConfig(**assets, **recorded_options)
     names = header["joint_names"]
-    old = np.asarray([[r["retarget_joint_angles_rad"][n] for n in names] for r in valid])
-    displayed = np.asarray([[r["output_joint_angles_rad"][n] for n in names] for r in valid])
-    reproduced, old_ms = replay(recorded_config, valid, names)
-    error = float(np.max(np.abs(reproduced - old)))
-    if error > 1e-5:
-        raise ValueError(f"Recorded solver state could not be reproduced (max error {error:.6g} rad)")
-    fixed, new_ms = replay(current, valid, names)
+    stages = {(r["frame_id"], r["stage"]): r["joints"] for r in rows if r["type"] == "joint_angles"}
+    recorded, outputs = [], []
+    for frame in valid:
+        fid = frame["frame_id"]
+        pose = frame.get("retarget_joint_angles_rad") or stages[fid, "retarget"]
+        output = (frame.get("output_joint_angles_rad") or stages.get((fid, "mink"))
+                  or stages.get((fid, "direct")) or pose)
+        recorded.append([pose[n] for n in names])
+        outputs.append([output[n] for n in names])
+    old, displayed = np.asarray(recorded), np.asarray(outputs)
+    old_ms = [r["solve_ms"] for r in valid if r.get("solve_ms") is not None]
+    with closing(profile.create_retargeter(side)) as solver:
+        current = solver.config
+        fixed, new_ms = replay(solver, valid, names)
+    error = float(np.max(np.abs(fixed - old)))
     t0 = frames[0]["capture_timestamp_unix_ns"]
     t = (np.asarray([r["capture_timestamp_unix_ns"] for r in valid], dtype=np.int64) - t0) * 1e-9
     human_keys = ["middle_MCP_bend", "middle_PIP", "middle_DIP", "middle_swing"]
     model_keys = [f"{side}_hand_mid_{j}_joint" for j in ("MCP", "PIP", "DIP", "swing")]
     raw_dicts = [degrees(skeleton_joint_angles(r["raw_world_points_21_m"])) or {} for r in valid]
     raw = np.asarray([[r.get(k, np.nan) for k in human_keys] for r in raw_dicts], dtype=float)
-    smoothed = np.asarray([[(r["skeleton_joint_angles_deg"] or {}).get(k, np.nan)
-                            for k in human_keys] for r in valid], dtype=float)
+    smooth_dicts = [r.get("skeleton_joint_angles_deg") or
+                    degrees(skeleton_joint_angles(r.get("smoothed_world_points_21_m"))) or {} for r in valid]
+    smoothed = np.asarray([[r.get(k, np.nan) for k in human_keys] for r in smooth_dicts], dtype=float)
     columns = [names.index(n) for n in model_keys]
     old_deg, fixed_deg, display_deg = [np.degrees(q[:, columns]) for q in (old, fixed, displayed)]
     events = extension_events(t, raw[:, 1])
@@ -109,12 +111,11 @@ def analyze(log, out):
     metrics = {
         "source_log": str(log), "recorded_frames": len(frames), "replayed_frames": len(valid),
         "duration_s": (frames[-1]["capture_timestamp_unix_ns"] - t0) * 1e-9,
-        "recorded_config_assumed_legacy_defaults": "retarget_config" not in header,
-        "baseline_reproduction_max_error_rad": error,
+        "recorded_vs_sdk_max_error_rad": error,
         "output_vs_retarget_max_error_rad": float(np.max(np.abs(displayed - old))),
-        "recorded_config": asdict(recorded_config), "fixed_config": asdict(current),
+        "recorded_config": header.get("retarget_config"), "fixed_config": asdict(current),
         "threshold_deg": 45, "sustained_samples": 3, "events": event_metrics,
-        "replay_solver_median_ms": {"recorded": float(np.median(old_ms)), "fixed": float(np.median(new_ms))},
+        "replay_solver_median_ms": {"recorded": float(np.median(old_ms)) if old_ms else None, "fixed": float(np.median(new_ms))},
         "notes": ["Same stored filtered 3-D inputs; MediaPipe and GUI are not rerun.",
                   "45-degree crossing held for 3 successful frames; includes landmark smoothing delay.",
                   "Human geometric angles and URDF joint angles have different definitions.",
@@ -137,7 +138,7 @@ def analyze(log, out):
     plt.rcParams["font.sans-serif"] = [n for n in ("Microsoft YaHei", "SimHei", "DejaVu Sans") if n in available]
     plt.rcParams["axes.unicode_minus"] = False
     colors = ("#8b929b", "#2277bd", "#d94c45", "#151b26", "#12966b")
-    labels = ("骨架原始角", "骨架平滑角", "修复前 retarget", "记录的最终输出", "修复后回放")
+    labels = ("骨架原始角", "骨架平滑角", "记录的 retarget", "记录的最终输出", "SDK 回放")
 
     def curves(ax, column):
         for arr, color, label, style, width in zip(
@@ -191,7 +192,7 @@ def analyze(log, out):
             fig.savefig(out / f"middle_extension_zoom.{ext}", dpi=170)
         plt.close(fig)
     print(json.dumps(json_safe({"output": str(out), "events": event_metrics,
-                               "baseline_error_rad": error, "solver_ms": metrics["replay_solver_median_ms"]}), indent=2, ensure_ascii=False))
+                               "recorded_vs_sdk_max_error_rad": error, "solver_ms": metrics["replay_solver_median_ms"]}), indent=2, ensure_ascii=False))
     return metrics
 
 

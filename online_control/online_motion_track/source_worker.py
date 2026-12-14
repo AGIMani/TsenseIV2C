@@ -28,7 +28,8 @@ class SourceWorker:
                 raise ValueError('输入会话已停止')
             self.last_client = self.clock()
             self.session.last_seen = self.last_client
-            self.session.control.touch()
+            if hasattr(self.session, 'control'):
+                self.session.control.touch()
             if self.thread is None:
                 self.unsubscribe = self.relay.subscribe(self.session_id, self.wake.set)
                 self.thread = threading.Thread(target=self._run, daemon=True,
@@ -72,6 +73,12 @@ class SourceWorker:
                 result['age_ms'] = age+(self.clock()-observed_at)*1000
             if update.get('background_discarded') or not update.get('tracking'):
                 result.update(hand=None, tracking=False, connected=False)
+            if self.source == 'wuji_glove':
+                error = result.get('source_metadata', {}).get('event') == 'processing_error'
+                result['solver_status'] = dict(
+                    state='error' if error else 'tracking' if result.get('tracking') else
+                          'paused' if snapshot.get('hand') else 'waiting',
+                    message=update.get('message') if error or snapshot.get('hand') and not result.get('tracking') else None)
             result.update(update=update, update_revision=self.update_revision,
                           combined_frame=True, background_processing=True)
             self.result, self.result_at = result, self.clock()
@@ -161,3 +168,52 @@ class SourceWorker:
                 timeout = .1
             self.wake.wait(timeout)
             self.wake.clear()
+
+
+class CameraWorker(SourceWorker):
+    """One camera owner per session. Preview requests only renew the client lease."""
+
+    def close(self):
+        self.cancel()
+        self.relay.close()
+        super().close()
+
+    def _run(self):
+        previous = None
+        while not self.cancelled:
+            self.wake.wait(.05)
+            self.wake.clear()
+            if self.cancelled or self.clock()-self.last_client >= self.CLIENT_TIMEOUT:
+                continue
+            snapshot = self.relay.latest(self.session_id)
+            observed_at = self.clock()
+            meta = snapshot['source_metadata']
+            key = (snapshot['revision'], meta['stale'])
+            if key == previous or not snapshot['revision']:
+                continue
+            previous = key
+            if meta['event'] == 'error':
+                self._publish_result(snapshot, dict(tracking=False, message=meta['error']), observed_at)
+                return
+            # A stalled camera emits one no-hand transition. Never renew the
+            # actual exposure/receive time on a stale or delayed observation.
+            packet = dict(session=self.session_id, source=self.source, sequence=self.update_revision,
+                          timestamp_ms=(observed_at if meta['stale'] else meta['captured'])*1000,
+                          capture_unix_ms=meta['capture_unix_ms'], source_age_ms=snapshot['age_ms'],
+                          camera_size=meta['camera_size'], hand=snapshot['hand'], source_metadata=meta,
+                          raw_detection=snapshot.pop('raw_detection'), inference_ms=meta['inference_ms'],
+                          mediapipe_filter_enabled=snapshot['mediapipe_filter_enabled'])
+            try:
+                if hasattr(self.session, 'control'):
+                    update = self.session.process_background(packet,
+                        lambda action: self._commit(snapshot, observed_at, action))
+                else:
+                    update = self.session.process(packet, touch_client=False)
+                update['input_path'] = f'server_{self.source}_camera'
+                ended = self.clock()
+                update['camera_to_result_ms'] = (ended-meta['captured'])*1000
+                update['read_to_result_ms'] = (ended-meta['received'])*1000
+            except Exception as error:
+                update = dict(tracking=False, background_discarded=True, message=str(error))
+                meta.update(event='processing_error', error=str(error))
+            self._publish_result(snapshot, update, observed_at)

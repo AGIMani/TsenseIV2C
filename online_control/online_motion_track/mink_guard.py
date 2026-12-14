@@ -2,7 +2,7 @@
 
 Uses Mink's real CollisionAvoidanceLimit with DAQP; no dynamic mj_step or PD lag.
 Contact normals constrain joint motion jointly. Path rejection is local to the
-participating kinematic finger chains, so other fingers still reach their targets.
+joints that move the blocking geometries, including within a single finger.
 Clearances refer to the MJCF collision envelopes. Positive values may be
 conservative geometric lower bounds; near pairs use MuJoCo signed distances.
 """
@@ -24,7 +24,8 @@ class _SearchExpired(Exception):
 class MinkCollisionGuard:
     # Same joint-displacement bound for the local QP and the fallback short step.
     contact_step_rad = .12
-    def __init__(self, profile, side, *, max_path_refinements=128, search_budget_ms=None):
+    def __init__(self, profile, side, *, max_path_refinements=128, search_budget_ms=None,
+                 single_step=False):
         import mink
         import mujoco
         from qpsolvers import solve_qp
@@ -36,7 +37,11 @@ class MinkCollisionGuard:
         if search_budget_ms is not None and (not np.isfinite(search_budget_ms) or search_budget_ms <= 0):
             raise ValueError("search_budget_ms must be finite and positive")
         self.search_budget_ms = search_budget_ms
+        self.single_step = single_step or search_budget_ms is not None
         self._deadline = None
+        self._motion = None
+        # The live seed and the first command must agree at the margin.
+        self._distance_tolerance = 0. if self.single_step else 1e-7
 
         class EnvelopeCollisionLimit(mink.CollisionAvoidanceLimit):
             """Keep Mink's Jacobian/QP assembly, strengthen only its broadphase."""
@@ -64,9 +69,8 @@ class MinkCollisionGuard:
         thumb_tip = f"{side}_hand_thumb_PIP_link"
         for a, b in sorted(all_pairs):
             names = tuple(self.model.body(self.model.geom_bodyid[g]).name for g in (a, b))
-            # Preserve the previous effective margins: the existing with-ID
-            # meshes always used 0.5 mm; ordinary hands allow a 0.05 mm pinch.
-            is_pinch = (profile.model_id not in A32_MODEL_IDS and not profile.model_id.endswith("_withid") and thumb_tip in names
+            # Use a uniform 0.5 mm margin for all A3.2 finger pairs.
+            is_pinch = (profile.model_id not in A32_MODEL_IDS and thumb_tip in names
                         and any(n.endswith("_DIP_link") for n in names))
             (tips if is_pinch else normal).append(([a], [b]))
         # Small margins fit a hand better than Mink's general-purpose 5 mm default.
@@ -99,8 +103,7 @@ class MinkCollisionGuard:
         self.diagnostics = {"mode": "mink", "pair_count": len(self.pairs)}
 
     def _build_finger_groups(self):
-        # Group by the first movable ancestor, not by geom/joint name. Include
-        # the whole chain in the QP, including joints distal to a contact point.
+        # Report contacts by finger, but restrict motion by joint ancestry.
         ancestors = np.zeros((self.model.nbody, len(self.names)), dtype=bool)
         for body in range(1, self.model.nbody):
             ancestors[body] = ancestors[self.model.body_parentid[body]]
@@ -108,16 +111,12 @@ class MinkCollisionGuard:
             ancestors[body, first:first + self.model.body_jntnum[body]] = True
         roots = [np.flatnonzero(ancestors[body])[0] for body in self.model.jnt_bodyid]
         unique = sorted(set(roots))
-        self._joint_group = np.array([unique.index(root) for root in roots])
-        self._group_joints = [np.flatnonzero(self._joint_group == group)
-                              for group in range(len(unique))]
+        self._group_joints = [np.flatnonzero(np.asarray(roots) == root) for root in unique]
         self._group_names = [self.names[root].split("_hand_")[-1].split("_")[0]
                              for root in unique]
         # Common ancestors move both geoms rigidly and cannot change clearance.
         support = ancestors[self.model.geom_bodyid]
-        pair_support = support[self.pair_ids[:, 0]] ^ support[self.pair_ids[:, 1]]
-        self._pair_groups = np.column_stack([
-            np.any(pair_support[:, joints], axis=1) for joints in self._group_joints])
+        self._pair_joints = support[self.pair_ids[:, 0]] ^ support[self.pair_ids[:, 1]]
 
     def _vector(self, pose):
         q = np.array([pose[n] for n in self.names], dtype=float)
@@ -153,6 +152,7 @@ class MinkCollisionGuard:
         self._path_budget_exhausted = False
         self._path_checks = 0
         self._blocking_pairs = set()
+        self._pair_clearances = {}
 
     def _check_deadline(self):
         if self._deadline is not None and time.perf_counter() >= self._deadline:
@@ -177,18 +177,29 @@ class MinkCollisionGuard:
 
     def _query(self, index):
         a, b = self.pairs[index]
+        # Moving a different finger leaves both transforms bit-identical.
+        # Do not repeat a degenerate mesh query at every sample of its path.
+        data = self.configuration.data
+        key = (index, data.geom_xpos[a].tobytes(), data.geom_xmat[a].tobytes(),
+               data.geom_xpos[b].tobytes(), data.geom_xmat[b].tobytes())
+        if key in self._pair_clearances:
+            self._cache_hits += 1
+            return self._pair_clearances[key]
         self._distance_queries += 1
         distance = self.mj.mj_geomDistance(self.model, self.configuration.data, a, b, .05, self._fromto)
         if not np.isfinite(distance):
             raise RuntimeError("non-finite MuJoCo collision distance")
-        if distance == 0.0:
-            # MuJoCo 3.10 can return zero with separated witnesses after a
-            # degenerate GJK simplex. Independently check a separating support
-            # plane; ambiguous/touching results retain zero and remain blocked.
-            certified = self.bounds.witness_lower_bound(index, self.configuration.data, self._fromto)
+        # A degenerate GJK simplex can give zero or a negative distance
+        # inconsistent with its witnesses. Only a verified separating plane
+        # for both entire geometries can override such a result.
+        if distance == 0.0 or (distance < 0 and abs(
+                np.linalg.norm(self._fromto[3:] - self._fromto[:3]) + distance) > self._sweep_numeric_pad):
+            certified = self.bounds.witness_lower_bound(
+                index, data, self._fromto, required_gap=self.margins[index] if self.single_step else None)
             if certified > 0:
                 self._witness_certificates += 1
                 distance = certified
+        self._pair_clearances[key] = distance
         return distance
 
     def distances(self, pose):
@@ -214,7 +225,7 @@ class MinkCollisionGuard:
                 distances[index] = self._query(index)
         self._distance_cache[key] = distances
         self._queried_cache[key] = ~far
-        self._feasibility_cache[key] = bool(np.all(distances >= self.margins - 1e-7))
+        self._feasibility_cache[key] = bool(np.all(distances >= self.margins - self._distance_tolerance))
         return distances.copy()
 
     def _feasible(self, q):
@@ -233,7 +244,7 @@ class MinkCollisionGuard:
             # Use the same query horizon as _distances/final validation. Mesh
             # queries clipped to the margin can disagree with the full query.
             distances[index] = self._query(index)
-            if distances[index] < margin - 1e-7:
+            if distances[index] < margin - self._distance_tolerance:
                 self._feasibility_cache[key] = False
                 return False
         self._feasibility_cache[key] = True
@@ -272,7 +283,7 @@ class MinkCollisionGuard:
         return self._path_cache[key]
 
     def _violating_pairs(self, q):
-        return tuple(np.flatnonzero(self._distances(q) < self.margins - 1e-7))
+        return tuple(np.flatnonzero(self._distances(q) < self.margins - self._distance_tolerance))
 
     def _check_path(self, start, end):
         # Keep the original coarse samples and margins, then certify that no
@@ -284,6 +295,15 @@ class MinkCollisionGuard:
         for q in samples[1:-1]:
             if not self._feasible(q):
                 return self._violating_pairs(q)
+        # The swept proof below excludes penetration between samples. Also
+        # require the full static margin at each actual writer tick, including
+        # samples not on the coarse .025 rad grid. Check only executable paths.
+        if self._motion is not None and np.array_equal(start, self.q):
+            delta = end - start
+            for fraction in self._motion.curve(delta)[:-1]:
+                point = start + delta * fraction
+                if not self._feasible(point):
+                    return self._violating_pairs(point)
         for first, second in zip(samples, samples[1:]):
             blockers = self._segment_blockers(first, second, depth=0)
             if blockers:
@@ -329,17 +349,17 @@ class MinkCollisionGuard:
                 or self._segment_blockers(midpoint, end, depth + 1, radii))
 
     def _advance_fingers(self, q, desired, *, backtrack):
-        """Validate the combined pose; reduce only chains in a blocking pair.
+        """Validate the combined pose; reduce only joints moving a blocking pair.
 
-        A newly exposed cross-finger collision joins both chains to the solve.
+        A newly exposed collision adds its contributing joints to the solve.
         Every accepted pose also has a certified straight path from the last
         published pose, not merely from an internal SQP iterate.
         """
         delta = desired - q
-        reductions = np.zeros(len(self._group_joints), dtype=int)
-        involved = np.zeros(len(self._group_joints), dtype=bool)
+        reductions = np.zeros(len(q), dtype=int)
+        involved = np.zeros(len(q), dtype=bool)
         candidate = desired.copy()
-        # Each failing pass reduces at least one chain, eventually to zero.
+        # Each failing pass reduces at least one moving joint, eventually to zero.
         attempts = 1
         if backtrack:
             attempts = 3 if self.search_budget_ms is not None else 9
@@ -349,15 +369,14 @@ class MinkCollisionGuard:
             if not blockers:
                 return candidate, involved
             self._blocking_pairs.update(blockers)
-            groups = np.any(self._pair_groups[list(blockers)], axis=0)
-            involved |= groups
-            reducible = groups & (reductions < attempts)
+            affected = np.any(self._pair_joints[list(blockers)], axis=0)
+            involved |= affected
+            reducible = affected & (reductions < attempts) & (delta != 0)
             if not np.any(reducible):
                 break
             reductions[reducible] += 1
             scales = np.where(reductions < attempts, .5 ** reductions, 0.0)
-            joint_scales = scales[self._joint_group]
-            candidate = np.where(joint_scales == 1, desired, q + delta * joint_scales)
+            candidate = np.where(scales == 1, desired, q + delta * scales)
         return q.copy(), involved
 
     def _contact_constraints(self, q):
@@ -431,7 +450,21 @@ class MinkCollisionGuard:
                     desired[joints] = q[joints] + delta[joints] * (self.contact_step_rad / largest)
             return desired
 
-    def project(self, pose, *, confirmed_pose=None):
+    def project(self, pose, *, confirmed_pose=None, motion=None, check_curve=True):
+        lower, upper = self.lower, self.upper
+        tolerance = self._distance_tolerance
+        if motion is not None:
+            self.lower, self.upper = motion.bounds
+            self._distance_tolerance = 0.
+        self._motion = motion if check_curve else None
+        try:
+            return self._project(pose, confirmed_pose)
+        finally:
+            self.lower, self.upper = lower, upper
+            self._distance_tolerance = tolerance
+            self._motion = None
+
+    def _project(self, pose, confirmed_pose):
         started = time.perf_counter()
         self._begin_frame()
         target = self._vector(pose)
@@ -462,12 +495,12 @@ class MinkCollisionGuard:
                 # First deliver independently safe finger targets exactly. Only the
                 # blocked chains enter the iterative contact-normal projection.
                 q, involved = self._advance_fingers(q, desired, backtrack=False)
-                max_iterations = 1 if realtime else 12
+                max_iterations = 1 if self.single_step else 12
                 for iterations in range(1, max_iterations + 1):
                     self._check_deadline()
-                    joints = np.flatnonzero(involved[self._joint_group])
-                    # Uninvolved chains are already at their requested targets.
-                    # Keep all joints of the involved chains free: Mink imposes
+                    joints = np.flatnonzero(involved)
+                    # Distal joints beyond the contact are already at target.
+                    # Keep all contributing ancestors free: Mink imposes
                     # only n.T @ (J_b - J_a) @ dq >= margin - distance, not a lock
                     # on individual joints or on tangential contact-point motion.
                     delta = self._contact_step(q, target, joints)
@@ -491,7 +524,7 @@ class MinkCollisionGuard:
         finally:
             self._deadline = None
         final_distances = self._distances(q)
-        if np.any(final_distances < self.margins - 1e-7):
+        if np.any(final_distances < self.margins - self._distance_tolerance):
             raise RuntimeError("Mink 输出距离校验失败")
         self.q = q.copy()
         index = int(np.argmin(final_distances))

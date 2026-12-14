@@ -13,7 +13,7 @@ from online_control.online_motion_track.optimized_skeleton import optimized_skel
 from test_web_v3_2 import packet
 
 
-@pytest.mark.parametrize("model", ("TsenseI_v3_2_withid",))
+@pytest.mark.parametrize("model", ("A3.2_v1.2",))
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_web_frame_exposes_solved_points_and_clears_on_loss(model, side):
     session = WebSession(side, recording=False, model_id=model)

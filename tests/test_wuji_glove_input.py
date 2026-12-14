@@ -167,7 +167,7 @@ def test_http_bridge_sdk_callback_contract_and_disconnect():
         worker.join()
 
 
-@pytest.mark.parametrize("model", ["TsenseI_v3_2_withid"])
+@pytest.mark.parametrize("model", ["A3.2_v1.2"])
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_real_solver_metric_geometry_and_recording(model, side, tmp_path):
     session = WebSession(side, True, tmp_path, model_id=model, input_source="wuji_glove")
@@ -195,7 +195,7 @@ def test_real_solver_metric_geometry_and_recording(model, side, tmp_path):
 def test_application_uses_server_observation_not_browser_forgery():
     app = Application()
     try:
-        created = app.create({"model_id": "TsenseI_v3_2_withid", "side": "left", "input_source": "wuji_glove", "recording": False})
+        created = app.create({"model_id": "A3.2_v1.2", "side": "left", "input_source": "wuji_glove", "recording": False})
         token = created["session"]
         app.wuji_create({"session": token})
         session = app.get(token)
@@ -220,7 +220,7 @@ def test_application_uses_server_observation_not_browser_forgery():
 def test_combined_wuji_request_deduplicates_and_never_uses_browser_skeleton():
     app = Application()
     try:
-        created = app.create({"model_id": "TsenseI_v3_2_withid", "side": "left",
+        created = app.create({"model_id": "A3.2_v1.2", "side": "left",
                               "input_source": "wuji_glove", "recording": False})
         token = created['session']
         app.wuji_create({'session': token})
@@ -251,7 +251,7 @@ def test_combined_wuji_request_deduplicates_and_never_uses_browser_skeleton():
 def test_combined_wuji_request_rejects_non_wuji_session():
     app = Application()
     try:
-        token = app.create({'model_id':'TsenseI_v3_2_withid','recording':False})['session']
+        token = app.create({'model_id':'A3.2_v1.2','recording':False})['session']
         with pytest.raises(ValueError, match='Wuji'):
             app.wuji_frame({'session':token})
     finally:

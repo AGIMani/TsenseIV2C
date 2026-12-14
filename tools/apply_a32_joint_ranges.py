@@ -22,13 +22,15 @@ from a32_kinematics.joint_coordinates import (
     thumb_zero_manifest,
     initial_pose, is_finger_swing, requested_limits, thumb_origin_offset,
 )
-from hand_profiles import PIANO_MODEL_ID
+from hand_profiles import MODEL_ID
 
 
 def apply_urdf_coordinates(root, *, model_id="TsenseI_v3_2"):
     """Apply ranges, swing alignment and the reference thumb zero once."""
-    if model_id == PIANO_MODEL_ID:
-        return root  # Its source CAD already supplies signed axes, limits and thumb zero.
+    if model_id == MODEL_ID:
+        if root.get("a32_joint_coordinates") not in (None, COORDINATE_VERSION):
+            raise ValueError("A3.2 v1.2 requires the original signed joint coordinates")
+        return root  # The source CAD defines axes, limits and thumb zero.
     authored_cad = (model_id == "TsenseI_v3_2_withid"
                     and root.get("a32_cad_source") == WITHID_CAD_VERSION)
     replacement_cad = (model_id == "TsenseI_v3_2_withid"
@@ -128,10 +130,14 @@ def sync_installed_assets(model_ids=None):
     selected_models = tuple(A32_MODEL_IDS if model_ids is None else model_ids)
     for model_id in selected_models:
         profile = load_hand_profile(model_id)
+        if model_id == MODEL_ID:
+            from generate_profile_collision import generate_profile
+            generate_profile(model_id)
+            continue
         geometry = yaml.safe_load((profile.root / "collision_geometry.yaml").read_text(encoding="utf-8"))
         for side in ("left", "right"):
             path = profile.path("urdf", side)
-            if model_id != PIANO_MODEL_ID:
+            if model_id != MODEL_ID:
                 write_xml(path, apply_urdf_coordinates(ET.parse(path).getroot(), model_id=model_id))
             model = UrdfModel(path)
             write_xml(profile.path("mjcf", side), build_mjcf(model, geometry, side, model_id))

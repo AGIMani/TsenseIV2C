@@ -1,5 +1,6 @@
 // Native SDK calls are executed in the local Python service, not Web Serial.
 import {collisionProtectionLabel} from './control-readiness.js';
+
 export class A32SdkPanel {
   constructor({api, ensureSession, currentSession, isRunning, notice, record, display}) {
     Object.assign(this, {api, ensureSession, currentSession, isRunning, notice, record, display});
@@ -12,7 +13,7 @@ export class A32SdkPanel {
     this.$('a32-transport').addEventListener('change', () => this.render());
   }
   configure(model, side, available) {
-    this.reset(); this.enabled = ['TsenseI_v3_2_withid', 'TsenseI_A3.2_withid_piano'].includes(model);
+    this.reset(); this.enabled = model === 'A3.2_v1.2';
     this.available = available; this.side = side;
     this.$('a32-sdk-panel').hidden = !this.enabled;
     this.render();
@@ -48,9 +49,9 @@ export class A32SdkPanel {
     const homing = !!s.homing_active;
     const armIssue = !allowed ? '本机 SDK 或手侧不可用' : !connected ? '请先连接 SDK'
       : !this.isRunning() ? '请先开始识别' : homing ? '自研电机找零中'
-      : s.arm_issue || s.control_telemetry_issue || (!s.telemetry_seen ? '首次开启请先接收一包有效的 A3 手部遥测' : s.feedback_valid === false ? '开启下发需要本次连接的新鲜完整反馈' : '');
+      : s.arm_issue || s.control_telemetry_issue || '';
     this.$('a32-sdk-state').textContent = !this.available ? '预览可用 · 实物控制需本机原生 SDK 服务'
-      : s.last_error || (homing ? '自研电机找零中' : connected ? s.armed ? s.sample_collision?.limited ? `碰撞相关手指保持：${(s.held_fingers || []).join('、')}` : 'SDK 实时下发中' : armIssue || '已连接 · 实时下发关闭' : '未连接');
+      : s.last_error || (homing ? '自研电机找零中' : connected ? s.armed ? 'SDK 实时下发中' : armIssue || '已连接 · 实时下发关闭' : '未连接');
     this.$('a32-connect').textContent = connected ? '断开 SDK' : '连接 SDK';
     this.$('a32-connect').disabled = !allowed || busy;
     this.$('a32-transport').disabled = connected || busy;
@@ -64,7 +65,7 @@ export class A32SdkPanel {
     this.$('a32-arm').textContent = s.armed ? '关闭实时下发' : '开启实时下发';
     this.$('a32-stop').disabled = !connected;
     this.$('a32-sdk-detail').textContent = connected
-      ? `18 路 self + 2 路 MIT · 已写入 ${s.sample_ticks || 0} 帧 · 遥测 ${s.telemetry_age_ms ?? '—'} ms · ${s.control_telemetry_issue || (!s.telemetry_seen ? '等待首包遥测' : s.feedback_valid ? '反馈就绪' : '反馈过期或不完整，重新开启前需更新反馈')}${s.seed_missing?.length ? ` · ${s.seed_missing.length} 路反馈无法用于起步` : ''}`
+      ? `18 路 self + 2 路 MIT · 已写入 ${s.sample_ticks || 0} 帧 · 遥测 ${s.telemetry_age_ms ?? '—'} ms · ${s.control_telemetry_issue || (!s.telemetry_seen ? '尚无遥测，使用软件姿态' : s.feedback_valid ? '反馈就绪' : '反馈过期或不完整，缺失关节使用软件姿态')}${s.seed_missing?.length ? ` · ${s.seed_missing.length} 路反馈无法用于起步` : ''}`
       : '由本机服务连接机械手，USB 自动选择 H7 CDC，ETH 使用 TCP 5001。';
     if (s.collision_mode) this.$('a32-sdk-detail').textContent += ` · ${collisionProtectionLabel(s.collision_mode)}`;
     if (s.telemetry_units?.self_current === 'A') this.$('a32-sdk-detail').textContent += ' · 电流反馈 A · 找零 Iq 仍为码值';

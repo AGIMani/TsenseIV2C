@@ -35,7 +35,7 @@ async function download(button,name){
   return (await readFile(`${out}/${name}`,"utf8")).trim().split(/\r?\n/).map(JSON.parse);
 }
 try{
-  await page.goto(base+"/?model=TsenseI_v3_2_withid");await page.waitForFunction(()=>!document.querySelector("#start").disabled);
+  await page.goto(base+"/?model=A3.2_v1.2");await page.waitForFunction(()=>!document.querySelector("#start").disabled);
   await page.locator("label:has(#recording)").click();assert.equal(await page.locator("#recording").isChecked(),false);
   await page.locator("#diagnostic-panel summary").click();
   await page.locator("#diagnostic-directory").click();

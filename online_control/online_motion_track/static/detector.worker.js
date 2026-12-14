@@ -13,13 +13,27 @@ self.onmessage = async ({ data }) => {
         "/vendor/mediapipe/wasm",
         true,
       );
+      let renderer = "", softwareRenderer = false;
+      if (data.webcam && !data.cpuTrial) {
+        // An available WebGL context can still be emulated entirely in software.
+        try {
+          const probe = typeof OffscreenCanvas === "undefined" ? null : new OffscreenCanvas(1, 1).getContext("webgl2", {powerPreference:"high-performance"});
+          if (probe) {
+            const ext = probe.getExtension("WEBGL_debug_renderer_info");
+            renderer = ext ? probe.getParameter(ext.UNMASKED_RENDERER_WEBGL) : "";
+            softwareRenderer = /swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render/i.test(renderer);
+            probe.getExtension("WEBGL_lose_context")?.loseContext();
+          }
+        } catch { /* The optional renderer query may be blocked by the browser. */ }
+      }
+      const numHands = data.numHands === 1 ? 1 : 2;
       const options = {
         baseOptions: {
           modelAssetPath: "/hand_landmarker.task",
           delegate: "GPU",
         },
         runningMode: "VIDEO",
-        numHands: 2,
+        numHands,
         minHandDetectionConfidence: 0.5,
         minHandPresenceConfidence: 0.5,
         minTrackingConfidence: 0.5,
@@ -27,11 +41,17 @@ self.onmessage = async ({ data }) => {
       let delegate = "GPU",
         fallbackReason = null;
       try {
-        detector = await HandLandmarker.createFromOptions(fileset, {
+        if (softwareRenderer || data.cpuTrial) {
+          delegate = "CPU";
+          detector = await HandLandmarker.createFromOptions(fileset, {
+            ...options, baseOptions: {...options.baseOptions, delegate}
+          });
+        } else detector = await HandLandmarker.createFromOptions(fileset, {
           ...options,
           canvas: new OffscreenCanvas(1, 1),
         });
       } catch (error) {
+        if (delegate === "CPU") throw error;
         fallbackReason = String(error.message || error);
         delegate = "CPU";
         // Reload the ESM factory if a partially constructed GPU task failed.
@@ -41,7 +61,7 @@ self.onmessage = async ({ data }) => {
           baseOptions: { ...options.baseOptions, delegate: "CPU" },
         });
       }
-      self.postMessage({ type: "ready", delegate, fallbackReason });
+      self.postMessage({ type: "ready", delegate, fallbackReason, softwareRenderer, renderer, numHands });
     } else if (data.type === "frame") {
       const started = performance.now();
       try {

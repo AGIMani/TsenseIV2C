@@ -8,7 +8,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'src'), str(ROOT / 'tools')]
-from hand_profiles import load_hand_profile
+from hand_profiles import A32_MODEL_IDS, load_hand_profile
 from keypoint_pose_presets import COMMON_PRESETS, kapandji_target, make_preset, model_flexion_hint
 
 PRESETS = [key for key, _ in COMMON_PRESETS] + [f'kapandji_{i}' for i in range(1, 11)]
@@ -16,7 +16,7 @@ EDGES = [(0, base) for base in (1, 5, 9, 13, 17)] + [
     (index, index + 1) for base in (1, 5, 9, 13, 17) for index in range(base, base + 3)]
 
 
-@pytest.fixture(scope='module', params=[(model, side) for model in ('TsenseI_v3_2', 'TsenseI_v3_2_withid')
+@pytest.fixture(scope='module', params=[(model, side) for model in A32_MODEL_IDS
                                        for side in ('left', 'right')])
 def skeleton(request):
     model, side = request.param

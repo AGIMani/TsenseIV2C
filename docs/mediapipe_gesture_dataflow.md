@@ -1,4 +1,6 @@
-# MediaPipe 21 关键点之后的数据流
+# MediaPipe 21 关键点之后的数据流（历史版本）
+
+> 本文记录旧版桌面程序。当前网页使用 [SDK 适配器](../src/a32_kinematics/native_retarget.py) 和 [21 点标定与 FK](../src/TsenseI_retargeting/)。
 
 本文描述程序启动后，从 **MediaPipe Hand Landmarker 输出 21 个关键点** 起，到主界面 URDF 显示与 USB 下发 H7 为止的数据路径。
 
@@ -12,7 +14,7 @@
 | 阶段 | 文件 |
 |------|------|
 | 推理与后处理 | [`src/skeleton/tracker.py`](../src/skeleton/tracker.py) |
-| 重定向（Topo） | [`src/utils/retarget_runtime.py`](../src/utils/retarget_runtime.py)、[`TsenseI_retargeting/toporetarget.py`](../TsenseI_retargeting/toporetarget.py) |
+| 重定向（Topo） | `src/utils/retarget_runtime.py`、`TsenseI_retargeting/toporetarget.py` |
 | MuJoCo 碰撞投影 | [`src/physics/mujoco_filter.py`](../src/physics/mujoco_filter.py) |
 | 主窗闸门 / 显示 / 共享轨迹 | [`src/app/widget.py`](../src/app/widget.py) |
 | Ruckig 插补 | [`src/utils/ruckig_interpolator.py`](../src/utils/ruckig_interpolator.py) |
@@ -175,7 +177,7 @@ flowchart TD
 
 **目标：** 把 MediaPipe Hands 的 **21 个世界坐标关键点**（米制）求解成机器人手 **21 个可控关节角**（弧度），供后续碰撞投影、Ruckig、URDF 显示与 USB 下发使用。
 
-当前默认算法为 **Topo**（`TsenseI_retargeting.TopoRetargeter`），由 [`src/utils/retarget_runtime.py`](../src/utils/retarget_runtime.py) 包装后供 Tracker 调用。
+当前默认算法为 **Topo**（`TsenseI_retargeting.TopoRetargeter`），由 `src/utils/retarget_runtime.py` 包装后供 Tracker 调用。
 
 ```mermaid
 flowchart TB
@@ -254,7 +256,7 @@ cfg = retarget_hand(
 
 ### 3.2 MediaPipe 21 点编号（求解器硬约定）
 
-与 [`TsenseI_retargeting/landmarks.py`](../TsenseI_retargeting/landmarks.py) / MediaPipe Hands 一致：
+与 [`src/TsenseI_retargeting/landmarks.py`](../src/TsenseI_retargeting/landmarks.py) / MediaPipe Hands 一致：
 
 | ID | 名称 | 链 |
 |----|------|-----|
@@ -336,7 +338,7 @@ Topo 启动时从 `HAND_MODEL_DIR`（默认 [`assets/hands/TsenseI_hand`](../ass
 
 ### 3.5 `TopoRetargeter.retarget` 逐步算法
 
-实现：[`TsenseI_retargeting/toporetarget.py`](../TsenseI_retargeting/toporetarget.py)。  
+旧版实现文件 `TsenseI_retargeting/toporetarget.py` 已移除。
 核心思想：**不直接拟合绝对关键点位置**（人手与机器人比例、标定误差大），而是匹配 **相对骨方向** 与 **掌心拓扑（Delaunay Laplacian）**，并在关节限位内用 DAQP 做有约束 SQP。
 
 #### 步骤 A — 尺度对齐 `_source_points_in_robot_scale`
@@ -469,10 +471,10 @@ r =
 | 职责 | 路径 |
 |------|------|
 | Tracker 调用 / 手腕系 / 暖启动 | [`src/skeleton/tracker.py`](../src/skeleton/tracker.py) |
-| 统一入口、镜像、消毒、参数 | [`src/utils/retarget_runtime.py`](../src/utils/retarget_runtime.py) |
-| Topo 求解器 | [`TsenseI_retargeting/toporetarget.py`](../TsenseI_retargeting/toporetarget.py) |
-| 21 点拓扑常量 | [`TsenseI_retargeting/landmarks.py`](../TsenseI_retargeting/landmarks.py) |
-| URDF FK + 关键点 YAML | [`TsenseI_retargeting/fk/`](../TsenseI_retargeting/fk/) |
+| 统一入口、镜像、消毒、参数 | `src/utils/retarget_runtime.py` |
+| Topo 求解器 | `TsenseI_retargeting/toporetarget.py` |
+| 21 点拓扑常量 | [`src/TsenseI_retargeting/landmarks.py`](../src/TsenseI_retargeting/landmarks.py) |
+| URDF FK + 关键点 YAML | [`src/TsenseI_retargeting/fk/`](../src/TsenseI_retargeting/fk/) |
 | 手模资产 | [`assets/hands/TsenseI_hand/`](../assets/hands/TsenseI_hand/) |
 
 ---

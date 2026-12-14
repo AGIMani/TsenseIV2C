@@ -9,16 +9,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 from hand_profiles import load_hand_profile
-from TsenseI_retargeting import TopoRetargeter
 from online_control.online_motion_track.pipeline_v3_2.analyze_middle import extension_events, crossing_delay
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_middle_extension_reaches_target_in_two_frames_with_stable_tail(side):
-    profile = load_hand_profile("TsenseI_v3_2")
-    solver = profile.create_reference_retargeter(side)
-    legacy = TopoRetargeter(replace(solver.config, lambda_smooth=2.5, lambda_reg=2.5,
-                                  init_max_iters=1, topo_max_iters=2))
+    profile = load_hand_profile()
+    solver = profile.create_retargeter(side)
     limits = profile.joint_limits(side)
     fist = profile.init_pose(side)
     for name, (lo, hi) in limits.items():
@@ -26,33 +23,25 @@ def test_middle_extension_reaches_target_in_two_frames_with_stable_tail(side):
                 and any(f"_{j}_" in name for j in ("MCP", "PIP", "DIP"))):
             fist[name] = float(np.clip(1.2, lo, hi))
     extended = {n: float(np.clip(0.0, *limits[n])) if "_mid_" in n else v for n, v in fist.items()}
-    # Current assets stop at 0.005 rad; measure error from the reachable target.
     target = np.degrees([extended[f"{side}_hand_mid_{j}_joint"] for j in ("MCP", "PIP", "DIP")])
     source_fist, source_extended = [solver.fk.compute(q) for q in (fist, extended)]
-    traces = []
-    for engine in (legacy, solver):
-        for _ in range(25):
-            assert engine.retarget(source_fist, include_artifacts=False).success
-        angles = []
-        for _ in range(12):
-            result = engine.retarget(source_extended, include_artifacts=False)
-            assert result.success
-            assert all(np.isfinite(v) and limits[n][0] <= v <= limits[n][1]
-                       for n, v in result.joint_values.items())
-            angles.append([result.joint_values[f"{side}_hand_mid_{j}_joint"] for j in ("MCP", "PIP", "DIP")])
-        traces.append(np.degrees(angles)-target)
-    old, fixed = traces
-    assert old[1].max() > 30  # The regression input actually exposes old lag.
+    for _ in range(25):
+        assert solver.retarget(source_fist, include_artifacts=False).success
+    angles = []
+    for _ in range(12):
+        result = solver.retarget(source_extended, include_artifacts=False)
+        assert result.success
+        assert all(np.isfinite(v) and limits[n][0] <= v <= limits[n][1]
+                   for n, v in result.joint_values.items())
+        angles.append([result.joint_values[f"{side}_hand_mid_{j}_joint"] for j in ("MCP", "PIP", "DIP")])
+    fixed = np.degrees(angles) - target
     assert np.abs(fixed[1]).max() < 5
     assert np.abs(fixed[-3:]).max() < .1
     assert np.abs(np.diff(fixed[-3:], axis=0)).max() < .1
 
 
-def test_tuning_is_scoped_to_profiles_and_does_not_override_assets():
-    from TsenseI_retargeting import TopoRetargetConfig
-    assert load_hand_profile("TsenseI_v2").retarget_options["lambda_reg"] == .1
-    assert TopoRetargetConfig().lambda_reg == 2.5
-    bad = replace(load_hand_profile("TsenseI_v3_2"), retarget_options={"urdf_path": "wrong.urdf"})
+def test_retarget_options_cannot_override_assets():
+    bad = replace(load_hand_profile(), retarget_options={"urdf_path": "wrong.urdf"})
     with pytest.raises(ValueError, match="must not override model assets"):
         bad.create_retargeter()
 

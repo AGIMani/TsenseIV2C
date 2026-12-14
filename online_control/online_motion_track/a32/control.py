@@ -37,9 +37,14 @@ class A32Control(SafeTrajectoryMixin):
         self._native_child_id = None
         self._native_drops = 0
         self._native_status = {}
+        self._lead_ticks = 4
+        self._local_motion = None
+        self._local_solver_lock = threading.Lock()
         self.pose = profile.init_pose(side)
         self.names = tuple(self.pose)
         self.target = dict(self.pose)
+        self.motor_scales = {}
+        self._last_scaled_pose = None
         self.lock = threading.RLock()
         self.done = threading.Event()
         self.armed = False
@@ -156,9 +161,37 @@ class A32Control(SafeTrajectoryMixin):
 
     def _preview_targets(self, pose):
         try:
+            if self.motor_scales and isinstance(self.device, A32Device):
+                return self.device.prepare_targets(pose, clamp=False, control=True, motor_scales=self.motor_scales)
             return self.device.prepare_targets(pose, clamp=False)
         except Exception:
             return {}
+
+    def _write_candidate(self, candidate):
+        # Only the in-process fallback uses this path.
+        send = getattr(self.device, "send_control_targets", None)
+        if send is None:
+            return self.device.send_joint_targets(candidate, clamp=False)
+        scaled_pose = None
+        if self.guard and (self.motor_scales or self._last_scaled_pose) and isinstance(self.device, A32Device):
+            if self.motor_scales:
+                slots = self.device.prepare_targets(candidate, clamp=False, control=True,
+                                                    motor_scales=self.motor_scales)
+                scaled_pose = {c["joint"]: self.device._inverse(c, slots[
+                    "mit_pos" if c["channel"] == "mit" else "self"][c["index"]]) for c in self.device.channels}
+            start, end = self._last_scaled_pose or self.pose, scaled_pose or candidate
+            steps = max(1, math.ceil(max(abs(end[n] - start[n]) for n in self.names) / .025))
+            try:
+                for i in range(1, steps + 1):
+                    self.guard.filter.sync_pose_from_dict({
+                        n: start[n] + (end[n] - start[n]) * i / steps for n in self.names})
+                    if self.guard.filter.data.ncon:
+                        raise ValueError("补偿后 SDK 槽位对应的姿态存在碰撞，已停止下发")
+            finally:
+                self.guard.filter.sync_pose_from_dict(candidate)
+        targets = send(candidate, clamp=False, motor_scales=self.motor_scales)
+        self._last_scaled_pose = scaled_pose
+        return targets
 
     def _observe(self):
         with control_waiter(self.done) as wait:
@@ -236,9 +269,11 @@ class A32Control(SafeTrajectoryMixin):
 
     def solver_anchor(self):
         with self.lock:
-            # The last successful write (or acknowledged seed) is published by
-            # the observer. A solver/stop never waits for telemetry JSON here.
             return self.generation, dict(self.pose) if self.armed else None
+
+    def forecast(self):
+        # Observation IPC must not own the STOP/heartbeat lock.
+        return self.native.forecast(self._lead_ticks)
 
     def reset_source(self):
         with self.lock:
@@ -297,8 +332,6 @@ class A32Control(SafeTrajectoryMixin):
             return "请先连接 SDK"
         if state.get("telemetry_age_ms", -1) >= 0:
             self.telemetry_seen = True
-        if not self.telemetry_seen:
-            return "首次开启请先接收一包有效的 A3 手部遥测"
         if state.get("hand_side") and state["hand_side"] != self.side:
             return "遥测左右手与所选模型不一致"
         for i, motor in enumerate(state.get("mit", [])):
@@ -309,24 +342,58 @@ class A32Control(SafeTrajectoryMixin):
     def arm_issue(self, state):
         if not self.tracking_started:
             return "请先开始识别"
-        if not self.direct_mode and not self.collision_enabled and self.mode != "off":
+        if not self.native and not self.direct_mode and self.mode == "mink" and self.guard is None:
             return "Mink 避碰的采样碰撞检查尚未就绪"
         if state.get("homing_active"):
             return "自研电机找零中"
         return self.telemetry_issue(state)
 
-    def push(self, pose, frame_id, *, generation=None, captured_monotonic=None):
+    def push(self, pose, frame_id, *, generation=None, captured_monotonic=None, motor_scales=None, segment=None):
+        if captured_monotonic is None:
+            captured_monotonic = time.monotonic()
+        # Web solves arrive via the separate solver process. A low-level
+        # caller may plan locally, but must never own the STOP lock during IK.
+        if self.native and segment is None:
+            with self.lock:
+                if generation is None:
+                    generation = self.generation
+                if generation != self.generation:
+                    return False
+                local = self.armed and self.collision_enabled
+                motion = self._local_motion
+            if local:
+                if motion is None:
+                    raise ValueError("Mink 未提供已校验的轨迹")
+                with self._local_solver_lock:
+                    with self.lock:
+                        if generation != self.generation:
+                            return False
+                    forecast = self.forecast()
+                    pose, path = motion.replan(forecast, pose, motor_scales)
+                    segment = (forecast, path)
         with self.lock:
             now = time.monotonic()
             if generation is not None and generation != self.generation:
                 return False
-            if captured_monotonic is None:
-                captured_monotonic = now
             if not math.isfinite(captured_monotonic) or not 0 <= now - captured_monotonic < self.INPUT_TIMEOUT:
                 return False
             target = self.device.constrain_pose(pose)
             if self.native and self.armed:
-                if not self.native.publish(target, frame_id, int(captured_monotonic * 1e9)):
+                captured_ns = int(captured_monotonic * 1e9)
+                if self.collision_enabled:
+                    if segment is None:
+                        raise ValueError("Mink 未提供已校验的轨迹")
+                    forecast, path = segment
+                    if (forecast["epoch"] != self.native.epoch or
+                            tuple(target[n] for n in self.native.names) != tuple(path.rows[-1, 0])):
+                        return False
+                    # Reserve one delivery tick, including after a missed
+                    # deadline. Never queue a whole input backlog after a spike.
+                    elapsed = (time.monotonic_ns() - forecast["stamp"]) / 2_000_000
+                    self._lead_ticks = max(2, min(16, max(self._lead_ticks-2, math.ceil(elapsed)+1)))
+                    if path.retain_previous or not self.native.publish_path(path, frame_id, captured_ns):
+                        return False
+                elif not self.native.publish(target, frame_id, captured_ns, motor_scales=motor_scales):
                     return False
             for finger, requested in (() if self.native else list(self.finger_holds.items())):
                 context = self.finger_hold_context.get(finger, {})
@@ -334,6 +401,7 @@ class A32Control(SafeTrajectoryMixin):
                 if neighbour_moved or max(abs(target[n] - q) for n, q in requested.items()) > .005:
                     del self.finger_holds[finger]
                     self.finger_hold_context.pop(finger, None)
+            self.motor_scales = dict(motor_scales or {})
             self.target = dict(target)
             self.target_at = time.monotonic()
             self.frame_id = frame_id
@@ -395,15 +463,27 @@ class A32Control(SafeTrajectoryMixin):
                     raise ValueError("起步姿态存在碰撞，请先调整姿态")
         # Preparing the solver seed can block in IPC. Stop can revoke this
         # attempt while it is pending, before any enable frame is written.
+        local_motion = None
         if prepare_seed is not None:
             prepare_seed(seed)
+        elif self.native and self.collision_enabled:
+            # Low-level callers without the web solver still need a validated
+            # seed before the first write. Keep their solver for later targets.
+            from .native_mink import NativeMinkGuard, NativeMinkMotion
+            guard = NativeMinkGuard(self.profile, self.side)
+            guard.project(seed, confirmed_pose=seed)
+            local_motion = NativeMinkMotion(guard, self.device)
         with self.lock:
             if generation != self.generation:
                 raise ValueError("A3.2 enable was cancelled while preparing the start pose")
             self._seed(seed)
+            self.motor_scales = {}
+            self._last_scaled_pose = None
             try:
                 if self.native:
-                    self.device.arm_tracking(seed, self.direct_mode, self.collision_enabled, expected_epoch)
+                    self.device.arm_tracking(seed, self.direct_mode, expected_epoch, segmented=self.collision_enabled)
+                    self._lead_ticks = 4
+                    self._local_motion = local_motion
                 else:
                     self.device.enable_all(start_pose=seed)
             except Exception as exc:
@@ -475,13 +555,7 @@ class A32Control(SafeTrajectoryMixin):
             self.pose = dict(zip(self.native.names, status["pose"]))
             self.ruckig_output_joint_angles_rad = (None if self.direct_mode else
                 dict(zip(self.native.names, status["raw"])))
-            held = status.get("held_mask", 0)
-            self.finger_holds = {name: {} for i, name in enumerate(("thumb", "index", "mid", "ring", "pinky"))
-                                 if held & (1 << i)}
-            self.phase = "collision_limited" if held else (
-                "tracking" if time.monotonic() - self.target_at < self.INPUT_TIMEOUT else "holding")
-            self.sample_collision = {"mode": "stop", "checked": self.collision_enabled,
-                                     "limited": bool(held), "held_fingers": list(self.finger_holds)}
+            self.phase = "tracking" if time.monotonic() - self.target_at < self.INPUT_TIMEOUT else "holding"
         self.timing_violations = {key: status[key] for key in ("below_1ms", "above_4ms", "samples")}
 
     def _observe_writes(self):
@@ -596,7 +670,7 @@ class A32Control(SafeTrajectoryMixin):
                             raise ValueError(f'相邻下发目标步进超限：{name}')
                 planned = time.perf_counter()
                 try:
-                    targets = getattr(self.device, 'send_control_targets', self.device.send_joint_targets)(candidate, clamp=False)
+                    targets = self._write_candidate(candidate)
                 except Exception as exc:
                     self._record("record_command", self._preview_targets(candidate), pose=candidate,
                                  sent=False, error=exc, control_dt_s=dt, planner_dt_s=planner_dt, frame_id=self.frame_id,
@@ -699,7 +773,7 @@ class A32Control(SafeTrajectoryMixin):
                     "hand_recent": time.monotonic() - self.target_at <= self.INPUT_TIMEOUT,
                     "tracking_started": self.tracking_started, "arm_issue": self.arm_issue(state),
                     "telemetry_seen": self.telemetry_seen, "control_telemetry_issue": telemetry_issue,
-                    "sample_collision_ready": self.collision_enabled,
+                    "sample_collision_ready": self.guard is not None,
                     "collision_mode": "off" if self.direct_mode else self.mode,
                     "direct_mode": self.direct_mode,
                     "collision_protection_enabled": self.collision_enabled,
@@ -712,8 +786,8 @@ class A32Control(SafeTrajectoryMixin):
                     "ruckig_joint_angles_rad": dict(self.pose), "target_joint_angles_rad": dict(self.target),
                     "ruckig_output_joint_angles_rad": (dict(self.ruckig_output_joint_angles_rad)
                         if not self.direct_mode and self.ruckig_output_joint_angles_rad is not None else None),
-                    "sample_collision": self.sample_collision if self.collision_enabled else {
-                        "mode": "off" if self.direct_mode else self.mode,
+                    "sample_collision": self.sample_collision if self.guard is not None else {
+                        "mode": "off",
                         "checked": False, "protection_enabled": False,
                         "resolution": "disabled"}, "last_sent": self.last_sent,
                     "transport": "native_sdk", "control_process": "cpp" if self.native else "python",

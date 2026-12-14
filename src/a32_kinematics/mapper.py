@@ -23,11 +23,11 @@ SOURCE_TO_PROJECT = {
     "left_hand_pinky_SWING_joint": "left_hand_pinky_swing_joint",
 }
 
-A32_MODEL_IDS = ("TsenseI_v3_2", "TsenseI_v3_2_withid", "TsenseI_A3.2_withid_piano")
+A32_MODEL_IDS = ("TsenseI_v3_2", "A3.2_v1.2")
 
 
 def model_joint_to_source_sign(model_id: str, joint_name: str) -> float:
-    """Both application models use the SDK's direct signed swing commands."""
+    """The v1.2 model uses the SDK's direct signed swing commands."""
     if model_id not in A32_MODEL_IDS:
         raise ValueError(f"Unsupported A3.2 model: {model_id}")
     return 1.0
@@ -41,7 +41,7 @@ class A32MotorTargets:
     linear_strokes_mm: dict[str, float]
     rotary_positions_deg: dict[str, float]
     clamped_joints_rad: dict[str, float]
-    model_id: str = "TsenseI_v3_2"
+    model_id: str = "A3.2_v1.2"
 
     def as_dict(self) -> dict:
         return {
@@ -63,10 +63,10 @@ class A32StrokeMapper:
     the SDK calibrated closed-loop solver. Strict conversion rejects angles
     outside application limits; preview clamps and reports affected joints.
     """
-    model_id = "TsenseI_v3_2"
+    model_id = "A3.2_v1.2"
 
     def __init__(self, hand_side: str = "left", *, method: str = "lut",
-                 model_id: str = "TsenseI_v3_2"):
+                 model_id: str = "A3.2_v1.2"):
         if hand_side not in ("left", "right"):
             raise ValueError("A3.2 hand_side must be left or right")
         self.hand_side = hand_side

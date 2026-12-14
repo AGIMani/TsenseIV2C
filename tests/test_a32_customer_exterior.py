@@ -1,4 +1,4 @@
-"""Geometry and source fidelity checks for the 2026-11-16 replacement CAD."""
+"""Geometry and source fidelity checks for the v1.2 wrist-flange CAD."""
 from pathlib import Path
 import sys
 import hashlib
@@ -12,15 +12,15 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "tools")]
 from TsenseI_retargeting.fk.urdf import UrdfModel
-from import_a32_customer_exterior import JOINT_SUFFIXES, LINK_SUFFIXES, MIRROR, mirror_stl
+MIRROR = np.array([1., -1., 1.])
 
-ASSETS = ROOT / "assets/hands/TsenseI_hand_v3_2_withid"
+ASSETS = ROOT / "assets/hands/A3.2_v1.2"
 
 
 class CustomerExteriorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.models = {side: UrdfModel(ASSETS / "urdf" / f"TsenseI_hand_{side}_v3_2_withid.urdf")
+        cls.models = {side: UrdfModel(ASSETS / "urdf" / f"{side}.urdf")
                       for side in ("left", "right")}
         cls.points = {side: yaml.safe_load((ASSETS / ("robot_keypoints_21" +
                          ("_right" if side == "right" else "") + ".yaml")).read_text())["keypoints"]
@@ -30,44 +30,32 @@ class CustomerExteriorTests(unittest.TestCase):
         mapping = yaml.safe_load((ASSETS / "source_mapping.yaml").read_text())
         for side, model in self.models.items():
             by_name = {j.get("name"): j for j in model.root.findall("joint")}
-            for name, source in mapping["source_joint_attributes"][side].items():
+            for name, source in mapping["name_mapping"][side]["source_joints"].items():
                 joint = by_name[mapping["name_mapping"][side]["joints"][name]]
                 for element in ("origin", "axis", "limit"):
                     self.assertEqual(source[element], joint.find(element).attrib)
                 for element in ("parent", "child"):
                     self.assertEqual(mapping["name_mapping"][side]["links"][source[element]["link"]],
                                      joint.find(element).get("link"))
-            self.assertEqual(len(model.root.findall(".//visual")), 37)
+            self.assertEqual(len(model.root.findall(".//visual")), 80)
             self.assertEqual(len(model.joint_names()), 20)
             self.assertFalse(model.missing_meshes())
 
-    def test_every_supplied_mesh_is_byte_identical_and_hashes_match(self):
+    def test_deployed_urdfs_and_meshes_match_import(self):
         mapping = yaml.safe_load((ASSETS / "source_mapping.yaml").read_text())
-        for name, digest in mapping["imported_files_sha256"].items():
-            self.assertEqual(hashlib.sha256((ASSETS / name).read_bytes()).hexdigest(), digest, name)
         for name, digest in mapping["installed_sha256"].items():
             self.assertEqual(hashlib.sha256((ASSETS / name).read_bytes()).hexdigest(), digest, name)
-        for side in ("left", "right"):
-            self.assertGreater(len(list((ASSETS / "meshes" / side).rglob("*.stl"))), 50)
-            source = mapping["source_inertial_attributes"][side]
-            for name, attrs in source.items():
-                link = self.models[side].root.find("./link[@name='" + mapping["name_mapping"][side]["links"][name] + "']")
-                for tag, expected in attrs.items():
-                    self.assertEqual(link.find("inertial/" + tag).attrib, expected)
+        for side in self.models:
+            self.assertEqual(len(self.models[side].root.findall(".//collision")), 24)
+            data = yaml.safe_load((ASSETS / ("robot_keypoints_21" +
+                         ("_right" if side == "right" else "") + ".yaml")).read_bytes())
+            self.assertEqual(data["urdf_sha256"], mapping["installed_sha256"][data["urdf_path"]])
+            self.assertEqual(data["base_link"], "palm_link")
+            self.assertEqual(data["keypoints"][0]["local_xyz"], [0., 0., 0.])
 
     def test_project_contains_only_the_two_active_urdfs(self):
-        found = set()
-        for folder, dirs, files in os.walk(ROOT):
-            dirs[:] = [d for d in dirs if d not in (".git", ".venvs", "node_modules", ".work")]
-            found.update(Path(folder) / name for name in files if name.lower().endswith((".urdf", ".xacro")))
-        # The native IK SDK ships two reference URDFs for calibration conversion.
-        sdk_models = ROOT / "vendor/tsensei-retarget/models"
-        found -= {sdk_models / f"{side}.urdf" for side in self.models}
-        self.assertEqual(found, {ASSETS / "urdf" / f"TsenseI_hand_{side}_v3_2_withid.urdf" for side in self.models})
-        for side in self.models:
-            base = __import__('json').loads((ASSETS / f"source_package/{side}/config/base_frame.json").read_text())
-            self.assertEqual(base["selected_hole_number"], 1)
-            self.assertEqual(base["mounting_face_new_z_m"], 0)
+        self.assertEqual(set((ROOT / "assets/hands").rglob("*.urdf")),
+                         {ASSETS / "urdf" / f"{side}.urdf" for side in self.models})
 
     def test_all_link_poses_and_keypoints_mirror_at_equal_angles(self):
         rng = np.random.default_rng(20261116)
@@ -108,7 +96,7 @@ class CustomerExteriorTests(unittest.TestCase):
                 return np.array([[p["ixx"], p["ixy"], p["ixz"]], [p["ixy"], p["iyy"], p["iyz"]], [p["ixz"], p["iyz"], p["izz"]]])
             np.testing.assert_allclose(tensor(b), reflection @ tensor(a) @ reflection, atol=1e-18)
             self.assertGreater(np.linalg.eigvalsh(tensor(a)).min(), 0.)
-        self.assertAlmostEqual(total, 1.053011880784252, places=12)
+        self.assertAlmostEqual(total, 1.1357315075490328, places=12)
 
     def test_keypoint_chains_observe_each_flexion_joint(self):
         for side, model in self.models.items():

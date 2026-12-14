@@ -15,11 +15,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 A30_MODEL_IDS = ()
-PIANO_MODEL_ID = "TsenseI_A3.2_withid_piano"
-PROFILE_PATHS = {
-    "TsenseI_v3_2_withid": ROOT / "assets/hands/TsenseI_hand_v3_2_withid/hand_profile.yaml",
-    PIANO_MODEL_ID: ROOT / "assets/hands" / PIANO_MODEL_ID / "hand_profile.yaml",
-}
+MODEL_ID = "A3.2_v1.2"
+PROFILE_PATHS = {MODEL_ID: ROOT / "assets/hands" / MODEL_ID / "hand_profile.yaml"}
 A32_MODEL_IDS = tuple(PROFILE_PATHS)
 
 
@@ -69,8 +66,6 @@ class HandModelProfile:
 
     def create_retargeter(self, hand_side: str = "left"):
         """Create a fresh solver with the selected hand's kinematics."""
-        if self.retarget_backend == "urdf":
-            return self.create_reference_retargeter(hand_side)
         if self.retarget_backend != "tsensei-retarget":
             raise ValueError(f"Unknown retarget backend: {self.retarget_backend}")
         from a32_kinematics.native_retarget import NativeRetargeter
@@ -82,24 +77,6 @@ class HandModelProfile:
         if reserved.intersection(self.retarget_options):
             raise ValueError("retarget options must not override model assets")
 
-    def create_reference_retargeter(self, hand_side: str = "left"):
-        """Build the analytical URDF solver for this model and side."""
-        from TsenseI_retargeting import TopoRetargetConfig, TopoRetargeter
-        # V2 right assets share calibrated left solver. V3.2 has a true right
-        # URDF and mirrored local points and can solve either side directly.
-        solver_side = self.sides[hand_side].get("solver_side", hand_side)
-        names = tuple(n for n in self.joint_limits(solver_side) if n not in self.fixed_joints)
-        self._check_retarget_assets()
-        # Keep offline reference calculations portable without Pinocchio.
-        options = {"kinematics_backend": "numpy", **self.retarget_options}
-        return TopoRetargeter(TopoRetargetConfig(
-            robot_root=self.root, urdf_path=self.path("urdf", solver_side),
-            keypoints_path=self.path("keypoints", solver_side), joint_names=names,
-            initial_joint_values={name: self.init_pose(solver_side)[name] for name in names}
-                if self.model_id in A32_MODEL_IDS else None,
-            **options,
-        ))
-
     def create_collision_filter(self, hand_side: str = "left"):
         from physics.mujoco_filter import MuJoCoPhysicsFilter
         collision_side = self.sides[hand_side].get("collision_side", hand_side)
@@ -109,7 +86,7 @@ class HandModelProfile:
         return filt
 
 
-def load_hand_profile(model_id: str = "TsenseI_v3_2_withid") -> HandModelProfile:
+def load_hand_profile(model_id: str = MODEL_ID) -> HandModelProfile:
     if model_id not in PROFILE_PATHS:
         raise ValueError(f"Model is not installed: {model_id}")
     path = PROFILE_PATHS[model_id]
@@ -119,7 +96,7 @@ def load_hand_profile(model_id: str = "TsenseI_v3_2_withid") -> HandModelProfile
     return HandModelProfile(model_id, data["display_name"], path.parent,
                             data["sides"], data.get("fixed_joints", {}),
                             bool(data.get("hardware", {}).get("enabled", False)),
-                            dict(data.get("retarget", {})),
+                            data.get("retarget", {}),
                             data.get("mirror_axis", "y"),
                             bool(data.get("right_hand_provisional", False)),
                             data.get("retarget_backend", "tsensei-retarget"))
@@ -131,7 +108,7 @@ class HandModelSession:
     Retarget input is 21 world points in the chosen hand's robot wrist frame,
     not image pixel coordinates. Camera/Quest coordinate conversion is upstream.
     """
-    def __init__(self, model_id: str = "TsenseI_v3_2_withid", hand_side: str = "left"):
+    def __init__(self, model_id: str = MODEL_ID, hand_side: str = "left"):
         self.profile = load_hand_profile(model_id)
         self.hand_side = hand_side
         self.limits = self.profile.joint_limits(hand_side)

@@ -15,15 +15,15 @@ import json, sys
 sys.path[:0]=['.', 'src']
 from a32_driver import A32Device
 from hand_profiles import load_hand_profile
-device=A32Device(model_id='TsenseI_v3_2_withid')
-pose=load_hand_profile('TsenseI_v3_2_withid').init_pose('left')
+device=A32Device(model_id='A3.2_v1.2')
+pose=load_hand_profile('A3.2_v1.2').init_pose('left')
 pose['left_hand_index_PIP_joint']=.55
 swing_joints=[name for name in pose if '_swing_' in name]
 sdk_states=[]
 for angle in (-.2,0.,.2):
  pose.update({name:angle for name in swing_joints})
  targets=device.prepare_targets(pose,clamp=False)
- state={'connected':True,'telemetry_age_ms':0,'hand_side':'left','model_id':'TsenseI_v3_2_withid',
+ state={'connected':True,'telemetry_age_ms':0,'hand_side':'left','model_id':'A3.2_v1.2',
   'self':[{'online':True,'position':v if i in (6,7,14,15) else -v,'target':12.}
           for i,v in enumerate(targets['self'])],
   'mit':[{'online':True,'valid':True,'fault':0,'position':v} for v in targets['mit_pos']]}
@@ -65,7 +65,7 @@ window.feedbackTest = {get viewer(){return viewer;},
   get feedback(){return feedbackViewer;}, sdk:a32Panel, refresh:refreshFeedback};
 `});
   });
-  await page.goto(url + '/?model=TsenseI_v3_2_withid');
+  await page.goto(url + '/?model=A3.2_v1.2');
   await page.waitForFunction(() => window.feedbackTest && !document.querySelector('#start').disabled);
   assert.deepEqual(await page.locator('.workspace h2').allTextContents(),
     ['原始关键点输入', '手势骨架（优化后）', '原始模型跟随', '真实模型反馈']);
@@ -81,7 +81,7 @@ window.feedbackTest = {get viewer(){return viewer;},
     return 2*Math.acos(Math.min(1,Math.abs(q.w)));
   }, fixtures.joint);
   await mkdir(join(root,'logs/feedback_validation'),{recursive:true});
-  for (const model of ['TsenseI_v3_2_withid']) {
+  for (const model of ['A3.2_v1.2']) {
     await page.locator('#hand-model').selectOption(model);
     await page.waitForFunction(() => !document.querySelector('#start').disabled);
     await page.evaluate(state => {
@@ -123,7 +123,7 @@ window.feedbackTest = {get viewer(){return viewer;},
   assert(await page.evaluate(() => document.documentElement.scrollWidth<=innerWidth));
   await page.locator('.workspace').screenshot({path:join(root,'logs/feedback_validation/four-panels-mobile.png')});
   assert.deepEqual(errors, []);
-  console.log('PASS: four panels, A3.2 with ID SDK URDF feedback conversion, signed swing, independent target/measurement, stale/disconnect, model/side switch, mobile');
+  console.log('PASS: four panels, A3.2 v1.2 SDK URDF feedback conversion, signed swing, independent target/measurement, stale/disconnect, model/side switch, mobile');
 } finally {
   await browser?.close();
   server.kill();

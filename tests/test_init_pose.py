@@ -1,11 +1,8 @@
 """All entry points must agree on one zero init pose, independent of hand side."""
 from pathlib import Path
-from types import SimpleNamespace
 import sys
 
-import numpy as np
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -26,14 +23,13 @@ def test_init_is_zero_and_returned_poses_are_independent(side):
     assert set(get_init_pose(side).values()) == {0.0}
 
 
-
-
-
-
-def test_retarget_cold_start_uses_zero_init():
-    from TsenseI_retargeting.toporetarget import TopoRetargeter
-    retargeter = TopoRetargeter()
-    np.testing.assert_array_equal(retargeter.init_q, np.zeros(len(retargeter.joint_names)))
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_retarget_cold_start_uses_zero_init(side):
+    from hand_profiles import load_hand_profile
+    profile = load_hand_profile()
+    native = profile.create_retargeter(side)
+    neutral = native.fk.compute(profile.init_pose(side))
+    assert native.retarget(neutral).joint_values == pytest.approx(profile.init_pose(side), abs=1e-10)
 
 
 def test_synchronized_ruckig_initial_and_reset_positions_are_zero():

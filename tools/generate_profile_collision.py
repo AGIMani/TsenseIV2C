@@ -20,7 +20,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
-from hand_profiles import A30_MODEL_IDS, A32_MODEL_IDS, PIANO_MODEL_ID, load_hand_profile
+from hand_profiles import A30_MODEL_IDS, A32_MODEL_IDS, MODEL_ID, load_hand_profile
 from TsenseI_retargeting.fk.urdf import UrdfModel
 from collision_outer_hull import DEFAULT_ERROR, VERSION as COLLISION_PROXY_VERSION, upgrade_geometry
 
@@ -42,7 +42,7 @@ def initial_geometry(model: UrdfModel, model_id="TsenseI_v3_2") -> dict:
         "ring": ("swing_link", "PIP_link", "DIP_link"),
         "pinky": ("MCP_link", "PIP_link", "DIP_link"),
     }
-    finger_only = model_id.endswith("_withid") or model_id == PIANO_MODEL_ID
+    finger_only = model_id.endswith("_withid") or model_id == MODEL_ID
     if model_id in A30_MODEL_IDS or model_id in A32_MODEL_IDS:
         finger_parts["pinky"] = ("swing_link", "PIP_link", "DIP_link")
     for fi, finger in enumerate(FINGERS):
@@ -110,7 +110,7 @@ def build_mjcf(model: UrdfModel, geometry: dict, side: str, model_id="TsenseI_v3
         attrs = {"name": name, "type": spec["type"],
                  "contype": str(spec["contype"]), "conaffinity": str(spec["conaffinity"])}
         if spec["type"] == "mesh":
-            attrs["mesh"] = link + "_collision_mesh"
+            attrs["mesh"] = name + "_collision_mesh"
             ET.SubElement(assets, "mesh", name=attrs["mesh"], file=spec["mesh_files"][side])
         elif spec["type"] == "capsule":
             attrs["size"] = fmt(spec["size"])
@@ -133,13 +133,18 @@ def generate_profile(model_id: str, *, max_error: float = DEFAULT_ERROR,
     if profile_root is not None:
         data = yaml.safe_load((profile_root / "hand_profile.yaml").read_text(encoding="utf-8"))
         profile = replace(profile, root=profile_root, sides=data["sides"])
+    if model_id == MODEL_ID:
+        from import_hand_models import write_collision
+        for side in profile.sides:
+            write_collision(profile.path("urdf", side), profile.path("mjcf", side), side)
+        return
     geom_path = profile.root / "collision_geometry.yaml"
     if not geom_path.exists():
         geom_path.write_text(yaml.safe_dump(initial_geometry(UrdfModel(profile.path("urdf")), model_id),
                                             sort_keys=False), encoding="utf-8")
     geometry = yaml.safe_load(geom_path.read_text(encoding="utf-8"))
     geometry = upgrade_geometry(profile, geometry, max_error=max_error, force=force,
-                                preserve_urdf=model_id == PIANO_MODEL_ID)
+                                preserve_urdf=model_id == MODEL_ID)
     geom_path.write_text(yaml.safe_dump(geometry, sort_keys=False), encoding="utf-8")
     for side in ("left", "right"):
         root = build_mjcf(UrdfModel(profile.path("urdf", side)), geometry, side, model_id)

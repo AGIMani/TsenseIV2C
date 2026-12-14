@@ -1,4 +1,6 @@
-# Light Test — Wuji MediaPipe 21点查看器
+# Light Test — Wuji MediaPipe 21点查看器（历史版本）
+
+> V2 的 Python 求解器和测试回放脚本已移除。当前网页使用 [A3.2 跟随流程](../pipeline_v3_2/pipeline.py)。
 
 这个小程序同时显示三条同源链路：
 
@@ -130,20 +132,7 @@ python example/light_test/main.py --camera D:/video/hand.mp4 --hand-side right
 
 JSONL 按行写入并周期 flush，即使程序异常退出，已经完成的行仍可直接解析。
 schema v2 明确把 `wuji_points_21_m` 定义为稳定回放入口，同时保留原始 world / normalized
-关键点用于排查单目深度和平滑问题。旧的 schema v1 日志也能被回放工具读取。
-
-不接相机、不连接下位机的完整离线回放：
-
-```powershell
-python example/light_test/replay.py example/light_test/logs/session_xxx.jsonl
-python example/light_test/replay.py example/light_test/logs/session_xxx.jsonl --max-frames 200
-python example/light_test/replay.py example/light_test/logs/session_xxx.jsonl --output replay_result.jsonl
-```
-
-回放会实际执行 `TopoRetarget → 自碰撞 → Ruckig 500 Hz → UI/HW角度转换 →
-连杆行程 → H7 0x20帧打包与CRC校验`，但不会扫描、打开或写入任何串口。最后打印
-求解帧数、避碰帧数、Ruckig tick、H7 校验数和固定关节违规数，便于直接把日志交给
-测试人员复现。
+关键点用于排查单目深度和平滑问题。
 
 ## 自碰撞保护
 

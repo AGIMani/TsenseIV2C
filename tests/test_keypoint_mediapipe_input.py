@@ -15,12 +15,12 @@ sys.path[:0] = [str(ROOT), str(ROOT / 'src'), str(ROOT / 'tools')]
 import numpy as np
 import pytest
 
-from hand_profiles import load_hand_profile
+from hand_profiles import A32_MODEL_IDS, load_hand_profile
 from keypoint_mediapipe_input import (MediaPipeInput, align_world_landmarks,
                                       capture_loop, observation_packet)
 
 
-@pytest.mark.parametrize('model', ['TsenseI_v3_2', 'TsenseI_v3_2_withid'])
+@pytest.mark.parametrize('model', A32_MODEL_IDS)
 @pytest.mark.parametrize('side', ['left', 'right'])
 def test_alignment_removes_camera_pose_and_scale_and_matches_chirality(model, side):
     reference = load_hand_profile(model).create_retargeter(side).fk.compute({})
@@ -41,7 +41,7 @@ def observation(points):
 
 
 def test_world_landmark_gate_does_not_use_wrong_hand_held_or_normalized_fallback():
-    points = load_hand_profile('TsenseI_v3_2_withid').create_retargeter().fk.compute({})
+    points = load_hand_profile('A3.2_v1.2').create_retargeter().fk.compute({})
     source = observation(points)
     packet = observation_packet(source, 'Left')
     np.testing.assert_array_equal(packet['points'], points)

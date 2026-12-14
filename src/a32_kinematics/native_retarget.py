@@ -1,4 +1,4 @@
-"""A3.2 with ID wrist-frame IK using the TsenseIRetarget C ABI."""
+"""A3.2 v1.2 wrist-frame IK using the TsenseIRetarget C ABI."""
 from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
@@ -15,29 +15,22 @@ import numpy as np
 import yaml
 
 from TsenseI_retargeting.fk import RobotKeypointFK
-from TsenseI_retargeting.fk.types import RobotKeypointSet
 from TsenseI_retargeting.fk.numpy_kinematics import NumpyKeypointKinematics
-from hand_profiles import PIANO_MODEL_ID
-from .retarget_calibration import CalibrationMapping
+from hand_profiles import MODEL_ID
 
 SDK_ROOT = Path(__file__).resolve().parents[2] / "vendor" / "tsensei-retarget"
-SDK_VERSION = "1.1.0"
+SDK_VERSION = "1.2.0"
 _INSTALL = "请运行 bash migration/ubuntu/install-retarget-sdk.sh"
 _JOINT_COUNT = 20
 _WRIST_FRAME = 0
 
 
 @cache
-def _library(piano=False):
-    if piano:
-        path = Path(__file__).with_name("piano_sdk") / "libtsensei_retarget_piano.so"
-    else:
-        path = SDK_ROOT / "lib" / f"libtsensei_retarget.so.{SDK_VERSION}"
+def _library():
+    path = SDK_ROOT / "lib" / f"libtsensei_retarget.so.{SDK_VERSION}"
     try:
         lib = ct.CDLL(str(path))
     except OSError as exc:
-        if piano:
-            raise RuntimeError(f"无法加载钢琴手 SDK {path}：{exc}。请检查钢琴手动态库和原版 SDK 的 BLAS 依赖") from exc
         raise RuntimeError(f"无法加载 TsenseIRetarget {SDK_VERSION} ({path})，{_INSTALL}：{exc}") from exc
 
     handle = ct.c_void_p
@@ -52,10 +45,8 @@ def _library(piano=False):
         "tsr_joint_name": (ct.c_char_p, [handle, ct.c_size_t]),
         "tsr_last_error": (ct.c_char_p, []),
     }
-    if piano:
-        signatures["tsr_create_urdf"] = (ct.c_int, [ct.c_int, ct.c_char_p, ct.c_char_p, ct.POINTER(handle)])
-    else:
-        signatures["tsr_create"] = (ct.c_int, [ct.c_int, ct.c_char_p, ct.POINTER(handle)])
+    signatures["tsr_create_urdf"] = (ct.c_int, [ct.c_int, ct.c_char_p, ct.c_char_p, ct.POINTER(handle)])
+    signatures["tsr_joint_count"] = (ct.c_size_t, [handle])
     for name, (restype, argtypes) in signatures.items():
         fn = getattr(lib, name)
         fn.restype = restype
@@ -97,52 +88,38 @@ class NativeRetargeter:
     """Own one hand's SDK history and the matching display calibration."""
 
     def __init__(self, profile, side, *, keypoints=None):
-        if profile.model_id not in ("TsenseI_v3_2_withid", PIANO_MODEL_ID) or side not in ("left", "right"):
+        if profile.model_id != MODEL_ID or side not in ("left", "right"):
             raise ValueError(f"Unsupported TsenseIRetarget model/side: {profile.model_id}/{side}")
-        piano = profile.model_id == PIANO_MODEL_ID
-        self._lib = _library(piano)
-        # These constants are compiled into this SDK version. Catch edits to
-        # reference-solver tuning that the native ABI cannot apply.
-        defaults = yaml.safe_load((SDK_ROOT / "models/hand_profile.yaml").read_text(encoding="utf-8"))["retarget"]
-        unsupported = [key for key, value in profile.retarget_options.items()
-                       if key != "pinch_enabled" and (key not in defaults or value != defaults[key])]
+        self._lib = _library()
+        unsupported = sorted(profile.retarget_options.keys() - {"pinch_enabled"})
         if unsupported:
-            raise ValueError("TsenseIRetarget 仅支持配置 pinch_enabled，无法应用参数：" + ", ".join(unsupported))
-        pinch = profile.retarget_options.get("pinch_enabled", defaults["pinch_enabled"])
+            raise ValueError("TsenseIRetarget 不支持的参数：" + ", ".join(unsupported))
+        pinch = profile.retarget_options.get("pinch_enabled", True)
         if not isinstance(pinch, bool):
             raise ValueError("pinch_enabled must be a boolean")
-        self.config = NativeRetargetConfig(profile.path("urdf", side), profile.path("keypoints", side), pinch,
-                                           sdk_version=f"{SDK_VERSION}-piano" if piano else SDK_VERSION)
+        self.config = NativeRetargetConfig(profile.path("urdf", side), profile.path("keypoints", side), pinch)
         self._lock = threading.Lock()
         self.fk = RobotKeypointFK(self.config.urdf_path, self.config.keypoints_path)
         if keypoints is not None:
             self.fk.keypoints = keypoints
 
         self._handle = ct.c_void_p()
-        if piano:
-            # Piano URDF and annotations already share link names and local frames.
-            self._calibration_document = RobotKeypointSet.to_dict
-            joint_names = {name: name for name in self.fk.model.joint_names()}
-            calibration = (nullcontext(os.fsencode(self.config.keypoints_path)) if keypoints is None
-                           else _calibration_file(keypoints.to_dict()))
-            with calibration as filename:
-                _check(self._lib, self._lib.tsr_create_urdf(int(side == "right"), os.fsencode(self.config.urdf_path),
-                                                           filename, ct.byref(self._handle)))
-        else:
-            mapping = CalibrationMapping(profile, side, SDK_ROOT / "models" / f"{side}.urdf")
-            self._calibration_document = mapping.convert
-            joint_names = mapping.joint_names
-            with _calibration_file(mapping.convert(self.fk.keypoints)) as filename:
-                _check(self._lib, self._lib.tsr_create(int(side == "right"), filename, ct.byref(self._handle)))
+        calibration = (nullcontext(os.fsencode(self.config.keypoints_path)) if keypoints is None
+                       else _calibration_file(keypoints.to_dict()))
+        with calibration as filename:
+            _check(self._lib, self._lib.tsr_create_urdf(int(side == "right"), os.fsencode(self.config.urdf_path),
+                                                       filename, ct.byref(self._handle)))
         self._destroy = finalize(self, self._lib.tsr_destroy, self._handle)
         try:
             _check(self._lib, self._lib.tsr_set_pinch_enabled(self._handle, int(pinch)))
+            if self._lib.tsr_joint_count(self._handle) != _JOINT_COUNT:
+                raise ValueError("A3.2 requires exactly 20 active joints")
             names = []
             for index in range(_JOINT_COUNT):
                 name = self._lib.tsr_joint_name(self._handle, index)
-                if not name or name.decode() not in joint_names:
+                if not name:
                     raise ValueError(f"Unknown TsenseIRetarget joint at index {index}: {name!r}")
-                names.append(joint_names[name.decode()])
+                names.append(name.decode())
             if set(names) != set(profile.joint_limits(side)):
                 raise ValueError("TsenseIRetarget output does not cover the active URDF joints")
             self.joint_names = tuple(names)
@@ -162,7 +139,7 @@ class NativeRetargeter:
         with self._lock:
             self._require_open()
             display = self._display_kinematics(keypoints)
-            with _calibration_file(self._calibration_document(keypoints)) as filename:
+            with _calibration_file(keypoints.to_dict()) as filename:
                 _check(self._lib, self._lib.tsr_reload_calibration(self._handle, filename))
             self.fk.keypoints = keypoints
             self.display_kinematics = display

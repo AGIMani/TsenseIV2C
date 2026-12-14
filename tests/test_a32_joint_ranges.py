@@ -34,10 +34,10 @@ def test_new_limits_initial_pose_and_retarget_seed(model_id, side):
     for name, bounds in limits.items():
         expected = requested_limits(name, model_id=model_id)
         if expected:
-            assert bounds == expected
+            assert bounds == pytest.approx(expected, abs=1e-14)
             if "_thumb_rota" not in name:
                 np.testing.assert_allclose(device.joint_limits()[name],
-                                           (SWING_COMMAND_LIMITS if model_id.endswith("withid") else BARE_SWING_COMMAND_LIMITS)
+                                           SWING_COMMAND_LIMITS
                                            if is_finger_swing(name) else mechanism_limits[name],
                                            atol=1e-12, rtol=0)
     pose = profile.init_pose(side)
@@ -59,15 +59,15 @@ def test_all_mcp_models_use_authored_limits_with_sdk_scaled_strokes(model_id, si
     pose = profile.init_pose(side)
     for finger in ("thumb", "index", "mid", "ring", "pinky"):
         name = f"{side}_hand_{finger}_MCP_joint"
-        expected_upper = math.pi / 2 if model_id.endswith("withid") and finger == "thumb" else 1.57
-        assert profile.joint_limits(side)[name] == (0., expected_upper)
-        assert device.joint_limits()[name] == pytest.approx((0., expected_upper), abs=1e-10, rel=0)
+        expected_upper = math.pi / 2
+        assert profile.joint_limits(side)[name] == pytest.approx((0., expected_upper), abs=1e-14)
+        assert device.joint_limits()[name] == pytest.approx((0., expected_upper if finger == "thumb" else 1.57), abs=1e-10, rel=0)
         pose[name] = expected_upper
     targets = device.prepare_targets(pose, clamp=True)
     for finger in ("thumb", "index", "mid", "ring", "pinky"):
         name = f"{side}_hand_{finger}_MCP_joint"
-        expected_upper = math.pi / 2 if model_id.endswith("withid") and finger == "thumb" else 1.57
-        assert targets["applied_pose"][name] == pytest.approx(expected_upper, abs=1e-10, rel=0)
+        expected_upper = math.pi / 2
+        assert targets["applied_pose"][name] == pytest.approx(expected_upper if finger == "thumb" else 1.57, abs=1e-10, rel=0)
         assert pose[name] == expected_upper
     for channel in device.channels:
         value = targets["self" if channel["channel"] == "self" else "mit_pos"][channel["index"]]
@@ -102,8 +102,6 @@ def test_transformed_urdf_preserves_original_pose_and_rebuild_is_idempotent(mode
     before = ET.tostring(root)
     assert ET.tostring(apply_urdf_coordinates(root, model_id=model_id)) == before
     assert root.get("a32_joint_coordinates") == COORDINATE_VERSION
-    if model_id == "TsenseI_v3_2":
-        assert root.get("a32_swing_axis_alignment") == SWING_AXIS_ALIGNMENT
 
 
 @pytest.mark.parametrize("model_id", A32_MODEL_IDS)
@@ -120,18 +118,18 @@ def test_all_twenty_endpoints_send_within_limits_and_feedback_inverts(model_id, 
         if is_finger_swing(channel["joint"]):
             q = pose[channel["joint"]]
             assert value == pytest.approx(math.degrees(q))
-            bound = math.pi / 9 if model_id.endswith("withid") else .34
+            bound = math.pi / 9
             assert -bound - 1e-12 <= math.radians(value) <= bound + 1e-12
     assert device._backend is None  # No DLL or connection used for any sample.
 
 
 @pytest.mark.parametrize("model_id", A32_MODEL_IDS)
-@pytest.mark.parametrize("old, bare_value, id_value", [(.35, -.35, .35), (0., 0., 0.), (-.35, .35, -.35)])
-def test_swing_source_coordinates_then_hardware_clip(model_id, old, bare_value, id_value):
+@pytest.mark.parametrize("old", [.35, 0., -.35])
+def test_swing_source_coordinates_then_hardware_clip(model_id, old):
     profile = load_hand_profile(model_id)
     device = A32Device(model_id=model_id)
-    translated = bare_value if model_id == "TsenseI_v3_2" else id_value
-    command_bound = math.pi / 9 if model_id.endswith("withid") else .34
+    translated = old
+    command_bound = math.pi / 9
     sent = min(command_bound, max(-command_bound, translated))
     pose = profile.init_pose()
     for name in pose:
@@ -154,54 +152,17 @@ def test_swing_source_coordinates_then_hardware_clip(model_id, old, bare_value, 
 
 @pytest.mark.parametrize("model_id", A32_MODEL_IDS)
 @pytest.mark.parametrize("side", ["left", "right"])
-def test_positive_asset_migration_preserves_fk_and_is_idempotent(tmp_path, model_id, side):
-    from scipy.spatial.transform import Rotation
-    from a32_kinematics.joint_coordinates import (
-        POSITIVE_COORDINATE_VERSION, POSITIVE_SWING_AXIS_ALIGNMENT, migrate_positive_pose,
-    )
-    profile = load_hand_profile(model_id)
-    root = ET.parse(profile.path("urdf", side)).getroot()
-    # Reconstruct the previous positive coordinate from its defining transform.
-    for joint in root.findall("joint"):
-        if not is_finger_swing(joint.get("name", "")):
-            continue
-        axis = np.fromstring(joint.find("axis").get("xyz"), sep=" ")
-        origin = joint.find("origin")
-        rotation = Rotation.from_euler("xyz", np.fromstring(origin.get("rpy"), sep=" "))
-        rotation *= Rotation.from_rotvec(axis / np.linalg.norm(axis) * .35)
-        origin.set("rpy", " ".join(map(str, rotation.as_euler("xyz"))))
-        joint.find("axis").set("xyz", " ".join(map(str, -axis)))
-        joint.find("limit").set("lower", "0")
-        joint.find("limit").set("upper", "0.7")
+def test_v12_rejects_obsolete_positive_axis_assets(model_id, side):
+    from a32_kinematics.joint_coordinates import POSITIVE_COORDINATE_VERSION
+    root = ET.parse(load_hand_profile(model_id).path("urdf", side)).getroot()
     root.set("a32_joint_coordinates", POSITIVE_COORDINATE_VERSION)
-    root.set("a32_swing_axis_alignment", POSITIVE_SWING_AXIS_ALIGNMENT)
-    old_path = tmp_path / "old.urdf"
-    ET.ElementTree(root).write(old_path)
-    old = UrdfModel(old_path)
-    apply_urdf_coordinates(root, model_id=model_id)
-    after = ET.tostring(root)
-    assert ET.tostring(apply_urdf_coordinates(root, model_id=model_id)) == after
-    new_path = tmp_path / "new.urdf"
-    ET.ElementTree(root).write(new_path)
-    new = UrdfModel(new_path)
-    installed = UrdfModel(profile.path("urdf", side))
-    for value in (0., .1, .35, .6, .7):
-        pose = profile.init_pose(side)
-        pose.update({name: value for name in pose if is_finger_swing(name)})
-        migrated = migrate_positive_pose(pose, profile.joint_limits(side))
-        # The new exact 20-degree shell clips the old rounded endpoints.
-        # Compare FK at the same retained angle in each coordinate system.
-        retained_old = {name: .35 - angle if is_finger_swing(name) else angle
-                        for name, angle in migrated.items()}
-        a, b, c = old.forward_kinematics(retained_old), new.forward_kinematics(migrated), installed.forward_kinematics(migrated)
-        for name in a:
-            np.testing.assert_allclose(a[name], b[name], atol=2e-12)
-            np.testing.assert_allclose(b[name], c[name], atol=2e-12)
+    with pytest.raises(ValueError, match="v1.2"):
+        apply_urdf_coordinates(root, model_id=model_id)
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_customer_cad_limits_match_all_hardware_command_endpoints(side):
-    profile = load_hand_profile("TsenseI_v3_2_withid")
+    profile = load_hand_profile("A3.2_v1.2")
     limits = profile.joint_limits(side)
     device = A32Device(side, model_id=profile.model_id)
     prefix = f"{side}_hand_"
@@ -216,15 +177,16 @@ def test_customer_cad_limits_match_all_hardware_command_endpoints(side):
     for finger in ("index", "mid", "ring", "pinky"):
         assert limits[prefix + finger + "_swing_joint"] == pytest.approx((-math.pi / 9, math.pi / 9))
         for part in ("MCP", "PIP", "DIP"):
-            assert limits[prefix + finger + "_" + part + "_joint"] == (0., 1.57)
+            assert limits[prefix + finger + "_" + part + "_joint"] == pytest.approx((0., math.pi/2), abs=1e-14)
     endpoints = {name: hi for name, (lo, hi) in limits.items()}
     result = device.prepare_targets(endpoints, clamp=True)
     assert result["mit_pos"] == pytest.approx([100., 130.])
     assert result["applied_pose"][prefix + "thumb_MCP_joint"] == math.pi / 2
     assert result["applied_pose"][prefix + "thumb_PIP_joint"] == math.pi / 2
-    assert result["applied_pose"] == pytest.approx(endpoints, abs=1e-12)
-    for name, bounds in limits.items():
-        assert device.joint_limits()[name] == pytest.approx(bounds, abs=1e-12)
+    for name, (lo, hi) in limits.items():
+        cap = hi if "_thumb_" in name or is_finger_swing(name) else 1.57
+        assert result["applied_pose"][name] == pytest.approx(cap, abs=1e-12)
+        assert device.joint_limits()[name] == pytest.approx((lo, cap), abs=1e-12)
     assert device._backend is None
 
 
@@ -241,7 +203,7 @@ def test_bare_hardware_rotary_limits_are_preserved(side):
 
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_customer_cad_synchronization_preserves_unmarked_source_joint_data(side):
-    profile = load_hand_profile("TsenseI_v3_2_withid")
+    profile = load_hand_profile("A3.2_v1.2")
     root = ET.parse(profile.path("urdf", side)).getroot()
     for key in ("a32_joint_coordinates", "a32_swing_axis_alignment", "a32_thumb_zero_alignment"):
         root.attrib.pop(key, None)

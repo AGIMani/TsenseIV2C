@@ -11,23 +11,18 @@ sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
 from a32_session import A32Session
 from server import Bridge
 
-MODEL = 'TsenseI_v3_2_withid'
+MODEL = 'A3.2_v1.2'
 
 
-def test_default_bridge_exposes_withid_and_rejects_removed_models(tmp_path):
+def test_default_bridge_exposes_v12_and_rejects_removed_models(tmp_path):
     bridge = Bridge(tmp_path)
     try:
         state = bridge.snapshot()
         assert state['model_id'] == MODEL
         assert state['side'] == 'left' and len(state['joints']) == 20
         assert bridge.dispatch('model', {'model_id': MODEL}) is True
-        piano = 'TsenseI_A3.2_withid_piano'
-        assert bridge.dispatch('model', {'model_id': piano})
-        piano_state = bridge.snapshot()
-        assert piano_state['model_id'] == piano and piano in piano_state['urdf']
-        assert bridge.dispatch('export', {})['_model_id'] == piano
-        assert bridge.dispatch('model', {'model_id': MODEL})
-        for model in ['TsenseI_v2', 'TsenseI_v3_0', 'TsenseI_v3_0_withid', 'TsenseI_v3_2']:
+        assert bridge.dispatch('export', {})['_model_id'] == MODEL
+        for model in ['TsenseI_v3_2_withid', 'TsenseI_A3.2_withid_piano', 'TsenseI_v2', 'TsenseI_v3_0', 'TsenseI_v3_0_withid', 'TsenseI_v3_2']:
             with pytest.raises(ValueError, match='仅支持'):
                 bridge.dispatch('model', {'model_id': model})
             assert bridge.snapshot()['model_id'] == MODEL

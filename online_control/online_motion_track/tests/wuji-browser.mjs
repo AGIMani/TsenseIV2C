@@ -52,7 +52,7 @@ try{
   await page.waitForFunction(()=>!document.querySelector('#start').disabled);
   assert.equal(await page.locator('#input-source').inputValue(),'wuji_glove');
   assert(await page.locator('#wuji-input-panel').isVisible());
-  assert(!(await page.locator('#camera-control').isVisible()));
+  assert(!(await page.locator('#native-camera-control').isVisible()));
   if(await page.locator('#recording').isChecked())await page.locator('label').filter({has:page.locator('#recording')}).click();
   await page.locator('#start').click();
   await page.waitForFunction(()=>document.querySelector('#tracking-text').textContent.includes('正在跟随'));
@@ -110,8 +110,8 @@ try{
   console.log('UI_STAGE right_tracking');
   await page.locator('#start').click();
   await page.waitForFunction(()=>!document.querySelector('#input-source').disabled);
-  await page.locator('#input-source').selectOption('mediapipe');
-  assert(await page.locator('#camera-control').isVisible());
+  await page.locator('#input-source').selectOption('native_mediapipe');
+  assert(await page.locator('#native-camera-control').isVisible());
   assert(!(await page.locator('#wuji-input-panel').isVisible()));
   assert.deepEqual(errors,[]);
   assert.equal(legacyRequests,0,'Wuji must not send skeletons back through /api/frame');

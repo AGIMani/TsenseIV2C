@@ -15,8 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'src'), str(ROOT / 'tools')]
 from online_control.online_motion_track.main import Application, make_server
 from online_control.online_motion_track.calibration import CalibrationSession
-from a32_kinematics.native_retarget import NativeRetargeter, SDK_ROOT
-from a32_kinematics.retarget_calibration import CalibrationMapping
+from a32_kinematics.native_retarget import NativeRetargeter
 from TsenseI_retargeting.fk import RobotKeypointFK
 from TsenseI_retargeting.fk.types import RobotKeypointSet
 from hand_profiles import load_hand_profile
@@ -27,22 +26,19 @@ from webxr import WEBXR_25_TO_MEDIAPIPE_21, WEBXR_HAND_JOINT_NAMES, WEBXR_PROTOC
 def test_edited_shell_points_keep_the_same_wrist_relative_fk_in_sdk(side, tmp_path):
     profile = load_hand_profile()
     local = RobotKeypointFK(profile.path('urdf', side), profile.path('keypoints', side))
-    # Exercise both local base aliases, numerical edits and link reassignment.
-    local.keypoints.replace_keypoint(0, link=f'{side.title()}_hand_palm_link', local_xyz=(.02, -.01, .006))
-    local.keypoints.replace_keypoint(1, link='base_link', local_xyz=(-.015, .009, .055))
+    local.keypoints.replace_keypoint(0, link='palm_link', local_xyz=(.02, -.01, .006))
+    local.keypoints.replace_keypoint(1, link='palm_link', local_xyz=(-.015, .009, .055))
     local.keypoints.replace_keypoint(8, link=f'{side}_hand_index_PIP_link', local_xyz=(.02, .01, -.01))
-    urdf = SDK_ROOT / 'models' / f'{side}.urdf'
-    mapping = CalibrationMapping(profile, side, urdf)
-    path = tmp_path / 'converted.yaml'
-    path.write_text(yaml.safe_dump(mapping.convert(local.keypoints)))
-    sdk = RobotKeypointFK(urdf, path)
+    path = tmp_path / 'edited.yaml'
+    local.keypoints.save(path)
+    sdk = RobotKeypointFK(profile.path("urdf", side), path)
     pose = {joint: (low + high) * .35 for joint, (low, high) in profile.joint_limits(side).items()}
     local_points = local.compute(pose)
-    sdk_points = sdk.compute({name: pose[alias] for name, alias in mapping.joint_names.items()})
+    sdk_points = sdk.compute(pose)
     np.testing.assert_allclose(sdk_points - sdk_points[0], local_points - local_points[0], atol=1e-12)
 
 
-@pytest.mark.parametrize('model', ('TsenseI_v3_2_withid', 'TsenseI_A3.2_withid_piano'))
+@pytest.mark.parametrize('model', ('A3.2_v1.2',))
 @pytest.mark.parametrize('side', ('left', 'right'))
 def test_models_use_same_zero_pose_and_unsaved_solver(model, side):
     session = CalibrationSession(side, model_id=model)
@@ -126,7 +122,7 @@ def test_save_export_reload_backup_conflict_and_invalid_rows(tmp_path):
 def test_existing_quest_relay_drives_calibration_and_rejects_browser_forgery():
     app = Application()
     try:
-        created = app.create(dict(mode='calibration', input_source='webxr', model_id='TsenseI_v3_2_withid'))
+        created = app.create(dict(mode='calibration', input_source='webxr', model_id='A3.2_v1.2'))
         token = created['session']
         epoch = app.calibration_action(dict(session=token, enabled=True, source='webxr'), 'input')['input_epoch']
         connection = app.webxr_create(dict(session=token))
@@ -161,7 +157,7 @@ def test_http_page_and_public_save_restriction(tmp_path):
     try:
         html = urllib.request.urlopen(base+'/calibration').read().decode()
         assert 'calibration-stage' in html and 'result-stage' in html
-        created = post('/api/session',dict(mode='calibration',model_id='TsenseI_v3_2_withid'))
+        created = post('/api/session',dict(mode='calibration',model_id='A3.2_v1.2'))
         assert not created['save_allowed']
         assert post('/api/calibration/export',dict(session=created['session']))['yaml']
         with pytest.raises(urllib.error.HTTPError) as error:

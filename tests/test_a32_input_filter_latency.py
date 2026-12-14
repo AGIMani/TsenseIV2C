@@ -42,7 +42,7 @@ def test_response_improves_without_stationary_noise_or_overshoot_regression(rate
 @pytest.mark.parametrize('source',['mediapipe','webxr','wuji_glove'])
 @pytest.mark.parametrize('side',['left','right'])
 def test_real_pipeline_uses_metric_filter_and_recovers_after_loss(source,side):
-    session=WebSession(side=side,recording=False,model_id='TsenseI_v3_2_withid',
+    session=WebSession(side=side,recording=False,model_id='A3.2_v1.2',
                        collision_mode='off',input_source=source)
     try:
         assert isinstance(session.filter,A32LandmarkFilter)

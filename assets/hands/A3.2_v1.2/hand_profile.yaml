@@ -1,0 +1,21 @@
+schema_version: 1
+model_id: A3.2_v1.2
+display_name: A3.2 v1.2
+coordinate_space: urdf_radians
+sides:
+  left:
+    urdf: urdf/left.urdf
+    keypoints: robot_keypoints_21.yaml
+    mjcf: mjcf/left.xml
+    eval_config: eval_config.yaml
+  right:
+    urdf: urdf/right.urdf
+    keypoints: robot_keypoints_21_right.yaml
+    mjcf: mjcf/right.xml
+    eval_config: eval_config_right.yaml
+fixed_joints: {}
+mirror_axis: y
+collision_scope: different_fingers_only
+retarget_backend: tsensei-retarget
+retarget:
+  pinch_enabled: true

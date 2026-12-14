@@ -46,8 +46,7 @@ def test_feedback_position_velocity_and_target_use_physical_output_units():
         hand._handle = None
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Supplied native SDK is Windows x64')
-def test_actual_native_dll_target_roundtrip_without_connection():
+def test_native_target_roundtrip_without_connection():
     hand = NativeHand()
     try:
         hand.set_targets([0.] * 18, [20., 60.])

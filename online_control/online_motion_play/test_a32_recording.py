@@ -27,7 +27,7 @@ def rows(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
-@pytest.mark.parametrize("model", ["TsenseI_v3_2", "TsenseI_v3_2_withid"])
+@pytest.mark.parametrize("model", ["TsenseI_v3_2", "A3.2_v1.2"])
 def test_full_command_telemetry_and_action_log(tmp_path, model):
     recorder = A32SessionRecorder(tmp_path, model_id=model)
     path = recorder.start({"serial_port": "synthetic"})

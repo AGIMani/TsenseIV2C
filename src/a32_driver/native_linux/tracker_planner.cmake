@@ -1,6 +1,4 @@
-# Both C++ interfaces are provided by the pinned track wheels; the play venv
-# has a different dependency set. Building here does not initialize Python or
-# load extension modules in the motor process.
+# Both the tracker and its separate Mink planner use the local track Ruckig wheel.
 set(TRACK_PYTHON "${CMAKE_CURRENT_LIST_DIR}/../../../.venvs/track/bin/python" CACHE FILEPATH "Python interpreter of the track environment")
 execute_process(COMMAND "${TRACK_PYTHON}" -c
   "import sysconfig; print(sysconfig.get_path('platlib'))"
@@ -17,18 +15,8 @@ endif()
 add_library(tracker_ruckig STATIC IMPORTED)
 set_target_properties(tracker_ruckig PROPERTIES IMPORTED_LOCATION "${_track_ruckig}"
   INTERFACE_INCLUDE_DIRECTORIES "${_track_packages}/include" INTERFACE_COMPILE_FEATURES cxx_std_20)
-set(TRACK_MUJOCO_DIR "${_track_packages}/mujoco")
-file(GLOB _track_mujoco_libraries "${TRACK_MUJOCO_DIR}/libmujoco.so.*")
-list(LENGTH _track_mujoco_libraries _track_nlibs)
-if(NOT _track_nlibs EQUAL 1 OR NOT EXISTS "${TRACK_MUJOCO_DIR}/include/mujoco/mujoco.h")
-  message(FATAL_ERROR "The track MuJoCo wheel must provide headers and its matching Linux library")
-endif()
-add_library(tracker_mujoco SHARED IMPORTED)
-set_target_properties(tracker_mujoco PROPERTIES
-  IMPORTED_LOCATION "${_track_mujoco_libraries}" INTERFACE_INCLUDE_DIRECTORIES "${TRACK_MUJOCO_DIR}/include")
-add_library(tracker_planner STATIC "${CMAKE_CURRENT_LIST_DIR}/tracker_planner.cpp"
-  "${CMAKE_CURRENT_LIST_DIR}/tracker_planner_clearance.cpp")
-target_link_libraries(tracker_planner PRIVATE tracker_ruckig tracker_mujoco A3::a3_sdk)
+add_library(tracker_planner STATIC "${CMAKE_CURRENT_LIST_DIR}/tracker_planner.cpp")
+target_link_libraries(tracker_planner PRIVATE tracker_ruckig A3::a3_sdk)
 target_compile_options(tracker_planner PRIVATE -Wall -Wextra -Wpedantic)
 target_include_directories(tracker_planner PUBLIC "${CMAKE_CURRENT_LIST_DIR}")
 

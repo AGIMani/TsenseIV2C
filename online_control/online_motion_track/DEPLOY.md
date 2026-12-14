@@ -1,6 +1,6 @@
-# A3.2 with ID 手势网页部署
+# A3.2 v1.2 手势网页部署
 
-手势工作台仅支持 `TsenseI_v3_2_withid`，左右手均可选择。碰撞选项为 Mink 自碰撞避让和关闭检测；选择直控时固定关闭碰撞检测。Mink 需要完整依赖、模型和采样碰撞检查。动作播放独立运行，不提供碰撞避让。
+手势工作台仅支持 `A3.2_v1.2`，左右手均可选择。碰撞选项为 Mink 自碰撞避让和关闭检测；选择直控时固定关闭碰撞检测。Mink 由网页求解进程调用 C++ 库 `liba32_mink.so` 完成，使用 track 环境的 MuJoCo 和 Ruckig，原生下发进程不加载碰撞模型。动作播放独立运行，不提供碰撞避让。
 
 ## 本机运行
 
@@ -14,19 +14,20 @@ bash migration/ubuntu/start-track.sh
 
 ## 生成部署包
 
-先安装手势网页的浏览器依赖，然后在项目根目录运行：
+先安装手势网页的浏览器依赖和 track 环境，然后在项目根目录构建并打包：
 
 ```bash
+bash src/a32_driver/build_native_linux.sh
 .venvs/track/bin/python online_control/online_motion_track/package.py --stage /tmp/tsensei-hand-full --full
 ```
 
-`--full` 包含 Mink、采样碰撞检查所需代码以及 A3.2 with ID 左右手模型。新建目标目录后，在部署环境安装包内 `requirements-full.txt`，并运行：
+`--full` 包含 C++ Mink 求解库、随附的 DAQP 源码与许可以及 A3.2 v1.2 左右手模型。新建目标目录后，在部署环境安装包内 `requirements-full.txt`，并运行：
 
 ```bash
 python server.py --check --collision-mode mink
 ```
 
-轻量包和完整包均使用 TsenseIRetarget 1.1.0 Linux x86_64 动态库。使用 `--stage` 或 `deploy.sh` 时，安装器优先复用本机已有的同版本 SDK，否则从上游固定提交下载，并校验 SHA-256。目标机需要 `libstdc++6` 和 `zlib1g`。手动解压 `--output` 归档后，在部署包目录运行 `bash app/migration/ubuntu/install-retarget-sdk.sh` 再启动服务。离线安装可在该命令后附上对应的上游 SDK 目录。
+轻量包和完整包均使用 TsenseIRetarget 1.2.0 Linux x86_64 动态库。使用 `--stage` 或 `deploy.sh` 时，安装器优先复用本机已有的同版本 SDK，否则从上游固定提交下载，并校验 SHA-256。目标机需要 `libstdc++6` 和 `zlib1g`。手动解压 `--output` 归档后，在部署包目录运行 `bash app/migration/ubuntu/install-retarget-sdk.sh` 再启动服务。离线安装可在该命令后附上对应的上游 SDK 目录。
 
 不带 `--full` 的轻量包仅支持关闭碰撞检测，适用于无需避碰的预览；其中不包含完整的碰撞检查模块。两个包都不包含旧型号的网页控制实现和模型资源。
 

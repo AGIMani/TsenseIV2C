@@ -19,7 +19,18 @@ bash src/a32_driver/build_native_linux.sh
 
 The base driver requires CMake, a C++17 compiler, pthreads and Python 3. With
 the track environment installed, the script also builds `a32_tracker` with
-C++20 and the Ruckig/MuJoCo libraries from that environment. Set `TRACK_PYTHON`
+C++20 and the Ruckig library from that environment. The separate
+`liba32_mink.so` requires a C compiler for the bundled DAQP sources and
+uses the MuJoCo headers and library from the track environment. Python
+applies motor gains, then calls this library for Mink-equivalent contact
+projection, rolling Ruckig planning and path checks in the solver process.
+The native writer forecasts a future position, velocity and acceleration
+based on successful writes. The solver checks a tracking prefix of up to
+16 ticks plus its entire jerk-limited stopping tail. Only verified splices
+are submitted. A missed deadline leaves the previous stop in place.
+A new path can replace the remaining samples
+at that exact state and revision. The writer checks motion limits and plays
+the supplied samples without loading a collision model or reapplying gains. Set `TRACK_PYTHON`
 to the track interpreter when the environment is in a custom location. A
 play-only installation builds and tests just `liba32_native.so`. Use
 `A32_BUILD_TRACKER=OFF` to select this mode explicitly (or configure CMake with

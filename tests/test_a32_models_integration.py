@@ -35,35 +35,35 @@ def test_profiles_load_all_assets_without_missing_meshes(model_id, side):
     assert all(point["link"] in model.links for point in points["keypoints"])
 
 
-def test_shell_and_piano_are_registered_and_retired_models_fail_clearly():
+def test_only_v12_is_registered_and_retired_models_fail_clearly():
     from hand_profiles import PROFILE_PATHS
-    assert tuple(PROFILE_PATHS) == ("TsenseI_v3_2_withid", "TsenseI_A3.2_withid_piano")
+    assert tuple(PROFILE_PATHS) == ("A3.2_v1.2",)
     profile = load_hand_profile()
     assert profile.mirror_axis == "y" and not profile.right_hand_provisional
-    for name in ("TsenseI_v2", "TsenseI_v3_0", "TsenseI_v3_0_withid", "TsenseI_v3_2"):
+    for name in ("TsenseI_v3_2_withid", "TsenseI_A3.2_withid_piano", "TsenseI_v2", "TsenseI_v3_0", "TsenseI_v3_0_withid", "TsenseI_v3_2"):
         with pytest.raises(ValueError, match="not installed"):
             load_hand_profile(name)
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_id_import_retains_supplied_frames_inertias_and_metre_scale(side):
-    profile = load_hand_profile("TsenseI_v3_2_withid")
+    profile = load_hand_profile("A3.2_v1.2")
     model = UrdfModel(profile.path("urdf", side))
     metadata = yaml.safe_load((profile.root / "source_mapping.yaml").read_text())
     aliases = metadata["name_mapping"][side]
-    for name, attrs in metadata["source_joint_attributes"][side].items():
+    for name, attrs in aliases["source_joints"].items():
         joint = model.root.find("./joint[@name='" + aliases["joints"][name] + "']")
         for tag in ("origin", "axis", "limit"):
             assert joint.find(tag).attrib == attrs[tag]
-    assert len(model.root.findall('.//visual')) == 37
-    assert sum(float(n.get('value')) for n in model.root.findall('.//mass')) == pytest.approx(1.053011880784252)
-    np.testing.assert_array_equal(model.visual_meshes_by_link()["base_link"][0].scale, [1.] * 3)
-    for name, digest in metadata["imported_files_sha256"].items():
+    assert len(model.root.findall('.//visual')) == 80
+    assert sum(float(n.get('value')) for n in model.root.findall('.//mass')) == pytest.approx(1.1357315075490328)
+    np.testing.assert_array_equal(model.visual_meshes_by_link()["palm_link"][0].scale, [1.] * 3)
+    for name, digest in metadata["installed_sha256"].items():
         assert hashlib.sha256((profile.root / name).read_bytes()).hexdigest() == digest
 
 
 def test_id_right_frames_are_equal_angle_xz_mirrors():
-    profile = load_hand_profile("TsenseI_v3_2_withid")
+    profile = load_hand_profile("A3.2_v1.2")
     left, right = (UrdfModel(profile.path("urdf", side)) for side in ("left", "right"))
     reflection = np.diag([1., -1., 1., 1.])
     offset_reflection = reflection.copy()
@@ -94,7 +94,7 @@ def test_generated_right_keypoints_are_equal_angle_mirrors(model_id, tmp_path):
     generated.write_text(yaml.safe_dump(mirrored), encoding="utf-8")
     left = RobotKeypointFK(profile.path("urdf", "left"), profile.path("keypoints", "left"))
     right = RobotKeypointFK(profile.path("urdf", "right"), generated)
-    reflection = np.diag([-1, 1, 1] if model_id == "TsenseI_v3_2" else [1, -1, 1])
+    reflection = np.diag([1, -1, 1])
     rng = np.random.default_rng(39)
     poses = [profile.init_pose("left")]
     poses += [{name: rng.uniform(lo, hi) for name, (lo, hi) in left.model.joint_limits().items()}
@@ -124,11 +124,11 @@ def test_retargeter_loads_each_hands_own_calibration(model_id, side):
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_id_mjcf_preserves_urdf_fk_limits_and_has_functional_contacts(side):
     mujoco = pytest.importorskip("mujoco")
-    profile = load_hand_profile("TsenseI_v3_2_withid")
+    profile = load_hand_profile("A3.2_v1.2")
     urdf = UrdfModel(profile.path("urdf", side))
     model = mujoco.MjModel.from_xml_path(str(profile.path("mjcf", side)))
     data = mujoco.MjData(model)
-    assert model.nq == model.nu == 20 and model.ngeom == 15
+    assert model.nq == model.nu == 20 and model.ngeom == 24
     rng = np.random.default_rng(4)
     contacts = False
     for iteration in range(50):
@@ -164,11 +164,11 @@ def test_retarget_collision_and_motor_preview_are_finite(model_id, side):
 @pytest.mark.parametrize("method", ["exact", "lut"])
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_id_mapper_commands_same_signed_swing_without_second_reversal(method, side):
-    bare = A32StrokeMapper(side, method=method)
-    shell = A32StrokeMapper(side, method=method, model_id="TsenseI_v3_2_withid")
+    bare = A32StrokeMapper(side, method=method, model_id="TsenseI_v3_2")
+    shell = A32StrokeMapper(side, method=method, model_id="A3.2_v1.2")
     # Both models share SDK channels, while their CAD limits are independent.
     bare_limits = dict(zip(bare.joint_names, bare._limits))
-    shell_limits = load_hand_profile("TsenseI_v3_2_withid").joint_limits(side)
+    shell_limits = load_hand_profile("A3.2_v1.2").joint_limits(side)
     assert shell_limits[f'{side}_hand_thumb_rota_block_joint'][1] == pytest.approx(np.deg2rad(130))
     pose = {name: (max(lo, bare_limits[name][0]) + min(hi, bare_limits[name][1])) * .25
             for name, (lo, hi) in shell_limits.items()}
@@ -195,7 +195,7 @@ def test_mapper_rejects_wrong_model_identity():
 @pytest.mark.parametrize('side', ['left', 'right'])
 def test_sampled_collision_gate_keeps_exact_authored_ranges(side):
     from online_control.online_motion_track.pipeline_v3_0.collision import StopCollisionGuard
-    profile = load_hand_profile('TsenseI_v3_2_withid')
+    profile = load_hand_profile('A3.2_v1.2')
     gate = StopCollisionGuard(profile, side).guard
     for name, bounds in profile.joint_limits(side).items():
         np.testing.assert_allclose(gate._joint_bounds(name), bounds, atol=1e-14)

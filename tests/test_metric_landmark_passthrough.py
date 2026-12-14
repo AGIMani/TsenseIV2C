@@ -17,7 +17,7 @@ from online_control.online_motion_track.pipeline_v3_2.pipeline import prepare_po
 from keypoint_mediapipe_input import align_world_landmarks
 
 SOURCES = ("webxr", "wuji_glove", "manus_glove", "leapmotion", "mediapipe")
-MODELS = ("TsenseI_v3_2_withid",)
+MODELS = ("A3.2_v1.2",)
 
 
 def moving_points(rest, index):

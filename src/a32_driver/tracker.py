@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
@@ -15,7 +14,7 @@ from .native import A32DriverError, annotate_rotary_mode
 
 
 class TrackerClient:
-    def __init__(self, device, profile):
+    def __init__(self, device):
         self.names = device.mapper.joint_names
         self.epoch = 0
         self._homing = threading.local()
@@ -25,7 +24,7 @@ class TrackerClient:
         self._cmd_lock = threading.Lock()
         self._obs_lock = threading.Lock()
         self._observation_pending = False
-        config = [json.dumps(str(Path(profile.path("mjcf", device.hand_side)).resolve()), ensure_ascii=False)]
+        config = []
         limits = device.joint_limits()
         channels = {c["joint"]: c for c in device.channels}
         for joint in device.mapper.description()["channels"]:
@@ -36,7 +35,7 @@ class TrackerClient:
             slot = channel["index"] + (18 if channel["channel"] == "mit" else 0)
             config.extend(map(str, (name, *limits[name], channel["direction"], channel["offset"],
                                    *channel["limits"], slot)))
-        self._config = "CONFIG " + " ".join(config)
+        self._config = "CONFIG_JOINTS " + " ".join(config)
 
     @property
     def started(self):
@@ -56,13 +55,8 @@ class TrackerClient:
                 for _ in range(3):
                     pairs.append(socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET))
                 children = [child.fileno() for parent, child in pairs]
-                env = os.environ.copy()
-                mujoco = find_spec("mujoco")
-                if mujoco and mujoco.origin:
-                    paths = [str(Path(mujoco.origin).parent), env.get("LD_LIBRARY_PATH", "")]
-                    env["LD_LIBRARY_PATH"] = os.pathsep.join(path for path in paths if path)
                 self._process = subprocess.Popen([binary, *map(str, children)], pass_fds=children,
-                                                 stdin=subprocess.DEVNULL, env=env)
+                                                 stdin=subprocess.DEVNULL)
                 self._command, self._target, self._observation = [parent for parent, child in pairs]
                 self._observation_pending = False
                 self._command.settimeout(4.)
@@ -118,14 +112,34 @@ class TrackerClient:
     def command(self, command):
         return self._request(command)
 
-    def arm(self, pose, direct, guard, epoch):
-        self.command("ARM_IF " + " ".join(map(str, (epoch, int(direct), int(guard),
+    def arm(self, pose, direct, epoch, *, segmented=False):
+        self.command("ARM_IF " + " ".join(map(str, (epoch, int(direct), int(segmented),
                                                     *(pose[n] for n in self.names)))))
 
-    def publish(self, pose, frame_id, captured_ns):
+    def publish(self, pose, frame_id, captured_ns, *, motor_scales=None):
         packet = "TARGET " + " ".join(map(str, (self.epoch, frame_id, captured_ns,
                                                *(pose[n] for n in self.names))))
+        # Carry gains with the target so a late edit cannot rescale a held pose.
+        if motor_scales:
+            packet += " " + " ".join(str(motor_scales.get(name, 1.)) for name in self.names)
         return self._offer(packet)
+
+    def forecast(self, lead):
+        result = self._request(f"FORECAST {lead}", True)
+        for key in ("pose", "velocity", "acceleration", "goal"):
+            result[key] = dict(zip(self.names, result[key], strict=True))
+        result["deadline_ns"] = result["stamp"] + lead * 2_000_000
+        return result
+
+    def publish_path(self, path, frame_id, captured_ns):
+        if path.retain_previous:
+            return False
+        rows = path.rows
+        if (rows.dtype != "float64" or rows.shape[1:] != (3, 20)
+                or not 2 <= len(rows) <= 257):
+            raise ValueError("invalid native trajectory layout")
+        header = f"PATH {self.epoch} {frame_id} {captured_ns} {path.parent} {path.tick} {len(rows)-1}\n"
+        return self._offer(header.encode("ascii") + rows.tobytes())
 
     def heartbeat(self):
         if self.started:
@@ -136,7 +150,7 @@ class TrackerClient:
         if channel is None:
             return False
         try:
-            channel.send(message.encode())
+            channel.send(message.encode() if isinstance(message, str) else message)
         except BlockingIOError:
             return False
         except OSError as exc:
@@ -223,15 +237,15 @@ class TrackingDevice(A32Device):
     """Use the existing calibration and feedback inversion with the daemon's transport."""
     def __init__(self, side, profile):
         super().__init__(side, model_id=profile.model_id)
-        self.tracker = TrackerClient(self, profile)
+        self.tracker = TrackerClient(self)
         self._backend = self.tracker
         self._tracking_revoked = threading.Event()
 
-    def arm_tracking(self, pose, direct, guard, epoch):
+    def arm_tracking(self, pose, direct, epoch, *, segmented=False):
         with self._lock:
             self._permit_hardware()
             self._tracking_revoked.clear()
-            self.tracker.arm(pose, direct, guard, epoch)
+            self.tracker.arm(pose, direct, epoch, segmented=segmented)
             self._enabled = True
             self._last_error = ""
 

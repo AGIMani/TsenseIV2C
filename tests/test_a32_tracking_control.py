@@ -14,7 +14,7 @@ pytest.importorskip("ruckig")
 
 from a32_kinematics import A32StrokeMapper
 from hand_profiles import load_hand_profile
-A32_MODEL_IDS = ("TsenseI_v3_2_withid",)
+A32_MODEL_IDS = ("A3.2_v1.2",)
 from online_control.online_motion_track.a32.control import A32Control
 from online_control.online_motion_track.main import Application, WebSession, model_description
 
@@ -71,12 +71,31 @@ class PassGuard:
         return dict(pose)
 
 
-def control(model_id="TsenseI_v3_2", side="left"):
+def control(model_id="A3.2_v1.2", side="left"):
     device = FakeDevice(model_id, side)
     item = A32Control(load_hand_profile(model_id), side, "off", device=device, start=False)
     item.guard = PassGuard()
     item.start_tracking()
     return item, device
+
+
+def test_native_mink_enabled_without_a_sample_guard():
+    from a32_driver.tracker import TrackingDevice
+
+    profile = load_hand_profile("A3.2_v1.2")
+    item = A32Control(profile, "left", "mink", start=False, device=TrackingDevice("left", profile))
+    try:
+        assert item.guard is None
+        item.tracking_started = True
+        assert not item.arm_issue({"connected": True})
+        state = item.snapshot()
+        assert state["collision_mode"] == "mink"
+        assert state["collision_protection_enabled"]
+        assert not state["sample_collision_ready"]
+        assert not state["sample_collision"]["checked"]
+        assert not state["sample_collision"]["protection_enabled"]
+    finally:
+        item.close()
 
 
 @pytest.mark.parametrize("model_id", A32_MODEL_IDS)
@@ -136,16 +155,17 @@ def test_unprotected_mode_requires_manual_arm_sends_and_stops_on_heartbeat_loss(
 
 
 @pytest.mark.parametrize("collision_mode", ["off"])
-def test_unprotected_mode_retains_sdk_telemetry_and_motor_fault_gates(collision_mode):
-    device = FakeDevice("TsenseI_v3_2")
-    item = A32Control(load_hand_profile("TsenseI_v3_2"), "left", collision_mode, device=device, start=False)
+def test_unprotected_mode_retains_tracking_and_motor_fault_gates(collision_mode):
+    device = FakeDevice("A3.2_v1.2")
+    item = A32Control(load_hand_profile("A3.2_v1.2"), "left", collision_mode, device=device, start=False)
     try:
         with pytest.raises(ValueError, match="识别"):
             item.arm(True)
         item.start_tracking()
         device.state["telemetry_age_ms"] = -1
-        with pytest.raises(ValueError, match="遥测"):
-            item.arm(True)
+        item.arm(True)
+        assert item.armed
+        item.stop()
         device.state["telemetry_age_ms"] = 0
         device.state["mit"] = [{"online": True, "fault": 1}]
         with pytest.raises(ValueError, match="故障"):
@@ -177,7 +197,7 @@ def test_shared_motion_limits_cover_all_a32_axes(model_id, side):
 @pytest.mark.parametrize('side', ['left', 'right'])
 def test_captured_sync_failure_recovers_before_guard_and_sdk_write(side):
     capture = json.loads((ROOT / 'tests/fixtures/ruckig_sync_step2.json').read_text())
-    item, device = control(capture['model_id'], side)
+    item, device = control("A3.2_v1.2", side)
     checked = []
     try:
         item.arm(True)
@@ -503,7 +523,7 @@ def test_both_web_models_retarget_and_serve_all_meshes(model_id, side):
 def test_public_preview_never_acquires_native_hardware():
     app = Application(public=True)
     try:
-        created = app.create({"model_id": "TsenseI_v3_2_withid", "recording": False})
+        created = app.create({"model_id": "A3.2_v1.2", "recording": False})
         assert not hasattr(app.get(created["session"]), "control")
         with pytest.raises(ValueError, match="本地服务"):
             app.a32_command({"session": created["session"], "action": "connect"})
@@ -516,7 +536,7 @@ def test_disconnect_error_releases_control_owner():
     def command(action, data):
         assert action == "disconnect"
         raise RuntimeError("estop failed after link loss")
-    fake = SimpleNamespace(model_id="TsenseI_v3_2_withid", control=object(), command=command, close=lambda: None)
+    fake = SimpleNamespace(model_id="A3.2_v1.2", control=object(), command=command, close=lambda: None)
     app.sessions["session"] = fake
     app.hardware_owner = "session"
     try:
@@ -527,13 +547,13 @@ def test_disconnect_error_releases_control_owner():
         app.close()
 
 
-def test_first_packet_required_then_stale_partial_feedback_allowed():
+def test_no_feedback_before_first_packet_and_after_reconnect_allows_output():
     item, device = control()
     try:
         device.state.update(rx_ok=123, telemetry_age_ms=-1)
-        with pytest.raises(ValueError, match="一包有效"):
-            item.arm(True)
-        assert not device.enabled
+        item.arm(True)
+        assert item.armed and device.enabled
+        item.stop()
         device.state.update(rx_ok=1, telemetry_age_ms=10)
         assert item.snapshot()["telemetry_seen"]
         device.state.update(rx_ok=0, telemetry_age_ms=-1, self=[], mit=[])
@@ -542,8 +562,8 @@ def test_first_packet_required_then_stale_partial_feedback_allowed():
         assert item.armed and len(device.writes) == 1
         item.stop()
         item.reset_connection()
-        with pytest.raises(ValueError, match="一包有效"):
-            item.arm(True)
+        item.arm(True)
+        assert item.armed and device.enabled
     finally:
         item.close()
 
@@ -651,3 +671,22 @@ def test_real_a32_collision_model_checks_every_published_sample(model_id):
         assert len(device.writes) == 150
     finally:
         item.close()
+
+
+@pytest.mark.parametrize("source", [
+    "mediapipe", "webxr", "wuji_glove", "manus_glove", "leapmotion", "realsense_rgbd",
+])
+def test_web_session_can_arm_without_telemetry_for_each_source(source, monkeypatch, tmp_path):
+    from online_control.online_motion_track.a32 import session as web
+    item, device = control()
+    device.state.update(rx_ok=0, telemetry_age_ms=-1, mit=[], self=[])
+    monkeypatch.setattr(device, "starting_pose", lambda fallback: dict(fallback))
+    monkeypatch.setattr(web, "A32Control", lambda *args, **kwargs: item)
+    session = web.A32WebSession(input_source=source, log_dir=tmp_path)
+    try:
+        state = session.command("arm", {"enabled": True})
+        assert state["armed"] and not state["telemetry_seen"]
+        item.step(.002)
+        assert len(device.writes) == 1
+    finally:
+        session.close()

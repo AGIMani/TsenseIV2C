@@ -110,8 +110,8 @@ node tests/test_control_log_viewer.cjs
 测试通过虚拟串口验证数据，没有驱动真实硬件；浏览器外观仍需实际打开 HTML 检查。
 
 
-## 手势控制的关节角度补偿
+## 手势控制的 SDK 槽位补偿
 
-网页手势控制的 V2、A3.0、A3.0 with ID、A3.2、A3.2 with ID，左右手均在重定向后对目标角应用以下系数：食指 MCP ×1.2、食指 DIP ×1.2、小拇指 DIP ×0.8、其余四指 MCP ×1.1、食指 PIP ×1.1，再按模型关节范围限幅，随后进入已有碰撞检查、Ruckig 和机构转换。直接模式也应用一次该补偿，并保留其原有的限位规则。系数位于 `online_control/online_motion_track/command_compensation.py` 中的各关节 `*_GAIN` 常量。
+A3.2 v1.2 的倍率作用于完成方向和偏置换算的槽位（直线电机用毫米，旋转电机用度）。启用 Mink 并开启实物下发时，Python 先把补偿并限幅的槽位反解为关节角，再由 C++ Mink 求解库规划并检查滚动 Ruckig 轨迹。独立写入进程不再乘倍率。Mink 下发日志中的目标是本次验证过的停稳点，远距离动作可由多次滚动更新完成。保留原轨迹的帧记录在 `control_target_skipped` 中。关闭避碰或使用直控时，倍率仍在写入 SDK 前应用。默认值见 `online_control/online_motion_track/command_compensation.py` 的 `DEFAULT_GAINS`。
 
-`retarget_joint_angles_rad` 和优化骨架保留原始求解结果；控制目标及实际下发记录反映补偿后经过保护与规划的角度。反馈、起步姿态和 motion_play 动作播放不应用此手势补偿。
+角度日志保留各阶段的关节角，实际下发值见 `self` 和 `mit_pos`。反馈、起步对齐、找零和动作播放不应用手势补偿。启用 Mink 时，实时修改从下一条有效轨迹的衔接点生效。关闭避碰时，倍率突变可能导致槽位指令突变，模型预览无法反映这部分变化。

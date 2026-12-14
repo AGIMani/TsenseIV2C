@@ -16,11 +16,11 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 from hand_profiles import load_hand_profile
-A32_MODEL_IDS = ("TsenseI_v3_2_withid",)
+A32_MODEL_IDS = ("A3.2_v1.2",)
 from online_control.online_motion_track.feedback import feedback_pose
 
 
-def a32_state(model="TsenseI_v3_2_withid"):
+def a32_state(model="A3.2_v1.2"):
     from a32_driver import A32Device
     device = A32Device(model_id=model)
     pose = {name: low + .4 * (high - low) for name, (low, high) in device.joint_limits().items()}
@@ -58,9 +58,11 @@ def test_a32_measured_swing_preserves_sign_and_uses_urdf_bounds(model, angle):
         state["self"][index]["target"] = 12.  # Measured sign must win over the target.
     result = feedback_pose({"model_id": model, "side": "left", "telemetry": state})
     assert result["missing_joints"] == []
+    limits = load_hand_profile(model).joint_limits()
     for finger in slots.values():
+        lo, hi = limits[f"left_hand_{finger}_swing_joint"]
         assert result["pose"][f"left_hand_{finger}_swing_joint"] == pytest.approx(
-            min(.35, max(-.35, angle)), abs=2e-7)
+            min(hi, max(lo, angle)), abs=2e-7)
 
 
 def test_a32_missing_faulted_out_of_range_and_stale_feedback():
@@ -69,11 +71,11 @@ def test_a32_missing_faulted_out_of_range_and_stale_feedback():
     state["self"][1]["position"] = float("nan")
     state["self"][6]["position"] = 999
     state["mit"][1]["fault"] = 1
-    request = {"model_id": "TsenseI_v3_2_withid", "side": "left", "telemetry": state}
+    request = {"model_id": "A3.2_v1.2", "side": "left", "telemetry": state}
     result = feedback_pose(request)
     assert len(result["pose"]) == 17
     assert len(result["missing_joints"]) == 3
-    assert result["pose"]["left_hand_pinky_swing_joint"] == load_hand_profile("TsenseI_v3_2_withid").joint_limits()["left_hand_pinky_swing_joint"][1]
+    assert result["pose"]["left_hand_pinky_swing_joint"] == load_hand_profile("A3.2_v1.2").joint_limits()["left_hand_pinky_swing_joint"][1]
     state["telemetry_age_ms"] = 500
     assert feedback_pose(request)["pose"] == {}
     state["telemetry_age_ms"] = 0
@@ -122,8 +124,8 @@ def test_a32_right_feedback_uses_shared_hardware_map(model):
     {"model_id": "TsenseI_v2", "side": "wrong"},
     {"model_id": "TsenseI_v2", "side": "left", "telemetry": "00"},
     {"model_id": "TsenseI_v3_0", "side": "left", "telemetry": "z" * 968},
-    {"model_id": "TsenseI_v3_2_withid", "side": "left", "telemetry": {"self": [{}] * 19, "mit": []}},
-    {"model_id": "TsenseI_v3_2_withid", "side": "left", "telemetry": {"hand_side": "right"}},
+    {"model_id": "A3.2_v1.2", "side": "left", "telemetry": {"self": [{}] * 19, "mit": []}},
+    {"model_id": "A3.2_v1.2", "side": "left", "telemetry": {"hand_side": "right"}},
 ])
 def test_bad_request_is_rejected(data):
     with pytest.raises(ValueError):
@@ -146,7 +148,7 @@ def test_http_route_is_pure_and_needs_no_control_session():
         with urllib.request.urlopen(request) as response:
             return json.load(response)
     try:
-        request = {"model_id": "TsenseI_v3_2_withid", "side": "left", "telemetry": state}
+        request = {"model_id": "A3.2_v1.2", "side": "left", "telemetry": state}
         assert len(post(request)["pose"]) == 20
         for model in A32_MODEL_IDS:
             pose, state = a32_state(model)

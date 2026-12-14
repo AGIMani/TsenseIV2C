@@ -39,7 +39,7 @@ const checkRanges = state => {
     const expected = joint.name.includes('_swing_') ? [-Math.PI / 9, Math.PI / 9]
       : joint.name.endsWith('_thumb_rota_block_joint') ? [0, 130 * Math.PI / 180]
       : joint.name.endsWith('_thumb_rotaback_joint2') ? [0, 100 * Math.PI / 180]
-      : /_thumb_(MCP|PIP)_/.test(joint.name) ? [0, Math.PI / 2] : [0, 1.57];
+      : [0, Math.PI / 2];
     assert.ok(Math.abs(joint.min - expected[0]) < 1e-12);
     assert.ok(Math.abs(joint.max - expected[1]) < 1e-12);
     if (joint.downlink?.unit === 'deg') {
@@ -58,17 +58,17 @@ const waitModel = async () => {
     document.querySelector('#viewer canvas')?.dataset.modelUrl === url, state.urdf);
   displayedModels.push(state.urdf);
   await ensureControl();
-  await page.screenshot({path:`${output}/motion-play-withid-${state.side}.png`, fullPage:true});
+  await page.screenshot({path:`${output}/motion-play-v12-${state.side}.png`, fullPage:true});
 };
 
 try {
   await page.goto(base);
   await page.waitForFunction(() => document.querySelector('#control').textContent === '释放控制');
-  assert.deepEqual(await page.locator('#modelSelect option').evaluateAll(options => options.map(option => option.value)), ['TsenseI_v3_2_withid']);
-  for (const model of ['TsenseI_v3_2_withid']) {
+  assert.deepEqual(await page.locator('#modelSelect option').evaluateAll(options => options.map(option => option.value)), ['A3.2_v1.2']);
+  for (const model of ['A3.2_v1.2']) {
     console.log('MODEL', model);
     await page.locator('#modelSelect').selectOption(model);
-    await page.waitForFunction(model => document.querySelector('#fileNote').textContent.includes(model.endsWith('_withid') ? 'motions_a32_withid_left' : 'motions_a32_left'), model);
+    await page.waitForFunction(model => document.querySelector('#fileNote').textContent.includes('motions_a32_v12_left'), model);
     await waitModel();
     assert.equal(await page.locator('#joints input[type=range]').count(), 20);
     const state = await snapshot();
@@ -130,14 +130,14 @@ try {
     await waitModel();
     assert.equal(await page.locator('#motionCount').innerText(), '1 个动作');
   }
-  await page.screenshot({path:output + '/motion-play-withid.png',fullPage:true});
+  await page.screenshot({path:output + '/motion-play-v12.png',fullPage:true});
   // Hold a replacement load in flight, then return to the already displayed
   // model. The cancelled request must never replace the current hand or leave
   // a stale loading/error message behind.
-  await page.locator('#modelSelect').selectOption('TsenseI_v3_2_withid');
-  await page.waitForFunction(() => document.querySelector('#fileNote').textContent.includes('motions_a32_withid_left'));
+  await page.locator('#modelSelect').selectOption('A3.2_v1.2');
+  await page.waitForFunction(() => document.querySelector('#fileNote').textContent.includes('motions_a32_v12_left'));
   await waitModel();
-  const selected = await snapshot(), rightURL = selected.urdf.replace('_left_', '_right_');
+  const selected = await snapshot(), rightURL = selected.urdf.replace('/left.urdf', '/right.urdf');
   let releaseRequest, requestStarted, requestFinished;
   const held = new Promise(resolve => { releaseRequest = resolve; });
   const started = new Promise(resolve => { requestStarted = resolve; });

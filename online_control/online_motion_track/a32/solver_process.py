@@ -1,4 +1,4 @@
-"""One bounded RPC at a time to an input solver that never owns robot hardware."""
+"""One interruptible RPC at a time to an input solver that never owns robot hardware."""
 import os
 from pathlib import Path
 import pickle
@@ -105,8 +105,9 @@ def _worker(connection, options):
                 break
             try:
                 if action in ('process', 'process_anchored'):
-                    packet, anchor = value if action == 'process_anchored' else (value, None)
+                    packet, anchor, scales = value if action == 'process_anchored' else (value, None, None)
                     session.pipeline.command_anchor = anchor
+                    session.pipeline.motion_scales = scales
                     if return_angle_frame:
                         angle_record = None
                         def capture_frame(*args, **kwargs):
@@ -116,6 +117,8 @@ def _worker(connection, options):
                         result['_angle_record'] = angle_record
                     else:
                         result = session.process(packet)
+                    if scales is not None and session.pipeline.checked_path is not None:
+                        result['_checked_path'] = session.pipeline.checked_path
                     result['direct_mode'] = bool(getattr(session.pipeline, 'collision_bypass', False))
                 elif action == 'set_direct_mode':
                     if not isinstance(value, bool):
@@ -166,6 +169,7 @@ class SolverProcess:
     def __init__(self, **options):
         self.lock = threading.Lock()
         self.closed = False
+        self.stopping = threading.Event()
         process = subprocess.Popen([sys.executable, '-u', '-X', 'utf8', '-m',
             'online_control.online_motion_track.a32.solver_process'],
             cwd=Path(__file__).resolve().parents[3], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -179,9 +183,21 @@ class SolverProcess:
             self.close()
             raise
 
-    def _receive(self, timeout):
-        if not self.connection.poll(timeout):
-            raise TimeoutError('骨架求解进程超时，停止下发后请重新开始识别')
+    def cancel_pending(self):
+        """Wake calls on session teardown, before waiting for the session lock."""
+        self.stopping.set()
+
+    def _receive(self, timeout=None):
+        if timeout is not None:
+            if not self.connection.poll(timeout):
+                raise TimeoutError('骨架求解进程启动超时，请重新开始识别')
+        else:
+            # No deadline on a solve. Poll only to observe an explicit stop
+            # or a dead child, never discard a late response on a live pipe.
+            while not self.connection.poll(.1):
+                if self.stopping.is_set() or not self.process_handle.is_alive():
+                    raise EOFError('骨架求解进程已停止')
+
         kind, value = self.connection.recv()
         if kind == 'error':
             name, message = value
@@ -193,26 +209,26 @@ class SolverProcess:
 
     def call(self, action, value=None):
         with self.lock:
-            if self.closed or not self.process_handle.is_alive():
+            if self.closed or self.stopping.is_set() or not self.process_handle.is_alive():
                 raise RuntimeError('骨架求解进程已停止，请重新开始识别')
             try:
                 self.connection.send((action, value))
-                return self._receive(1.5)
-            except (TimeoutError, EOFError, OSError):
-                # No subsequent request may consume a timed-out request's reply.
+                return self._receive()
+            except (EOFError, OSError):
                 self.closed = True
                 self.process_handle.terminate()
                 self.process_handle.join(timeout=2.)
                 raise
 
-    def process(self, packet, *, confirmed_pose=None):
+    def process(self, packet, *, confirmed_pose=None, motor_scales=None):
         began = time.perf_counter()
-        result = (self.call('process_anchored', (packet, confirmed_pose)) if confirmed_pose is not None
+        result = (self.call('process_anchored', (packet, confirmed_pose, motor_scales)) if confirmed_pose is not None
                   else self.call('process', packet))
         result['solver_process_roundtrip_ms'] = (time.perf_counter()-began)*1000
         return result
 
     def close(self):
+        self.cancel_pending()
         with self.lock:
             if not self.closed:
                 self.closed = True

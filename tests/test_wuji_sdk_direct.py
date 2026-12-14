@@ -319,7 +319,7 @@ def test_default_sdk_callback_reaches_real_application_a32_solver_without_bridge
     client = app.wuji.client
     client.sdk_loader = manager.sdk
     try:
-        token = app.create({'model_id': 'TsenseI_v3_2_withid', 'side': 'left',
+        token = app.create({'model_id': 'A3.2_v1.2', 'side': 'left',
                             'input_source': 'wuji_glove', 'recording': False})['session']
         session = app.get(token)
         world = session.pipeline.session.retargeter.fk.compute().tolist()

@@ -10,13 +10,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 mujoco = pytest.importorskip("mujoco")
 pytest.importorskip("mink")
-from hand_profiles import load_hand_profile
+from hand_profiles import A32_MODEL_IDS, load_hand_profile
 from online_control.online_motion_track.collision_queries import KinematicContactChecker
 from online_control.online_motion_track.mink_guard import MinkCollisionGuard
 from online_control.online_motion_track.pipeline_v2.collision_guard import SelfCollisionGuard
 from online_control.online_motion_track.pipeline_v3_0.collision import StopCollisionGuard
 
-MODELS = ("TsenseI_v3_0", "TsenseI_v3_0_withid", "TsenseI_v3_2", "TsenseI_v3_2_withid")
+MODELS = A32_MODEL_IDS
 
 
 @pytest.mark.parametrize("model", MODELS)
@@ -86,7 +86,7 @@ def test_pair_bounds_contain_compiled_vertices_and_prove_separation(model, side)
 
 
 def test_exact_cache_does_not_confuse_nearby_poses_or_keep_unbounded_history():
-    guard = MinkCollisionGuard(load_hand_profile("TsenseI_v3_2_withid"), "left")
+    guard = MinkCollisionGuard(load_hand_profile("A3.2_v1.2"), "left")
     pose = dict(zip(guard.names, guard.q))
     guard.project(pose)
     calls = guard._distance_queries
@@ -104,24 +104,25 @@ def test_exact_cache_does_not_confuse_nearby_poses_or_keep_unbounded_history():
 def test_pinch_margin_policy_is_independent_of_geom_suffix(model):
     guard = MinkCollisionGuard(load_hand_profile(model), "left")
     small = int(np.count_nonzero(guard.margins == .00005))
-    assert small == (0 if model.endswith("_withid") else 4)
+    assert small == 0
+    assert np.all(guard.margins == .0005)
 
 
 def test_nonfinite_narrowphase_never_marks_a_pose_safe(monkeypatch):
-    guard = MinkCollisionGuard(load_hand_profile("TsenseI_v3_2"), "left")
+    guard = MinkCollisionGuard(load_hand_profile(), "left")
     monkeypatch.setattr(guard.mj, "mj_geomDistance", lambda *args: float("nan"))
     with pytest.raises(RuntimeError, match="non-finite"):
         guard._query(0)
 
 
 def test_stop_rebase_before_first_frame_and_exposed_state_after_cached_projection():
-    profile = load_hand_profile("TsenseI_v3_0")
+    profile = load_hand_profile()
     guard = StopCollisionGuard(profile, "left", finger_stop=True)
     initial = profile.init_pose("left")
     guard.guard.rebase(initial)
     target = dict(initial)
-    target["left_hand_ring_swing_joint"] = .695
-    target["left_hand_pinky_swing_joint"] = .005
+    target["left_hand_ring_swing_joint"] = .34
+    target["left_hand_pinky_swing_joint"] = -.34
     output = guard.project(target)
     np.testing.assert_array_equal(guard.filter.data.qpos,
                                   [output[n] for n in guard.filter.names])
@@ -132,7 +133,7 @@ def test_stop_rebase_before_first_frame_and_exposed_state_after_cached_projectio
 
 
 def test_degenerate_native_zero_is_repaired_only_with_independent_support_certificate():
-    profile = load_hand_profile("TsenseI_v3_0")
+    profile = load_hand_profile()
     guard = MinkCollisionGuard(profile, "right")
     rng = np.random.default_rng(17)
     repairs = 0
@@ -158,31 +159,44 @@ def test_degenerate_native_zero_is_repaired_only_with_independent_support_certif
         pytest.skip("backend no longer produces a degenerate zero in the regression corpus")
 
 
-def test_swept_thumb_index_collision_between_original_samples_is_rejected():
-    guard = MinkCollisionGuard(load_hand_profile("TsenseI_v3_2"), "right")
-    case = json.loads((ROOT / "tests/fixtures/a32_collision_swept_regression.json").read_text())
+def swept_case(name, guard):
+    cases = json.loads((ROOT / "tests/fixtures/a32_collision_swept_regression.json").read_text())
+    case = cases[name]
+    assert case["model_id"] == load_hand_profile().model_id and case["side"] == "right"
     start, end = np.array(case["qstart"]), np.array(case["qend"])
-    assert guard._feasible(start) and guard._feasible(end)
-    count = int(np.ceil(np.max(np.abs(end - start)) / .025))
-    assert all(guard._feasible(start + (end - start) * (i / count)) for i in range(1, count))
-    bad = start + (end - start) * .4
-    guard._update(bad)
+    for q in (start, end):
+        assert np.all((guard.lower <= q) & (q <= guard.upper))
+        assert guard._feasible(q)
+    return start, end
+
+
+def test_swept_thumb_index_collision_between_clear_endpoints_is_rejected():
+    guard = MinkCollisionGuard(load_hand_profile(), "right")
+    start, end = swept_case("sweep", guard)
+    guard._update((start + end) / 2)
     mujoco.mj_collision(guard.model, guard.configuration.data)
-    assert any(c.dist < -1e-6 for c in guard.configuration.data.contact)
-    assert not guard._path_feasible(start, end)
+    assert any(c.dist < -1e-6 and all(any(f in guard.model.geom(i).name for i in c.geom)
+                                      for f in ("thumb", "index"))
+               for c in guard.configuration.data.contact)
+    # Exercise recursive certification directly, including a segment whose
+    # two samples are both clear but which has a penetrating midpoint.
+    assert guard._segment_blockers(start, end, depth=0)
     assert guard._path_refinements > 0
+    assert not guard._path_feasible(start, end)
 
 
 @pytest.mark.parametrize("budget", (0, -1, 1.5, True))
 def test_refinement_budget_requires_positive_integer(budget):
     with pytest.raises(ValueError, match="positive integer"):
-        MinkCollisionGuard(load_hand_profile("TsenseI_v3_2"), "right", max_path_refinements=budget)
+        MinkCollisionGuard(load_hand_profile(), "right", max_path_refinements=budget)
 
 
 def test_tiny_refinement_budget_fails_closed_and_cached_paths_do_not_spend_it_again():
-    guard = MinkCollisionGuard(load_hand_profile("TsenseI_v3_2"), "right", max_path_refinements=1)
-    case = json.loads((ROOT / "tests/fixtures/a32_collision_swept_regression.json").read_text())
-    start, end = np.array(case["qstart"]), np.array(case["qend"])
+    guard = MinkCollisionGuard(load_hand_profile(), "right", max_path_refinements=1)
+    start, end = swept_case("budget", guard)
+    reference = MinkCollisionGuard(load_hand_profile(), "right")
+    assert reference._path_feasible(start, end)
+    assert reference._path_refinements > 1
     assert not guard._path_feasible(start, end)
     assert guard._path_budget_exhausted
     assert guard._path_refinements == 1
@@ -198,3 +212,31 @@ def test_tiny_refinement_budget_fails_closed_and_cached_paths_do_not_spend_it_ag
         guard._update(start + (guard.q - start) * t)
         mujoco.mj_collision(guard.model, guard.configuration.data)
         assert not any(c.dist < -1e-6 for c in guard.configuration.data.contact)
+
+
+def test_rotated_mesh_clearance_decision_matches_cold_start():
+    """A cached world axis used to accept a gap the next solver couldn't reproduce."""
+    from itertools import product
+    from types import SimpleNamespace
+    from online_control.online_motion_track.collision_queries import ConservativePairBounds
+
+    def make_bounds():
+        bounds = ConservativePairBounds.__new__(ConservativePairBounds)
+        bounds.ids = np.array([[0, 1]])
+        bounds._bounded_pairs = [True]
+        bounds._vertices = {i: np.array(list(product([-.001, .001], repeat=3))) for i in (0, 1)}
+        bounds._face_normals = {i: np.eye(3) for i in (0, 1)}
+        bounds._separating_faces = {}
+        return bounds
+
+    data = SimpleNamespace(geom_xmat=np.array([np.eye(3), np.eye(3)]),
+                           geom_xpos=np.array([[0., 0., 0.], [.00345, 0., 0.]]))
+    witness = np.array([0., 0., 0., 0., 0., 1.])
+    bounds = make_bounds()
+    assert bounds.witness_lower_bound(0, data, witness, required_gap=.0005) >= .0005
+    # After a 45 degree rotation, no current face certifies the margin.
+    c = np.sqrt(.5)
+    data.geom_xmat[:] = [[c, -c, 0], [c, c, 0], [0, 0, 1]]
+    warm = bounds.witness_lower_bound(0, data, witness, required_gap=.0005)
+    cold = make_bounds().witness_lower_bound(0, data, witness, required_gap=.0005)
+    assert warm == cold < .0005

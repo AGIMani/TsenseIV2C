@@ -13,7 +13,7 @@ const fixture=JSON.parse(execFileSync(process.env.HAND_PYTHON||'python3',[
 sys.path[:0]=['.','src','src/tracking']
 from hand_profiles import load_hand_profile
 from webxr import WEBXR_HAND_JOINT_NAMES, WEBXR_25_TO_MEDIAPIPE_21
-p=load_hand_profile('TsenseI_v3_2_withid');s=p.create_retargeter('left')
+p=load_hand_profile('A3.2_v1.2');s=p.create_retargeter('left')
 points=s.fk.compute(p.init_pose()).tolist()
 native=[[0,0,0] for _ in range(25)]
 for i,j in enumerate(WEBXR_25_TO_MEDIAPIPE_21):native[j]=points[i]
@@ -118,8 +118,8 @@ try {
   assert.equal(await page.locator('#quest-pairing').isVisible(),false);
   const expired=await page.evaluate(async()=>{const r=await window.questTestSend('session_ended');return r.status;});
   assert.equal(expired,400);
-  await page.locator('#input-source').selectOption('mediapipe');
-  assert.equal(await page.locator('#camera-control').isVisible(),true);
+  await page.locator('#input-source').selectOption('native_mediapipe');
+  assert.equal(await page.locator('#native-camera-control').isVisible(),true);
   assert.equal(await page.locator('#quest-input-panel').isVisible(),false);
   assert.deepEqual(errors,[]);
   assert.equal(legacyFrameRequests,0,'source loss and recovery must not resume the legacy replay path');

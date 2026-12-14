@@ -129,7 +129,7 @@ def _telemetry_key(state):
 
 
 class A32SessionRecorder:
-    def __init__(self, output_dir=None, *, model_id="TsenseI_v3_2", hand_side="left", channels=None):
+    def __init__(self, output_dir=None, *, model_id="A3.2_v1.2", hand_side="left", channels=None):
         self.output_dir = Path(output_dir) if output_dir is not None else None
         self.model_id, self.hand_side = model_id, hand_side
         self.channels = copy.deepcopy(channels if channels is not None else default_channels(hand_side))
@@ -256,7 +256,7 @@ class A32SessionRecorder:
         return name, data[:data.rfind(b"\n") + 1]
 
 
-def export_state_capture(samples, output_dir, *, model_id="TsenseI_v3_2", hand_side="left", channels=None, metadata=None):
+def export_state_capture(samples, output_dir, *, model_id="A3.2_v1.2", hand_side="left", channels=None, metadata=None):
     """Convert read-only HTTP samples to a viewer log, without replaying them.
 
     Items accept ``{t, state}`` (full platform state or device state), ``{t,

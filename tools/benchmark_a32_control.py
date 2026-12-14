@@ -35,11 +35,11 @@ def main():
             raise ValueError('No hardware/network connections in benchmark')
     folder = ROOT/'.work'/('a32-2ms-bench-'+time.strftime('%Y%m%d-%H%M%S'))
     backend = TestNative()
-    device = A32Device(model_id='TsenseI_v3_2_withid', backend=backend)
+    device = A32Device(model_id='A3.2_v1.2', backend=backend)
     def factory(profile, side, mode, **kw):
         return A32Control(profile, side, mode, device=device, **kw)
     with patch.object(module, 'A32Control', factory):
-        session = module.A32WebSession(model_id='TsenseI_v3_2_withid', collision_mode='mink',
+        session = module.A32WebSession(model_id='A3.2_v1.2', collision_mode='mink',
                                       input_source='wuji_glove', log_dir=folder)
     try:
         if args.inline:

@@ -30,17 +30,22 @@ def files():
     # Keep shared source in its original structure; never include logs, working
     # poses, credentials, environments, camera weights or other workspace files.
     for path in sorted((ROOT / "src").rglob("*.py")):
+        if path.name == "mink_parity.py":
+            continue
         if path.parts[len((ROOT / "src").parts)] in ("a32_driver", "a32_kinematics", "utils") or path.name in ("hand_profiles.py", "config_path.py"):
             yield path, "app/" + path.relative_to(ROOT).as_posix()
-    for folder in ("TsenseI_hand_v3_2_withid", "TsenseI_A3.2_withid_piano"):
-        models = ROOT / "assets/hands" / folder
-        for path in sorted(models.rglob("*")):
-            if path.is_file() and (path.suffix.lower() in (".urdf", ".stl") or path.name == "hand_profile.yaml"):
-                yield path, "app/" + path.relative_to(ROOT).as_posix()
+    models = ROOT / "assets/hands" / "A3.2_v1.2"
+    for path in sorted(models.rglob("*")):
+        if path.is_file() and (path.suffix.lower() in (".urdf", ".stl") or path.name == "hand_profile.yaml"):
+            yield path, "app/" + path.relative_to(ROOT).as_posix()
     # Native shim source/config and an explicitly built shared library only.
     # SDK example/bridge executable programs are never deployed or invoked.
     for path in sorted((ROOT / "src/a32_driver").rglob("*")):
         if any(part in ("build", "build-linux", "staged", "__pycache__") for part in path.relative_to(ROOT / "src/a32_driver").parts):
+            continue
+        native = ROOT / "src/a32_driver/native_linux"
+        if (path.name == "liba32_mink.so" or path.is_relative_to(native / "mink")
+                or path.is_relative_to(native / "third_party/daqp")):
             continue
         if path.is_file() and (path.suffix.lower() in (".cpp", ".h", ".hpp", ".json", ".so", ".sh") or path.name in ("CMakeLists.txt", "SDK_LICENSE.txt")):
             yield path, "app/" + path.relative_to(ROOT).as_posix()

@@ -9,7 +9,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 from online_control.online_motion_track.pipeline_v3_2.pipeline import MediaPipeHandPipeline, prepare_points
-from TsenseI_retargeting.toporetarget import _canonical_hand_points
 
 
 def observation(world, side="left", **kwargs):
@@ -39,9 +38,10 @@ def test_world_landmarks_drive_calibrated_model_in_camera_coordinates(side):
         assert result.depth_source == "mediapipe_world"
         assert len(result.pose) == 20
         assert all(lo <= result.pose[n] <= hi for n, (lo, hi) in session.limits.items())
-        actual = solver.fk.compute(result.pose)
-        a = _canonical_hand_points(actual - actual[0])
-        b = _canonical_hand_points(target - target[0])
+        assert result.pose == pytest.approx(result.retarget_pose)
+        actual = solver.fk.compute(result.retarget_pose)
+        a = actual - actual[0]
+        b = target - target[0]
         assert np.mean(np.linalg.norm(a-b, axis=1)) < .005
         assert any(abs(v) > .1 for v in result.pose.values()) if fraction else True
 
@@ -82,7 +82,7 @@ def test_collision_path_uses_v3_model_and_holds_on_solver_failure(monkeypatch):
     # The legacy capsule overlay is empty with fitted mesh collision envelopes.
     assert not result.capsules
     import mujoco
-    assert np.count_nonzero(pipeline.mink_guard.model.geom_type == mujoco.mjtGeom.mjGEOM_MESH) == 15
+    assert np.count_nonzero(pipeline.mink_guard.model.geom_type == mujoco.mjtGeom.mjGEOM_MESH) == 24
     assert all(n.startswith("right_hand_") for n in result.pose)
     assert pipeline.mink_guard.model.nq == 20
     def broken(*args, **kwargs):
@@ -102,7 +102,6 @@ import sys
 sys.path.insert(0, 'src')
 from online_control.online_motion_track.pipeline_v3_2.pipeline import MediaPipeHandPipeline
 assert 'online_control.online_motion_track.pipeline_v2.control_pipeline' not in sys.modules
-assert 'utils.retarget_runtime' not in sys.modules
 assert 'tracking.handoccnet' not in sys.modules
 assert 'tracking.wilor' not in sys.modules
 assert not {'torch', 'cv2', 'PySide6', 'mediapipe'} & sys.modules.keys()

@@ -11,8 +11,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <deque>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -22,6 +24,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <utility>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -77,7 +80,7 @@ Pose readPose(std::istream& in) {
     return q;
 }
 std::optional<std::string> receive(int fd) {
-    std::array<char,16384> buf;
+    std::array<char,128*1024> buf;
     ssize_t size;
     do { size=::recv(fd,buf.data(),buf.size(),MSG_TRUNC); } while(size<0 && errno==EINTR);
     if (size<=0) return std::nullopt;
@@ -95,7 +98,31 @@ template<class Array> void numbers(std::ostream& out,const Array& values) {
     out << ']';
 }
 
-struct Target { int64_t epoch{}, sequence{-1}, captured{}; Pose q{}; };
+struct Target {
+    int64_t epoch{}, sequence{-1}, captured{}, parent{-1}, tick{};
+    Pose q{};
+    std::optional<Pose> gains;
+    tracker::Motion start{};
+    std::vector<tracker::Motion> path;
+};
+
+// Local socketpair only. Each row is 20 positions, velocities and accelerations
+// in the configured joint order. No text rounding at the splice.
+void readPath(std::istream& in,Target& t) {
+    static_assert(sizeof(tracker::Motion)==60*sizeof(double));
+    t.parent=read<int64_t>(in);
+    t.tick=read<int64_t>(in);
+    const int count=read<int>(in);
+    if (t.tick<0 || count<1 || count>256 || in.get()!='\n')
+        throw std::invalid_argument("invalid trajectory header");
+    t.path.resize(count);
+    if (!in.read(reinterpret_cast<char*>(&t.start),sizeof(t.start)) ||
+        !in.read(reinterpret_cast<char*>(t.path.data()),count*sizeof(t.start)) ||
+        in.peek()!=std::char_traits<char>::eof())
+        throw std::invalid_argument("invalid trajectory payload");
+    t.q=t.path.back().q;
+}
+
 struct Sample {
     int64_t tick{}, frame{-1}, sourceEpoch{}, sentUnixMs{};
     bool direct{};
@@ -110,7 +137,6 @@ struct Status {
     bool armed{};
     int64_t epoch{}, accepted{-1};
     uint64_t below{},above{},intervals{};
-    unsigned held{};
     Pose target{};
     Sample last{};
     std::string error;
@@ -143,11 +169,16 @@ class Service {
     std::unique_ptr<tracker::Planner> planner;
     std::mutex lifecycle, mailbox, snapshots;
     // lifecycle serializes the actual write with stop/arm, never with a reader.
-    bool armed{}, direct{}, guard{};
+    bool armed{}, direct{}, segmented{};
     std::atomic<bool> done{false};
     std::atomic<int64_t> epoch{0}, sourceStartNs{0}, heartbeat{0};
     std::atomic<uint64_t> rejected{0};
     Target latest;
+    std::deque<Target> scheduled;
+    // Frame numbers may restart after RESET_SOURCE. All scheduled paths and
+    // their parent IDs are scoped to a single source epoch.
+    int64_t revision{-1};
+    std::optional<Pose> activeGains;
     int64_t activeFrame{-1}, activeSourceEpoch{};
     Status current, published;
     // The writer keeps the authoritative history. A paused UI reader may
@@ -166,7 +197,6 @@ class Service {
         ControlState s{};
         check(a32_control_state(device.get(),&s));
         if (!s.connected) throw std::runtime_error("A3.2 connection lost");
-        if (s.telemetryAgeMs<0) throw std::runtime_error("first telemetry packet required");
         if (s.homingMask) throw std::runtime_error("A3.2 motor homing");
         if (s.mitFaultMask) throw std::runtime_error("A3.2 external MIT motor fault");
     }
@@ -190,11 +220,11 @@ class Service {
     }
     void revoke(const std::string& why={}) {
         armed=false;
+        scheduled.clear(); revision=-1;
         ++epoch;
         current.accepted=-1;
         activeFrame=-1;
         current.target=current.last.pose;
-        current.held=0;
         current.error=why;
         check(a32_stop_sending(device.get()));
         publish();
@@ -204,7 +234,9 @@ class Service {
         sample.pose=q;
         sample.raw=raw;
         sample.frame=frame;
-        planner->encode(q,sample.self,sample.mit);
+        // Enable seeds and pre-observation holds must match the actual start pose.
+        planner->encode(q,sample.self,sample.mit,
+                        frame>=0 && activeGains ? &*activeGains : nullptr);
         // Current A3.2 has two physical 50:1 MIT motors. The vendor ABI also
         // accepts output-axis degrees for 50:1, so both channels are identity.
         check(a32_send_targets(device.get(),sample.self.data(),sample.mit.data(),&sample.timing));
@@ -212,6 +244,59 @@ class Service {
         sample.sentUnixMs=std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
         return sample;
+    }
+    // Called under lifecycle by both the writer and the forecast reader.
+    // At high input rates more than one checked splice can fit in the short
+    // lookahead. They must be visible to the next forecast before they run.
+    void reservePath() {
+        Target path;
+        {
+            std::unique_lock<std::mutex> reader(mailbox,std::try_to_lock);
+            if (!reader.owns_lock() || latest.sequence<0) return;
+            path=std::exchange(latest,Target{});
+        }
+        // A stationary hold can last indefinitely. Rebase its start to this
+        // write so subsequent forecasts count from the real activation tick.
+        if (path.tick<current.last.tick && !planner->remaining() && path.parent==revision)
+            path.tick=current.last.tick;
+        // Reservations are absolute ticks, never a FIFO of whole moves.
+        // A fresher plan can supersede the suffix from its own splice onward.
+        auto next=std::lower_bound(scheduled.begin(),scheduled.end(),path.tick,
+            [](const Target& plan,int64_t tick){ return plan.tick<tick; });
+        if (path.epoch!=epoch || path.path.empty() || path.sequence<=current.accepted ||
+            path.tick<current.last.tick || path.tick>current.last.tick+512) {
+            ++rejected;
+            return;
+        }
+        // Check the parent before evicting any still-valid scheduled suffix.
+        if (next==scheduled.begin()) {
+            if (path.parent!=revision || !(path.start==planner->forecast(path.tick-current.last.tick))) {
+                ++rejected;
+                return;
+            }
+        } else {
+            const auto& base=*std::prev(next);
+            const auto index=std::min(static_cast<size_t>(path.tick-base.tick),base.path.size())-1;
+            if (path.parent!=base.sequence || !(path.start==base.path[index])) {
+                ++rejected;
+                return;
+            }
+        }
+        scheduled.erase(next,scheduled.end());
+        scheduled.push_back(std::move(path));
+    }
+    Target nextTarget() {
+        if (!segmented) {
+            std::unique_lock<std::mutex> reader(mailbox,std::try_to_lock);
+            if (reader.owns_lock() && latest.sequence>=0)
+                return std::exchange(latest,Target{});
+            return {};
+        }
+        reservePath();
+        if (scheduled.empty() || scheduled.front().tick>current.last.tick) return {};
+        Target due=std::move(scheduled.front());
+        scheduled.pop_front();
+        return due;
     }
     void controlLoop() {
         auto previous=Clock::now(),deadline=previous+period;
@@ -228,27 +313,32 @@ class Service {
                 inspectSafety();
                 if (nowNs()-heartbeat.load()>2000000000)
                     throw std::runtime_error("web client heartbeat timed out");
-                Target input;
-                {
-                    std::unique_lock<std::mutex> reader(mailbox,std::try_to_lock);
-                    if (reader.owns_lock() && latest.sequence>=0) {
-                        input=latest;
-                        latest.sequence=-1;
-                    }
-                }
+                Target input=nextTarget();
                 if (input.epoch==epoch && input.sequence>current.accepted) {
-                    if (input.captured>=sourceStartNs.load() && nowNs()-input.captured<maxAgeNs) {
-                        planner->target(input.q);
+                    // A missed tick may only be used after reaching an exact
+                    // stationary endpoint. Never install a late moving start.
+                    const bool matching=segmented ?
+                        (!input.path.empty() && input.parent==revision &&
+                         (input.tick==current.last.tick || !planner->remaining()) &&
+                         input.start==planner->forecast(0)) : input.path.empty();
+                    if (matching && input.captured>=sourceStartNs.load() && nowNs()-input.captured<maxAgeNs) {
+                        if (segmented) {
+                            planner->splice(input.start,std::move(input.path));
+                            revision=input.sequence;
+                        } else planner->target(input.q);
+                        activeGains=input.gains;
                         current.target=input.q;
                         current.accepted=activeFrame=input.sequence;
                         activeSourceEpoch=input.epoch;
                     } else {
+                        // Descendants were checked against the discarded path.
+                        scheduled.clear();
                         ++rejected;
                     }
                 }
                 // A stale input does not replace a previously approved target.
                 if (direct && activeFrame<0) continue;
-                auto q=planner->step(std::min(dt,.004),direct,guard);
+                auto q=planner->step(std::min(dt,.004),direct);
                 auto sample=writePose(q,planner->raw_sample(),activeFrame);
                 if (activeFrame>=0 &&
                     (current.last.frame!=activeFrame || current.last.sourceEpoch!=activeSourceEpoch)) {
@@ -257,9 +347,8 @@ class Service {
                     sample.firstWriteAgeMs=static_cast<double>(sample.timing.finishedNs-input.captured)/1e6;
                 }
                 sample.sourceEpoch=activeSourceEpoch;
-                sample.direct=direct; sample.dt=dt; sample.plannerDt=std::min(dt,.004);
+                sample.direct=direct; sample.dt=dt; sample.plannerDt=segmented ? .002 : std::min(dt,.004);
                 planner->commit();
-                current.held=planner->held_mask();
                 if (sample.timing.intervalMs>=0) {
                     ++current.intervals;
                     current.below+=sample.timing.intervalMs<1.;
@@ -279,10 +368,21 @@ class Service {
                 const auto generation=read<int64_t>(in);
                 if (generation!=epoch) { ++rejected; continue; }
                 if (op=="HEARTBEAT") { end(in); heartbeat=nowNs(); continue; }
-                if (op!="TARGET") throw std::runtime_error("unknown target message");
+                if (op!="TARGET" && op!="PATH") throw std::runtime_error("unknown target message");
                 Target received;
                 received.epoch=generation; received.sequence=read<int64_t>(in);
-                received.captured=read<int64_t>(in); received.q=readPose(in); end(in);
+                received.captured=read<int64_t>(in);
+                if (op=="PATH") {
+                    readPath(in,received);
+                } else {
+                    received.q=readPose(in);
+                    if (in >> std::ws && !in.eof()) {
+                        received.gains=readPose(in);
+                        for (double gain : *received.gains)
+                            if (gain<0. || gain>2.) throw std::invalid_argument("invalid SDK slot gain");
+                    }
+                    end(in);
+                }
                 const auto now=nowNs();
                 if (received.sequence<0 || received.captured<=0 || received.captured<sourceStartNs.load() ||
                     received.captured>now ||
@@ -292,7 +392,7 @@ class Service {
                     ++rejected; continue;
                 }
                 lastEpoch=generation; lastSequence=received.sequence;
-                latest=received;
+                latest=std::move(received);
             } catch(const std::exception&) { ++rejected; }
         }
         // The producer's loss cannot leave the command owner transmitting.
@@ -309,7 +409,7 @@ class Service {
             end(in);
             sourceStartNs=nowNs();
             ++epoch;
-            current.accepted=-1;
+            current.accepted=-1; scheduled.clear(); revision=-1;
             // Source frame numbers restart at zero. The previously approved
             // motion, watchdog deadline and permission to transmit persist.
             publish();
@@ -322,9 +422,8 @@ class Service {
                 if (port<1 || port>65535) throw std::runtime_error("invalid TCP port");
                 check(a32_connect_eth(device.get(),path.c_str(),static_cast<unsigned short>(port)));
             }
-        } else if (op=="CONFIG") {
+        } else if (op=="CONFIG_JOINTS") {
             if (armed) throw std::runtime_error("stop before configuring planner");
-            auto model=readString(in);
             std::array<tracker::JointConfig,20> joints;
             for (auto& j : joints) {
                 j.name=read<std::string>(in); j.lower=finiteNumber(in); j.upper=finiteNumber(in);
@@ -333,27 +432,27 @@ class Service {
                 j.slot=read<int>(in);
             }
             end(in);
-            planner=std::make_unique<tracker::Planner>(joints,model);
+            planner=std::make_unique<tracker::Planner>(joints);
         } else if (op=="ARM_IF") {
             if (read<int64_t>(in)!=epoch) throw std::runtime_error("obsolete arm generation");
             if (!planner || armed) throw std::runtime_error("invalid arm state");
-            bool newDirect=flag(in),newGuard=flag(in);
+            bool newDirect=flag(in), newSegmented=flag(in);
+            if (newDirect && newSegmented) throw std::invalid_argument("invalid trajectory mode");
             Pose q=readPose(in); end(in);
-            if (newDirect && newGuard) throw std::runtime_error("invalid direct/guard combination");
             inspectSafety();
-            planner->seed(q,newGuard);
+            planner->seed(q);
             planner->target(q);
             auto sample=writePose(q,q,-1);
-            sample.direct=newDirect; sample.sourceEpoch=epoch.load()+1;
+            sample.direct=newDirect; segmented=newSegmented; sample.sourceEpoch=epoch.load()+1;
             current.last=sample;
             writerHistory[static_cast<size_t>(sample.tick)%historySize]=sample;
             try {
                 check(a32_enable_all(device.get(),1));
             } catch(const std::exception& e) { revoke(e.what()); throw; }
-            direct=newDirect; guard=newGuard;
+            direct=newDirect;
             sourceStartNs=nowNs();
             ++epoch; activeFrame=-1; activeSourceEpoch=epoch; heartbeat=nowNs(); armed=true;
-            current.error.clear(); current.held=0; current.target=q; current.accepted=-1;
+            current.error.clear(); current.target=q; current.accepted=-1;
             current.below=current.above=current.intervals=0;
             publish(true);
         } else if (op=="HOME" || op=="RESET" || op=="ENABLE_HOME") {
@@ -382,7 +481,44 @@ class Service {
         }
         std::ostringstream out;
         out<<std::setprecision(17)<<std::boolalpha;
-        if (op=="STATUS") {
+        if (op=="FORECAST") {
+            const int lead=read<int>(in); end(in);
+            if (lead<1 || lead>256) throw std::invalid_argument("invalid forecast horizon");
+            tracker::Motion state;
+            Pose goal;
+            int64_t tick,finish,parent,stamp,generation;
+            {
+                // Copy only. JSON serialization and socket I/O stay off the writer lock.
+                std::lock_guard<std::mutex> lock(lifecycle);
+                if (!armed || !segmented) throw std::runtime_error("trajectory mode inactive");
+                stamp=nowNs();
+                generation=epoch;
+                const auto desired=current.last.tick+lead;
+                reservePath();
+                auto next=std::lower_bound(scheduled.begin(),scheduled.end(),desired,
+                    [](const Target& plan,int64_t t){ return plan.tick<t; });
+                if (next!=scheduled.begin()) {
+                    const auto& base=*std::prev(next);
+                    parent=base.sequence;
+                    finish=base.tick+static_cast<int64_t>(base.path.size());
+                    tick=std::min(desired,finish);
+                    state=base.path[tick-base.tick-1];
+                    goal=base.q;
+                } else {
+                    parent=revision;
+                    finish=current.last.tick+static_cast<int64_t>(planner->remaining());
+                    tick=std::min(desired,finish);
+                    state=planner->forecast(tick-current.last.tick);
+                    goal=current.target;
+                }
+            }
+            out<<"{\"epoch\":"<<generation<<",\"parent\":"<<parent<<",\"tick\":"<<tick
+               <<",\"finish\":"<<finish<<",\"stamp\":"<<stamp<<",\"pose\":";
+            numbers(out,state.q);
+            out<<",\"velocity\":"; numbers(out,state.v);
+            out<<",\"acceleration\":"; numbers(out,state.a);
+            out<<",\"goal\":"; numbers(out,goal); out<<'}';
+        } else if (op=="STATUS") {
             end(in);
             Status s;
             { std::lock_guard<std::mutex> lock(snapshots); s=published; }
@@ -391,7 +527,7 @@ class Service {
                <<",\"rejected_targets\":"<<rejected.load()<<",\"pose\":"; numbers(out,s.last.pose);
             out<<",\"raw\":"; numbers(out,s.last.raw);
             out<<",\"target\":"; numbers(out,s.target);
-            out<<",\"held_mask\":"<<s.held<<",\"error\":"<<jsonString(s.error)
+            out<<",\"error\":"<<jsonString(s.error)
                <<",\"below_1ms\":"<<s.below<<",\"above_4ms\":"<<s.above<<",\"samples\":"<<s.intervals;
             timingJson(out,s.last.timing); writeAgeJson(out,s.last); out<<'}';
         } else if (op=="SAMPLES") {

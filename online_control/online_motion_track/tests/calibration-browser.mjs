@@ -45,7 +45,7 @@ async function drag(view,index) {
 }
 try {
   const createdPromise=page.waitForResponse(response=>response.url().endsWith('/api/session')&&response.ok());
-  await page.goto(url+'/calibration?model=TsenseI_v3_2_withid');
+  await page.goto(url+'/calibration?model=A3.2_v1.2');
   const created=await (await createdPromise).json();
   await page.waitForFunction(()=>!document.querySelector('#start').disabled);await waitSolved();
   console.log('PHASE loaded');

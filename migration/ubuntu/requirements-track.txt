@@ -31,3 +31,9 @@ typing_extensions==4.16.0
 wheel==0.48.0
 wuji-sdk==2026.9.22
 zipp==4.1.0
+
+# Local MediaPipe camera child, no Qt or OpenCV GUI runtime.
+flatbuffers==25.12.19
+sounddevice==0.5.6
+# Install requirements-camera.txt into the track camera directory (see install.sh).
+opencv-python-headless==4.13.0.92

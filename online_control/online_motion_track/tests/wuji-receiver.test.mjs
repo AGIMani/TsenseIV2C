@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {WujiReceiver} from '../static/wuji-receiver.js';
+import {WujiReceiver, wujiStatus, wujiSolverStatus} from '../static/wuji-receiver.js';
 
 test('combined receiver uses one request and delivers only solved updates',async()=>{
   const requests=[],frames=[];
@@ -38,4 +38,18 @@ test('background glove results are read once with a solve revision cursor',async
   assert.equal(frames.length,1);assert.deepEqual(requests.map(r=>r[1].after_revision),[-1,2]);
   assert(requests.every(r=>!('sequence' in r[1])&&!('timestamp_ms' in r[1])));
   assert.equal(receiver.pollMs,16,'UI polling no longer sets the solver cadence');
+});
+
+test('Wuji device connection remains visible when its solver fails',()=>{
+  const snapshot={hand:null,connected:false,glove_status:{connected:true,age_ms:5},
+    source_metadata:{event:'processing_error',error:'骨架求解进程已停止'}};
+  assert.match(wujiStatus(snapshot),/手套已连接/);
+  assert.equal(wujiSolverStatus(snapshot),'骨架求解进程已停止');
+  snapshot.source_metadata={};
+  snapshot.glove_status.age_ms=null;
+  assert.match(wujiStatus(snapshot),/已连接.*首帧/);
+  assert.equal(wujiSolverStatus(snapshot),'等待有效骨架');
+  snapshot.glove_status.age_ms=10;
+  snapshot.hand={};snapshot.tracking=true;
+  assert.equal(wujiSolverStatus(snapshot),'正在跟随');
 });

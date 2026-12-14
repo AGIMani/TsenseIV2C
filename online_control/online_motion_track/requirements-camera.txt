@@ -1,0 +1,3 @@
+# The upstream py3 ctypes wheel has an inconsistent internal cp39 tag.
+# Install privately in the camera subprocess with the track installer.
+mediapipe==0.10.31

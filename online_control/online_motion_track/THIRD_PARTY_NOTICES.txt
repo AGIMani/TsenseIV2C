@@ -21,3 +21,6 @@ Commit 75d5579aa258d97157d8a29b1c4da32f3d0a7608.
 Original excerpts, provenance and license: app/vendor/realsense-hand-tracking.
 The 21-joint fitter adapts deprojection and the depth-plus-bone fitting approach;
 it does not embed the original CNN or rigid-body tracking engine.
+
+DAQP 0.8.7 - MIT License. Copyright (c) 2022 Daniel Arnström.
+Source and license included in app/src/a32_driver/native_linux/third_party/daqp.

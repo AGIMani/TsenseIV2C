@@ -47,12 +47,12 @@ try {
   await page.goto(url+'/?source=manus');
   await page.addStyleTag({content:'#model-stage,#feedback-stage,#skeleton-stage{height:220px!important;min-height:220px!important;}'});
   await ready();
-  for (const source of ['mediapipe','webxr','wuji_glove','leapmotion','manus_glove','leapmotion_camera']) {
+  for (const source of ['native_mediapipe','webxr','wuji_glove','leapmotion','manus_glove','leapmotion_camera']) {
     assert.equal(await page.locator(`#input-source option[value="${source}"]`).count(),1);
   }
   assert.equal(await page.locator('#input-source').inputValue(),'manus_glove');
   assert(await page.locator('#manus-input-panel').isVisible());
-  assert(!(await page.locator('#camera-control').isVisible()));
+  assert(!(await page.locator('#native-camera-control').isVisible()));
   assert.match(await page.locator('#manus-input-panel').textContent(),/Manus/);
   assert(await page.locator('#a32-sdk-panel').isVisible());
   await page.locator('#collision-mode').selectOption('off');
@@ -81,8 +81,8 @@ try {
   assert.match(await page.locator('#tracking-text').textContent(),/右手已识别/);
   await page.screenshot({path:root+'.work/manus/right.png',fullPage:true});
   await stop();
-  await page.locator('#input-source').selectOption('mediapipe');
-  assert(await page.locator('#camera-control').isVisible());assert(!(await page.locator('#manus-input-panel').isVisible()));
+  await page.locator('#input-source').selectOption('native_mediapipe');
+  assert(await page.locator('#native-camera-control').isVisible());assert(!(await page.locator('#manus-input-panel').isVisible()));
   await page.locator('#input-source').selectOption('manus_glove');
   assert.match(await page.locator('#calibration-link').getAttribute('href'),/source=manus/);
   assert.equal(legacyTrackingFrames,0,'tracking must consume server solves without reuploading skeletons');
@@ -92,7 +92,7 @@ try {
   await page.goto(url+'/calibration?source=manus');await ready();
   await page.addStyleTag({content:'.cal-stage{height:220px!important;min-height:220px!important;}'});
   assert.equal(await page.locator('#input-source').inputValue(),'manus_glove');
-  assert(!(await page.locator('#camera-control').isVisible()));
+  assert(!(await page.locator('#native-camera-control').isVisible()));
   assert.match(await page.locator('#source-help').textContent(),/Manus/);
   await page.locator('#start').click();
   await page.waitForFunction(()=>document.querySelector('#solve-status').textContent.includes('实时求解'));

@@ -13,7 +13,6 @@ from online_control.online_motion_track.a32 import session as a32_session
 from online_control.online_motion_track.a32.control import A32Control
 from online_control.online_motion_track.a32.solver_process import SolverProcess
 from test_web_v3_2 import packet
-from online_control.online_motion_track.command_compensation import compensate_command_pose
 from hand_profiles import load_hand_profile
 
 
@@ -21,7 +20,7 @@ def collision_forbidden(*args, **kwargs):
     raise AssertionError('direct creation/processing entered a collision path')
 
 
-@pytest.mark.parametrize('model_id', ('TsenseI_v3_2_withid',))
+@pytest.mark.parametrize('model_id', ('A3.2_v1.2',))
 @pytest.mark.parametrize('requested_collision', ['off', 'mink'])
 @pytest.mark.parametrize('preview_only', [False, True])
 def test_application_direct_creation_forces_off_before_collision_construction(
@@ -53,8 +52,7 @@ def test_application_direct_creation_forces_off_before_collision_construction(
         observed = session.process({**packet(world), 'source': 'webxr'})
         assert observed['tracking'] and observed['direct_mode']
         assert len(observed['pose']) == 20 and observed['collision'] == {}
-        assert observed['direct_joint_angles_rad'] == compensate_command_pose(
-            observed['retarget_joint_angles_rad'], session.pipeline.session.limits)
+        assert observed['direct_joint_angles_rad'] == observed['retarget_joint_angles_rad']
         assert observed['mink_joint_angles_rad'] is None
         lost = session.process({**packet(world, sequence=1), 'hand': None, 'source': 'webxr'})
         assert not lost['tracking'] and lost['direct_mode'] and lost['collision'] == {}
@@ -63,7 +61,7 @@ def test_application_direct_creation_forces_off_before_collision_construction(
         app.close()
 
 
-@pytest.mark.parametrize('model_id', ('TsenseI_v3_2_withid',))
+@pytest.mark.parametrize('model_id', ('A3.2_v1.2',))
 @pytest.mark.parametrize('collision_mode', ['mink'])
 def test_real_solver_process_bypasses_and_restores_target_guard(model_id, collision_mode):
     if collision_mode == 'mink' and not main.mink_available(model_id):
@@ -86,8 +84,7 @@ def test_real_solver_process_bypasses_and_restores_target_guard(model_id, collis
         direct = solver.process({**packet(world, sequence=1), 'source': 'webxr'})
         assert direct['tracking'] and direct['direct_mode']
         assert direct['collision'] == {}
-        assert direct['pose'] == compensate_command_pose(
-            direct['retarget_joint_angles_rad'], load_hand_profile(model_id).joint_limits('left'))
+        assert direct['pose'] == direct['retarget_joint_angles_rad']
         assert direct['direct_joint_angles_rad'] == direct['pose']
         assert direct['mink_joint_angles_rad'] is None
         lost = solver.process({**packet(world, sequence=2), 'hand': None, 'source': 'webxr'})

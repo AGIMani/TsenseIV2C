@@ -47,12 +47,12 @@ try {
   await page.goto(url+'/?source=leapmotion');
   await page.addStyleTag({content:'#model-stage,#feedback-stage,#skeleton-stage{height:220px!important;min-height:220px!important;}'});
   await ready();
-  for (const source of ['mediapipe','webxr','wuji_glove','leapmotion','leapmotion_camera']) {
+  for (const source of ['native_mediapipe','webxr','wuji_glove','leapmotion','leapmotion_camera']) {
     assert.equal(await page.locator(`#input-source option[value="${source}"]`).count(),1);
   }
   assert.equal(await page.locator('#input-source').inputValue(),'leapmotion');
   assert(await page.locator('#leapmotion-input-panel').isVisible());
-  assert(!(await page.locator('#camera-control').isVisible()));
+  assert(!(await page.locator('#native-camera-control').isVisible()));
   assert.match(await page.locator('#leapmotion-input-panel').textContent(),/Ultraleap Tracking Service/);
   if(await page.locator('#recording').isChecked())await page.locator('label').filter({has:page.locator('#recording')}).click();
   await page.locator('#start').click();await running();
@@ -75,8 +75,8 @@ try {
   await page.locator('#side').selectOption('right');await ready();
   await page.locator('#start').click();await running();
   assert.match(await page.locator('#tracking-text').textContent(),/右手已识别/);
-  await stop();await page.locator('#input-source').selectOption('mediapipe');
-  assert(await page.locator('#camera-control').isVisible());assert(!(await page.locator('#leapmotion-input-panel').isVisible()));
+  await stop();await page.locator('#input-source').selectOption('native_mediapipe');
+  assert(await page.locator('#native-camera-control').isVisible());assert(!(await page.locator('#leapmotion-input-panel').isVisible()));
   await page.locator('#input-source').selectOption('leapmotion');
   assert.match(await page.locator('#calibration-link').getAttribute('href'),/source=leapmotion/);
   assert.equal(legacyTrackingFrames,0,'tracking must consume server solves without reuploading skeletons');
@@ -86,7 +86,7 @@ try {
   await page.goto(url+'/calibration?source=leapmotion');await ready();
   await page.addStyleTag({content:'.cal-stage{height:220px!important;min-height:220px!important;}'});
   assert.equal(await page.locator('#input-source').inputValue(),'leapmotion');
-  assert(!(await page.locator('#camera-control').isVisible()));
+  assert(!(await page.locator('#native-camera-control').isVisible()));
   assert.match(await page.locator('#source-help').textContent(),/LeapC SDK/);
   await page.locator('#start').click();
   await page.waitForFunction(()=>document.querySelector('#solve-status').textContent.includes('实时求解'));

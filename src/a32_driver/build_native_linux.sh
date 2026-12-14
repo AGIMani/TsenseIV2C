@@ -26,9 +26,7 @@ if [[ "$build_tracker" == ON ]]; then
         exit 1
     fi
     configure+=(-DTRACK_PYTHON="$track_python")
-    artifacts+=(a32_tracker)
-    track_mujoco="$("$track_python" -c 'import sysconfig; print(sysconfig.get_path("platlib") + "/mujoco")')"
-    export LD_LIBRARY_PATH="$track_mujoco${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    artifacts+=(a32_tracker liba32_mink.so)
 fi
 cmake "${configure[@]}"
 cmake --build "$build" --parallel

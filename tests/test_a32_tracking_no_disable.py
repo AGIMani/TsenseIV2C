@@ -8,7 +8,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 
-A32_MODEL_IDS = ("TsenseI_v3_2_withid",)
+A32_MODEL_IDS = ("A3.2_v1.2",)
 from online_control.online_motion_track.a32 import session as session_module
 from test_a32_tracking_recording import make_session
 

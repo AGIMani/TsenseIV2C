@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {A32SdkPanel} from '../static/a32-sdk-control.js';
 
-test('A3.2 with ID startup requires telemetry and tracking, but not a fresh hand', async () => {
+test('A3.2 v1.2 output requires tracking and connection, and accepts missing or stale joint feedback', async () => {
   const previous = globalThis.document;
   const elements = new Map();
   globalThis.document = {getElementById(id) {
@@ -19,16 +19,16 @@ test('A3.2 with ID startup requires telemetry and tracking, but not a fresh hand
       isRunning: () => running, notice() {}, record() {}, display() {},
     });
     panel.begin = () => {}; // No polling or device access in this UI test.
-    for (const model of ['TsenseI_v3_2_withid']) {
+    for (const model of ['A3.2_v1.2']) {
       panel.configure(model, 'left', true);
       panel.update({connected: true, ready: false, feedback_valid: false,
         telemetry_age_ms: -1, telemetry_seen: false, target_ready: true, seed_missing: Array(20).fill('joint')});
-      assert.equal(elements.get('a32-arm').disabled, true);
-      assert.match(elements.get('a32-arm').title, /一包有效/);
+      assert.equal(elements.get('a32-arm').disabled, false);
+      assert.equal(elements.get('a32-arm').title, '');
       panel.update({...panel.state, telemetry_seen: true, target_ready: false, hand_recent: false});
-      assert.equal(elements.get('a32-arm').disabled, true);
-      assert.match(elements.get('a32-arm').title, /新鲜完整反馈/);
-      assert.match(elements.get('a32-sdk-detail').textContent, /重新开启前需更新反馈/);
+      assert.equal(elements.get('a32-arm').disabled, false);
+      assert.equal(elements.get('a32-arm').title, '');
+      assert.match(elements.get('a32-sdk-detail').textContent, /缺失关节使用软件姿态/);
       panel.update({...panel.state, feedback_valid: true, telemetry_age_ms: 0, seed_missing: []});
       assert.equal(elements.get('a32-arm').disabled, false);
       panel.update({...panel.state, telemetry_units: {self_current: 'A', external_current: 'A'}});
@@ -41,6 +41,9 @@ test('A3.2 with ID startup requires telemetry and tracking, but not a fresh hand
       await panel.command('arm');
       assert.equal(calls.at(-1).enabled, true);
       assert.equal(elements.get('a32-arm').textContent, '关闭实时下发');
+      panel.update({...panel.state, collision_mode: 'mink', sample_collision_ready: false});
+      assert.match(elements.get('a32-sdk-detail').textContent, /C\+\+ Mink · 轨迹预检/);
+      assert.equal(elements.get('a32-sdk-state').textContent, 'SDK 实时下发中');
       panel.update({...panel.state, armed: false, target_ready: false});
       assert.equal(elements.get('a32-arm').disabled, false);
       running = false; panel.render();

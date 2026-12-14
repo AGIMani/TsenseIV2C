@@ -1,4 +1,4 @@
-"""Web model/collision contract for the retained A3.2 with ID hand."""
+"""Web model/collision contract for the retained A3.2 v1.2 hand."""
 from pathlib import Path
 import json
 import sys
@@ -19,8 +19,8 @@ from online_control.online_motion_track.calibration import CalibrationSession
 from online_control.online_motion_track.pipeline_v3_2.pipeline import MediaPipeHandPipeline
 from test_a32_tracking_control import FakeDevice
 
-MODEL = 'TsenseI_v3_2_withid'
-OLD_MODELS = ('TsenseI_v2', 'TsenseI_v3_0', 'TsenseI_v3_0_withid', 'TsenseI_v3_2')
+MODEL = 'A3.2_v1.2'
+OLD_MODELS = ('TsenseI_v3_2_withid', 'TsenseI_A3.2_withid_piano', 'TsenseI_v2', 'TsenseI_v3_0', 'TsenseI_v3_0_withid', 'TsenseI_v3_2')
 
 
 @pytest.mark.parametrize('side', ['left', 'right'])
@@ -78,9 +78,8 @@ def test_removed_modes_are_rejected_without_constructing_session(old_mode, direc
         app.close()
 
 
-def test_missing_daqp_or_sample_checker_disables_mink_but_not_off(monkeypatch):
-    find_spec = main.importlib.util.find_spec
-    monkeypatch.setattr(main.importlib.util, 'find_spec', lambda name: None if name == 'daqp' else find_spec(name))
+def test_missing_native_solver_disables_mink_but_not_off(monkeypatch, tmp_path):
+    monkeypatch.setenv("A32_MINK_LIBRARY", str(tmp_path / "missing.so"))
     assert main.a32_collision_modes() == ['off']
     monkeypatch.setattr(main, 'a32_control_available', lambda: False)
     app = main.Application()
@@ -92,18 +91,14 @@ def test_missing_daqp_or_sample_checker_disables_mink_but_not_off(monkeypatch):
         app.close()
 
 
-def test_missing_sample_checker_is_not_advertised_as_available(monkeypatch):
-    monkeypatch.setattr(main, '_a3_sample_checker_available', lambda model_id=MODEL: False)
-    app = main.Application()
-    try:
-        assert not app.mink_available
-        assert main.a32_collision_modes() == ['off']
-    finally:
-        app.close()
+def test_native_mink_does_not_require_legacy_sample_checker(monkeypatch):
+    is_file = Path.is_file
+    monkeypatch.setattr(Path, "is_file", lambda p: False if p.name == "mujoco_filter.py" else is_file(p))
+    assert main.a32_collision_modes() == ["off", "mink"]
 
 
 @pytest.mark.parametrize('side', ['left', 'right'])
-def test_mink_keeps_separate_sample_safety_gate(side):
+def test_in_process_fallback_keeps_separate_sample_safety_gate(side):
     profile = load_hand_profile(MODEL)
     device = FakeDevice(MODEL, side)
     control = A32Control(profile, side, 'mink', device=device, start=False)

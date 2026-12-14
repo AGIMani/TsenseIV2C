@@ -7,7 +7,7 @@ function setup(onError=()=>{}){
   const worker={postMessage(m){messages.push(structuredClone(m));}};
   const r=new WorkerRecorder(onError,{makeWorker:()=>worker});
   const reply=(m,result={})=>worker.onmessage({data:{request:m.request,result}});
-  async function start(){const p=r.start({model_id:'TsenseI_v3_2_withid'});await Promise.resolve();
+  async function start(){const p=r.start({model_id:'A3.2_v1.2'});await Promise.resolve();
     reply(messages.at(-1),{id:'test',info:{id:'test'},seq:1});await p;}
   return {r,worker,messages,reply,start};
 }
@@ -114,10 +114,12 @@ test('planner polling deduplicates ticks and batched SDK samples retain actual w
   assert.deepEqual(h.messages.filter(m=>m.type==='h7').map(m=>m.t),[.02,.022]);
   assert.equal(sdk[1].data.sent_at_unix_ms-sdk[0].data.sent_at_unix_ms,2);
   h.r.record('h7',{sent:true,joints_ui:{q:.2},written_at:h.r.t0+35});
-  assert.equal(h.messages.at(-1).t,.035);
-  assert.equal(h.messages.at(-2).type,'h7');assert.equal(h.messages.at(-2).t,.035);
+  // Subtracting a fractional performance.now() origin can leave sub-picosecond rounding.
+  assert.ok(Math.abs(h.messages.at(-1).t - .035) < 1e-12);
+  assert.equal(h.messages.at(-2).type,'h7');
+  assert.ok(Math.abs(h.messages.at(-2).t - .035) < 1e-12);
   h.r.record('downlink',{sent:true,linear_mm:[1],written_at:h.r.t0+37});
-  assert.equal(h.messages.at(-1).t,.037);
+  assert.ok(Math.abs(h.messages.at(-1).t - .037) < 1e-12);
 });
 
 test('retarget diagnostics and filter parameters survive removal of duplicate angle arrays',async()=>{

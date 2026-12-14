@@ -106,7 +106,7 @@ wsl.exe -d Hand-Ubuntu-24.04 --cd /home/onkiall/projects/hand -- bash -lc '~/.ve
 
 每个点由 `link`（所属刚体）和 `local_xyz`（该刚体局部坐标）定义。正向运动学由候选关节角计算 21 点的位置；重定向优化再比较人机骨向、点间关系和交互拓扑，迭代求出机器人角度。`local_xyz` 错误会改变骨长/方向/指尖位置；`link` 错误会改变点随哪些关节运动，并改变求解雅可比。
 
-在 `TsenseI_retargeting/fk/fk.py`，计算为 `world = link_poses[kp.link] @ local`。机器人有多少执行关节与标注点数量不必相等；一个点可以同时约束多个上游关节，一个关节也会影响多个下游点。
+在 `src/TsenseI_retargeting/fk/fk.py`，计算为 `world = link_poses[kp.link] @ local`。机器人有多少执行关节与标注点数量不必相等；一个点可以同时约束多个上游关节，一个关节也会影响多个下游点。
 
 ## V2 拇指的四个关节
 

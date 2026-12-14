@@ -89,6 +89,7 @@ class ConservativePairBounds:
         self._radius = np.zeros(model.ngeom)
         self._vertices = {}
         self._face_normals = {}
+        self._separating_faces = {}
         bounded = np.zeros(model.ngeom, dtype=bool)
         for geom in range(model.ngeom):
             kind = int(model.geom_type[geom])
@@ -179,7 +180,7 @@ class ConservativePairBounds:
             pairs[~self._bounded_pairs] = np.inf
         return pairs
 
-    def witness_lower_bound(self, index, data, fromto):
+    def witness_lower_bound(self, index, data, fromto, *, required_gap=None):
         """Verify separation along a suspect GJK witness using support intervals.
 
         A zero from MuJoCo is never made positive solely because its witnesses
@@ -215,6 +216,19 @@ class ConservativePairBounds:
                   -delta + low[0] - high[1] - 2e-6)
         if gap > 0 or a not in self._vertices or b not in self._vertices:
             return gap
+        # Cache the face, not its world-space direction. Otherwise a rotated
+        # pose can pass on a previous axis that a fresh query cannot reproduce.
+        face = self._separating_faces.get(index)
+        if required_gap is not None and face is not None:
+            geom, local_normal = face
+            hint = rotation[geom] @ local_normal
+            hint /= np.linalg.norm(hint)
+            pa = self._vertices[a] @ (rotation[a].T @ hint)
+            pb = self._vertices[b] @ (rotation[b].T @ hint)
+            offset = float((data.geom_xpos[b] - data.geom_xpos[a]) @ hint)
+            gap = max(offset + pb.min() - pa.max(), -offset + pa.min() - pb.max()) - 2e-6
+            if gap > required_gap + 1e-12:
+                return float(gap)
         # A degenerate witness need not give the correct normal. Check face
         # normals against the actual compiled hull vertices before accepting a
         # positive clearance; otherwise keep the conservative zero result.
@@ -227,6 +241,12 @@ class ConservativePairBounds:
         delta = directions @ (data.geom_xpos[b] - data.geom_xpos[a])
         gaps = np.maximum(delta + second.min(axis=0) - first.max(axis=0),
                           -delta + first.min(axis=0) - second.max(axis=0))
+        if gaps.size and required_gap is not None:
+            winner = np.flatnonzero(lengths > 1e-12)[gaps.argmax()]
+            if winner < len(self._face_normals[a]):
+                self._separating_faces[index] = a, self._face_normals[a][winner]
+            else:
+                self._separating_faces[index] = b, self._face_normals[b][winner - len(self._face_normals[a])]
         return max(0.0, float(gaps.max(initial=0)) - 2e-6)
 
     def lower_bounds(self, data):

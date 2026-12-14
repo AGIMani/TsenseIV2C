@@ -12,7 +12,7 @@ export function cameraCaptureLabel(camera) {
 // Resolve only after the selected camera is configured. Callers must await this
 // before creating the detector; a failed maximum-FPS request must not become a
 // silently capped 30 FPS RealSense session.
-export async function openMediaPipeCamera({deviceId = '', label = '', signal,
+export async function openMediaPipeCamera({deviceId = '', label = '', signal, fastCapture = false,
   mediaDevices = navigator.mediaDevices, onStatus = () => {}} = {}) {
   let stream;
   const abort = () => stopStream(stream);
@@ -26,7 +26,7 @@ export async function openMediaPipeCamera({deviceId = '', label = '', signal,
     check();
     stream = await mediaDevices.getUserMedia({audio: false, video: {
       width: {ideal: 640}, height: {ideal: 480},
-      ...(!isRealSense(label) ? {frameRate: {ideal: 30, max: 30}} : {}),
+      ...(!isRealSense(label) ? {frameRate: fastCapture ? {ideal: 60} : {ideal: 30, max: 30}} : {}),
       ...(deviceId ? {deviceId: {exact: deviceId}} : {facingMode: 'user'}),
     }});
     check();
@@ -77,5 +77,48 @@ export async function openMediaPipeCamera({deviceId = '', label = '', signal,
     throw error;
   } finally {
     signal?.removeEventListener('abort', abort);
+  }
+}
+
+// Keep one presentation notification during inference. video.currentTime advances
+// between camera frames, so it cannot identify a new image on its own.
+export class CameraFrames {
+  constructor(video) {
+    this.video = video;
+    this.closed = false;
+    this.lastTime = -Infinity;
+    this.offer = (now, meta) => {
+      if (this.closed) return;
+      this.request();
+      const id = meta?.presentedFrames ?? (this.video.getVideoPlaybackQuality?.().totalVideoFrames || this.video.currentTime);
+      if (id === this.lastId || this.video.readyState < 2) return;
+      this.lastId = id;
+      const valid = t => Number.isFinite(t) && t > 0 && t <= now;
+      const frame = valid(meta?.captureTime) ? {time:meta.captureTime, clock:"capture"}
+        : valid(meta?.presentationTime) ? {time:meta.presentationTime, clock:"presentation"}
+        : {time:now, clock:"callback"};
+      if (frame.time <= this.lastTime) return;
+      this.lastTime = frame.time;
+      this.latest = frame;
+      this.deliver();
+    };
+    this.request();
+  }
+  request() {
+    this.handle = this.video.requestVideoFrameCallback
+      ? this.video.requestVideoFrameCallback(this.offer) : requestAnimationFrame(this.offer);
+  }
+  next(callback) { this.waiting = callback; this.deliver(); }
+  deliver() {
+    if (!this.latest || !this.waiting) return;
+    const frame = this.latest, callback = this.waiting;
+    this.latest = this.waiting = null;
+    callback(frame);
+  }
+  close() {
+    this.closed = true;
+    if (this.video.cancelVideoFrameCallback) this.video.cancelVideoFrameCallback(this.handle);
+    else cancelAnimationFrame(this.handle);
+    this.latest = this.waiting = null;
   }
 }

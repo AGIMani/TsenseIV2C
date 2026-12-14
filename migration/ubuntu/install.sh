@@ -58,6 +58,11 @@ for environment in "${environments[@]}"; do
   "$python_path" -m pip install --upgrade 'pip>=25.3'
   if [[ "$environment" == track ]]; then
     "$python_path" -m pip install --only-binary=:all: -r "$SCRIPT_DIR/requirements-track.txt"
+    # Keep the MediaPipe ctypes runtime local to the camera child.
+    "$python_path" -m pip install --upgrade --only-binary=:all: --no-deps \
+      --target "$venv_path/share/mediapipe-camera" \
+      -r "$SCRIPT_DIR/../../online_control/online_motion_track/requirements-camera.txt"
+    "$python_path" -c 'import sys, cv2; sys.path.insert(0, sys.argv[1]); import mediapipe as mp; assert mp.tasks.vision.HandLandmarker' "$venv_path/share/mediapipe-camera"
   else
     # Ruckig 0.17.3 is built from source with its compatible build backend.
     # Binary-only scientific packages avoid incompatible local ABI builds.

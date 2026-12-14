@@ -1,4 +1,4 @@
-// Real page and camera overlay with a fake webcam, detector and retarget API.
+// Real page and camera overlay with a mock local camera and retarget API.
 // No physical camera, SDK, serial port or robotic hand is opened.
 import {chromium} from '@playwright/test';
 import {createServer} from 'node:http';
@@ -13,14 +13,7 @@ const viewer = `export class HandViewer {
   async load(){return {initial_pose:${JSON.stringify(pose)}};}
   setPose(){} dispose(){} resetView(){}
 } export class SkeletonViewer {setPoints(){} dispose(){} resetView(){}}`;
-const worker = `let n=0; self.onmessage=({data})=>{
-  if(data.type==='init'){self.postMessage({type:'ready',delegate:'CPU'});return;}
-  data.bitmap.close();
-  const x=.4+(++n%10)*.001;
-  const hand=Array.from({length:21},(_,i)=>({x:x+i*.005,y:.4+i*.005,z:0}));
-  self.postMessage({type:'result',result:{worldLandmarks:[hand],landmarks:[hand],
-    handedness:[[{categoryName:'Left',score:.99}]]},inference_ms:1});
-};`;
+const jpeg = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const server = createServer(async(req,res)=>{
   try {
     const pathname = new URL(req.url,'http://fixture').pathname;
@@ -28,18 +21,23 @@ const server = createServer(async(req,res)=>{
       let text=''; for await(const chunk of req) text+=chunk;
       const body=text?JSON.parse(text):{};
       let result={};
-      if(pathname==='/api/health')result={models:['TsenseI_v3_2_withid'],a32_control_available:false,
-        a32_collision_modes:{TsenseI_v3_2_withid:['off']}};
+      if(pathname==='/api/health')result={models:['A3.2_v1.2'],a32_control_available:false,
+        camera_sources:['native_mediapipe'],native_cameras:[{id:'video0',label:'fixture'}],
+        a32_collision_modes:{'A3.2_v1.2':['off']}};
       if(pathname==='/api/session')result={...body,session:'fixture',pose,actuation:{}};
-      if(pathname==='/api/frame') {
+      if(pathname==='/api/hand-camera/create')result={pid:1,stale_after_ms:400};
+      if(pathname==='/api/hand-camera/latest') {
         frames.push(body);
-        result={sequence:body.sequence,tracking:!!body.hand,pose,
-          mediapipe_filter_enabled:body.mediapipe_filter_enabled,solve_ms:1};
+        const revision=frames.length;
+        const xyz=Array.from({length:21},(_,i)=>[.4+i*.005+(revision%10)*.001,.4+i*.005,0]);
+        result={revision,connected:true,tracking:true,age_ms:1,hand:{label:'Left',world:xyz,normalized:xyz},
+          preview:{revision,normalized:[xyz],selected:0,labels:['Left'],jpeg},
+          update:{sequence:revision,tracking:true,pose,mediapipe_filter_enabled:body.filtering,solve_ms:1}};
       }
       res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));return;
     }
-    if(pathname==='/viewer.js'||pathname==='/detector.worker.js') {
-      res.setHeader('Content-Type','text/javascript');res.end(pathname==='/viewer.js'?viewer:worker);return;
+    if(pathname==='/viewer.js') {
+      res.setHeader('Content-Type','text/javascript');res.end(viewer);return;
     }
     const path=pathname==='/'?'online_control/online_motion_track/static/index.html'
       :pathname.startsWith('/shared/')?'online_control'+pathname
@@ -73,7 +71,10 @@ try {
   assert.equal(await page.locator('#mediapipe-filter-control').isVisible(),false);
   await page.locator('#input-source').selectOption('leapmotion_camera');
   assert.equal(await page.locator('#mediapipe-filter-control').isVisible(),true);
-  await page.locator('#input-source').selectOption('mediapipe');
+  await page.locator('#input-source').selectOption('native_mediapipe');
+  assert.equal(await page.locator('#input-source option[value=mediapipe]').count(),0);
+  assert.equal(await page.locator('#mediapipe-two-control').isVisible(),true);
+  assert.equal(await page.locator('#mediapipe-filter-control').isVisible(),true);
   await page.locator('label:has(#recording)').click();
   await page.locator('#start').click();
   await page.waitForFunction(()=>smoothingTest.active&&smoothingTest.overlay.hands.length===1);
@@ -85,7 +86,7 @@ try {
     const after=frames.length;
     await page.waitForFunction(({overlay})=>smoothingTest.overlay.smoothingEnabled===overlay,{overlay});
     await page.waitForTimeout(120);
-    assert(frames.slice(after).some(frame=>frame.mediapipe_filter_enabled===input));
+    assert(frames.slice(after).some(frame=>frame.filtering===input));
     assert.equal(await page.evaluate(()=>smoothingTest.active),true);
     assert.equal(await page.evaluate(()=>smoothingTest.session.session),session);
     if(!overlay)assert(await page.evaluate(()=>JSON.stringify(smoothingTest.overlay.hands)===JSON.stringify(smoothingTest.overlay.rawHands)));

@@ -143,8 +143,8 @@ def load_packets(source):
             row = json.loads(line)
             if row["type"] == "session":
                 metadata = row["metadata"]
-                if metadata["model_id"] != "TsenseI_v3_2_withid" or metadata["hand_side"] != "left":
-                    raise ValueError("This replay expects a left A3.2 with ID recording")
+                if metadata["model_id"] != "A3.2_v1.2" or metadata["hand_side"] != "left":
+                    raise ValueError("This replay expects a left A3.2 v1.2 recording")
             if row["type"] != "mediapipe_raw":
                 continue
             selected = next((i for i, h in enumerate(row["handedness"])

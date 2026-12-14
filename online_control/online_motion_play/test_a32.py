@@ -361,7 +361,7 @@ def test_model_files_urdf_and_import_are_isolated(tmp_path, model_id, side):
                 s.dispatch("import", {"text": json.dumps(value)})
             assert s.path.read_bytes() == before
         assert json.loads(before)["_model_id"] == model_id
-        prefix = {"TsenseI_v3_2_withid": "a32_withid", "TsenseI_A3.2_withid_piano": "a32_withid_piano"}[model_id]
+        prefix = "a32_v12"
         assert s.path.name == f"motions_{prefix}_{side}.json"
     finally:
         s.close()
@@ -721,7 +721,7 @@ def test_motion_play_motor_compensation_is_opt_in(tmp_path, model_id, side, comp
 def test_customer_cad_editor_uses_all_twenty_authored_limits(tmp_path, side):
     from a32_driver import A32Device
 
-    device = A32Device(side, model_id="TsenseI_v3_2_withid")
+    device = A32Device(side, model_id="A3.2_v1.2")
     session = A32Session(tmp_path, side, device=device, start=False)
     try:
         controls = {row["name"]: row for row in session.snapshot()["joints"]}

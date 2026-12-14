@@ -1,17 +1,17 @@
 import { DetectorClient } from "./detector-client.js";
 import { A32SdkPanel } from "./a32-sdk-control.js";
+import { CommandCompensation } from "./command-compensation.js";
 import { HandViewer, SkeletonViewer } from "./viewer.js";
 import { CameraOverlay } from "./overlay.js";
 import { WorkerRecorder } from "./worker-recorder.js";
 import { DiagnosticLogger, errorDetails } from "./diagnostic-logger.js";
 import { LatestFrameQueue } from "./latest-frame-queue.js";
 import { WebXRReceiver, questStatus } from "./webxr-receiver.js";
-import { WujiReceiver, wujiStatus } from "./wuji-receiver.js";
+import { WujiReceiver, wujiStatus, wujiSolverStatus } from "./wuji-receiver.js";
 import { ManusReceiver, manusStatus } from "./manus-receiver.js";
 import { LeapMotionReceiver, leapMotionStatus } from "./leapmotion-receiver.js";
 import { FeedbackPreview } from "./feedback-preview.js";
-import { bindCameraSelector } from "./camera-selector.js";
-import { openMediaPipeCamera, cameraCaptureLabel } from "./camera-stream.js";
+
 import { LeapCameraClient, leapCameraStatus } from "./leap-camera.js";
 import { RealSenseCameraClient, realSenseCameraStatus, realSenseFusionStatus, realSenseFrameFields } from "./realsense-camera.js";
 
@@ -29,17 +29,22 @@ const recorder = new WorkerRecorder(error => {
   }).catch(e=>notice(`记录封存失败：${e.message}；控制继续`));
 });
 let directControl = false;
+let compensation;
 const directMode = () => directControl;
 const modelLabel = () => $("hand-model").selectedOptions[0].textContent;
-let viewer, feedbackViewer, feedbackTimer, skeleton, stream, client, session, framePipeline;
+let viewer, feedbackViewer, feedbackTimer, skeleton, client, session, framePipeline;
 let controlPreviewOnly = false;
 let questReceiver;
 let leapCamera; // Native image client for Leap IR or paired RealSense RGB-D.
-let cameraOpening, browserCamera;
+const isBackendCamera = () => $("input-source").value === "native_mediapipe";
 const isLeapCamera = () => $("input-source").value === "leapmotion_camera";
 const isQuestAdb = () => $("input-source").value === "quest_adb";
 const isWebXR = () => ["webxr", "quest_adb"].includes($("input-source").value);
-const inputSource = () => isQuestAdb() ? "webxr" : isLeapCamera() ? "mediapipe" : $("input-source").value;
+const inputSource = () => {
+  if (isBackendCamera() || isLeapCamera()) return "mediapipe";
+  if (isQuestAdb()) return "webxr";
+  return $("input-source").value;
+};
 const isWuji = () => inputSource() === "wuji_glove";
 const isManus = () => inputSource() === "manus_glove";
 const isLeapMotion = () => inputSource() === "leapmotion";
@@ -48,9 +53,7 @@ let generation = 0,
   active = false,
   starting = false,
   modelReady = false;
-let latestWorld = null,
-  frameCallback = null,
-  lastVideoTime = -1;
+let latestWorld = null;
 let sequence = 0,
   fpsCount = 0,
   fpsStart = 0;
@@ -87,7 +90,10 @@ function renderFeedback(state) {
   $("feedback-dot").classList.toggle("stale", holding);
   $("feedback-empty").hidden = !!state.hasPose;
   $("feedback-empty").textContent = state.status === "disconnected" ? "连接机械手后显示遥测姿态" : message;
-  if (feedbackViewer?.robot) feedbackViewer.robot.root.visible = !!state.hasPose;
+  if (feedbackViewer?.robot && feedbackViewer.robot.root.visible !== !!state.hasPose) {
+    feedbackViewer.robot.root.visible = !!state.hasPose;
+    feedbackViewer.dirty = true;
+  }
 }
 
 function refreshFeedback() {
@@ -143,9 +149,12 @@ function refreshControls() {
   $("side").disabled = busy;
   $("hand-model").disabled = starting || stopping || !modelReady || controlBusy;
   $("side").disabled = starting || stopping || !modelReady || controlBusy;
-  $("camera").disabled = busy;
+  $("native-camera").disabled = busy || !!session;
+  $("mediapipe-two").disabled = busy || stopping;
   $("input-source").disabled = busy || stopping || controlBusy || !!session || recorder.active;
   $("collision-mode").disabled = busy || !!session || controlBusy || directMode();
+  compensation?.refresh(starting || stopping || controlBusy || !!sessionPromise,
+    active && !stopping ? session?.session : null);
   $("recording").disabled = busy || !!session || recorder.active || !recordingAllowed;
   $("overlay-smoothing").disabled = starting || stopping;
   $("mediapipe-filter").disabled = starting || stopping;
@@ -153,7 +162,7 @@ function refreshControls() {
   $("direct-preview-note").textContent = directMode()
     ? "直控 · 关节限位后直接映射 · Ruckig、碰撞处理和额外关节平滑已关闭"
     : capabilities.a32_control_available ? "Ruckig 限速 · 碰撞处理可单独选择" : "预览模式 · 碰撞处理可单独选择";
-  $("direct-preview").closest("label").title = "直控将限位后的映射目标直接下发，关闭 Ruckig、目标及采样碰撞处理和额外关节平滑。切换将结束当前会话，需手动重新开始识别并开启下发。";
+  $("direct-preview").closest("label").title = "直控将限位后的映射目标直接下发，关闭 Ruckig、Mink 目标避碰和额外关节平滑。切换将结束当前会话，需手动重新开始识别并开启下发。";
   $("start").disabled = stopping || !modelReady || controlBusy || !!hardware.homing_active;
   $("start").classList.toggle("running", busy);
   $("start").querySelector("span").textContent = busy
@@ -168,6 +177,7 @@ function refreshControls() {
 }
 
 function configureModelControls() {
+  compensation?.load($("hand-model").value, $("side").value);
   const select = $("collision-mode");
   select.replaceChildren(new Option("Mink · 避碰", "mink"), new Option("关闭保护 · 可下发", "off"));
   const modes = capabilities.a32_collision_modes?.[$("hand-model").value] || ["off"];
@@ -190,9 +200,11 @@ async function ensureControlSession() {
   if (session) return session;
   if (!sessionPromise) {
     const token = generation;
+    if (compensation && !compensation.validate()) throw new Error("请检查下发补偿系数");
     sessionPromise = api("/api/session", {model_id: $("hand-model").value, side: $("side").value,
+      command_compensation: compensation?.settings(),
       input_source: inputSource(),
-      camera_source: isLeapCamera() ? 'leapmotion_camera' : $('input-source').value === 'realsense_rgbd' ? 'realsense_rgbd' : 'browser',
+      camera_source: isBackendCamera() ? $("input-source").value : isLeapCamera() ? 'leapmotion_camera' : $('input-source').value === 'realsense_rgbd' ? 'realsense_rgbd' : 'browser',
       recording: false, collision_mode: $("collision-mode").value, direct_mode:directMode()}).then(async created => {
       if (token !== generation) {
         await api("/api/stop", {session: created.session});
@@ -201,7 +213,8 @@ async function ensureControlSession() {
       session = created;
       if (created.hardware) { a32Panel.update(created.hardware); a32Panel.begin(); }
       return created;
-    }).finally(() => { sessionPromise = null; });
+    }).finally(() => { sessionPromise = null; refreshControls(); });
+    refreshControls();
   }
   return sessionPromise;
 }
@@ -209,6 +222,7 @@ async function ensureControlSession() {
 async function ensureLocalRecording() {
   if (!$("recording").checked || recorder.active) return;
   await recorder.start({model_id: $("hand-model").value, hand_side: $("side").value,
+    command_compensation: compensation?.settings(),
     hand_name:$("recording-hand-name").value.trim(),
     direct_mode:directMode(),
     transport:"a32_native_sdk", hardware_location:"local Python service / native A3 SDK",
@@ -217,7 +231,7 @@ async function ensureLocalRecording() {
     collision_protection_enabled: !directMode() && $("collision-mode").value !== "off",
     control_order: (directMode()
       ? "MediaPipe -> retarget -> joint limits -> linkage/slot mapping -> native A3.2 SDK; no Ruckig, collision correction or extra joint smoothing"
-      : "MediaPipe -> retarget -> model collision -> Ruckig -> sample collision -> A3.2 linkage/slot mapping -> native A3.2 SDK")
+      : `MediaPipe -> retarget -> ${$("collision-mode").value === "mink" ? "slot compensation -> C++ Mink + rolling Ruckig" : "Ruckig"} -> A3.2 linkage/slot mapping -> native A3.2 SDK`)
       .replace("MediaPipe", isLeapMotion() ? "Leap Motion 2 -> 21" : isWuji() ? "Wuji Glove 21" : isManus() ? "Manus Glove 21" : isQuestAdb() ? "Quest USB ADB 21" : isWebXR() ? "Quest WebXR 25 -> 21" : "MediaPipe")});
   $("record-status").textContent = "关节角与遥测记录保存在本机浏览器 · 每段 512 MiB · 结束后保存";
 }
@@ -277,11 +291,6 @@ function cameraError(error) {
   return error.message || String(error);
 }
 
-const cameraSelector = bindCameraSelector($("camera"), {
-  onError: error => notice(cameraError(error)),
-});
-function enumerateCameras() { return cameraSelector.refresh(); }
-
 async function loadModel() {
   updateCalibrationLink();
   modelReady = false;
@@ -324,9 +333,8 @@ async function stop({
   if (stopping) return;
   stopping = true;
   ++generation;
-  cameraOpening?.abort();
-  cameraOpening = null;
-  browserCamera = null;
+  refreshControls();
+
   questReceiver?.close();
   questReceiver = null;
   leapCamera?.close();
@@ -338,7 +346,14 @@ async function stop({
   $("quest-link").value = "";
   $("quest-token").textContent = "";
   $("quest-state").textContent = "已停止";
-  $("wuji-state").textContent = "已停止";
+  for(const id of ["wuji-state","wuji-solver-state"]){
+    $(id).textContent="已停止";
+    delete $(id).dataset.state;
+  }
+  if(isWuji()){
+    $("camera-placeholder").querySelector("h3").textContent="Wuji 手套采集已停止";
+    $("camera-placeholder").querySelector("p").textContent="点击「开始识别」重新连接";
+  }
   $("manus-state").textContent = "已停止";
   $("leapmotion-state").textContent = "已停止";
   framePipeline?.close();
@@ -346,16 +361,9 @@ async function stop({
   controlPreviewOnly = false;
   active = false;
   starting = false;
-  if (frameCallback !== null) {
-    if ($("video").cancelVideoFrameCallback)
-      $("video").cancelVideoFrameCallback(frameCallback);
-    else cancelAnimationFrame(frameCallback);
-    frameCallback = null;
-  }
+
   client?.close();
   client = null;
-  stream?.getTracks().forEach((track) => track.stop());
-  stream = null;
   $("video").srcObject = null;
   overlay.clear();
   const oldSession = session;
@@ -371,6 +379,7 @@ async function stop({
   $("tracking-dot").classList.remove("online");
   $("tracking-text").textContent = message;
   $("fps").textContent = "—";
+  $("camera-timing").textContent = "";
   $("solve-ms").textContent = "—";
   $("skeleton-status").textContent = "未检测";
   latestWorld = null;
@@ -392,39 +401,18 @@ async function stop({
 
 function schedule(token) {
   if (!active || token !== generation) return;
-  const callback = () => {
-    frameCallback = null;
-    processFrame(token);
-  };
-  // Native capture and long-poll supply the clock; never cap this input to display RAF/30 Hz.
-  if (isLeapCamera() || $("input-source").value === "realsense_rgbd") { queueMicrotask(callback); return; }
-  const video=$("video");
-  // Consume a frame decoded during inference without waiting another camera
-  // period. Only one inference is in flight; unchanged frames use video time.
-  if(video.readyState>=2&&lastVideoTime>=0&&video.currentTime!==lastVideoTime){
-    queueMicrotask(callback);
-    return;
-  }
-  frameCallback = $("video").requestVideoFrameCallback
-    ? $("video").requestVideoFrameCallback(callback)
-    : requestAnimationFrame(callback);
+  if (leapCamera) queueMicrotask(() => processFrame(token));
 }
 
 async function processFrame(token) {
-  if (!active || token !== generation) return;
-  const video = $("video");
-  if (!leapCamera && (video.readyState < 2 || video.currentTime === lastVideoTime)) {
-    schedule(token);
-    return;
-  }
-  lastVideoTime = video.currentTime;
-  let timestamp_ms = performance.now(), capture_unix_ms = Date.now();
+  if (!active || token !== generation || !leapCamera) return;
+  let timestamp_ms, capture_unix_ms;
   try {
     const camera = leapCamera;
     const rgbd = $("input-source").value === "realsense_rgbd";
-    const bitmap = camera ? await camera.read(session.session) : await createImageBitmap(video);
+    const bitmap = await camera.read(session.session);
     if (token !== generation) { bitmap?.close(); return; }
-    const cameraMeta = camera ? {...camera.meta} : null;
+    const cameraMeta = {...camera.meta};
     if (camera) {
       timestamp_ms = performance.now();
       capture_unix_ms = rgbd && Number.isFinite(cameraMeta.capture_unix_ms) ? cameraMeta.capture_unix_ms : Date.now() - (cameraMeta.age_ms || 0);
@@ -457,6 +445,10 @@ async function processFrame(token) {
     );
     const detectionReadyAt=performance.now();
     if (token !== generation) return;
+    if (detection.delegateChange) {
+      gpuBadge(detection.delegateChange.delegate);
+      diagnostics.record("detector_switched", detection.delegateChange);
+    }
     if (camera) {
       camera.recordInference();
       $(rgbd ? "realsense-camera-state" : "leap-camera-state").textContent = rgbd
@@ -499,7 +491,7 @@ async function processFrame(token) {
       mediapipe_filter_enabled: $("mediapipe-filter").checked,
       timestamp_ms,
       capture_unix_ms,
-      camera_size: cameraMeta ? [cameraMeta.width, cameraMeta.height] : [video.videoWidth, video.videoHeight],
+      camera_size: [cameraMeta.width, cameraMeta.height],
       ...(rgbd ? realSenseFrameFields(cameraMeta) : cameraMeta ? {source:'mediapipe', source_metadata:{camera:cameraMeta}} : {}),
       hand,
       inference_ms: detection.inference_ms || 0,
@@ -581,7 +573,7 @@ function applyFrameUpdate(frame, update) {
     if(hasRetarget&&controlAccepted){
       recorder.record("control_target", {
         frame_id: frameId, hand_side: $("side").value, self_collision: update.collision,
-        pipeline_timing:{capture_to_response_ms:source==='mediapipe'?performance.now()-timestamp_ms:null,
+        pipeline_timing:{capture_to_response_ms:source==="mediapipe"?performance.now()-timestamp_ms:null,
           source_age_at_receive_ms:frame.sourceAgeMs??null,
           source_age_at_solve_ms:update.source_age_at_solve_ms??null,
           source_to_response_upper_ms:Number.isFinite(frame.sourceAgeMs)
@@ -609,15 +601,19 @@ function applyFrameUpdate(frame, update) {
     const collision = update.collision;
     $("collision-status").textContent = directMode() ? "直控 · 碰撞处理关闭 · 关节限位后直接映射" : collision?.mode === "mink" && update.tracking
       ? `Mink · 间距 ${collision.min_distance_mm.toFixed(2)} mm · 修正 ${collision.correction_deg.toFixed(1)}°`
-      : $("collision-mode").value === "mink" ? "Mink 避碰 · 等待手势" : "避碰关闭 · 原始映射";
+      : $("collision-mode").value === "mink" ? "Mink 避碰 · 等待手势" : "避碰关闭";
     const fingerLabels = {thumb: "拇指", index: "食指", mid: "中指", ring: "无名指", pinky: "小指"};
     const fingerCorrections = Object.entries(collision?.correction_by_finger_deg || {})
       .map(([finger, degrees]) => `${fingerLabels[finger] || finger} ${degrees.toFixed(1)}°`).join("，");
+    const horizon = Number.isInteger(collision?.tracking_samples)
+      ? collision.retain_previous ? " · 沿已验证轨迹停稳"
+        : ` · 跟踪 ${collision.tracking_samples * 2} ms · 制动 ${collision.braking_samples * 2} ms`
+      : "";
     const pathTiming = Number.isInteger(collision?.path_checks)
       ? ` · 路径检查 ${collision.path_checks} 次${collision.search_budget_exhausted ? " · 搜索到时，采用已验证姿态" : ""}`
       : "";
     $("collision-status").title = collision?.mode === "mink" && update.tracking
-      ? `原始间距 ${collision.raw_min_distance_mm.toFixed(2)} mm · 避碰耗时 ${collision.solve_ms.toFixed(1)} ms${pathTiming} · ${collision.closest_pair.join(" ↔ ")} · ${collision.status}${fingerCorrections ? ` · 各指修正 ${fingerCorrections}` : ""}`
+      ? `原始间距 ${collision.raw_min_distance_mm.toFixed(2)} mm · 避碰耗时 ${collision.solve_ms.toFixed(1)} ms${pathTiming}${horizon} · ${collision.closest_pair.join(" ↔ ")} · ${collision.status}${fingerCorrections ? ` · 各指修正 ${fingerCorrections}` : ""}`
       : "距离按碰撞代理计算。停止识别后可以切换模式对比。";
     $("solve-ms").textContent = update.tracking
       ? update.solve_ms.toFixed(1)
@@ -653,6 +649,13 @@ function applyFrameUpdate(frame, update) {
     if (now - fpsStart >= 1000) {
       const rate = (fpsCount * 1000) / (now - fpsStart);
       $("fps").textContent = rate.toFixed(rate < 10 ? 1 : 0);
+      if (frame.packet?.camera_clock) {
+        const clock = {capture:"采集", presentation:"呈现", callback:"取帧"}[frame.packet.camera_clock];
+        const timing = {inference_ms:frame.packet.inference_ms, queue_ms:frame.requestStartedAt-frame.queuedAt,
+          request_ms:now-frame.requestStartedAt, frame_to_response_ms:now-timestamp_ms};
+        $("camera-timing").textContent = `识别 ${timing.inference_ms.toFixed(1)} ms · 排队 ${timing.queue_ms.toFixed(1)} ms · ${clock}到网页回包 ${timing.frame_to_response_ms.toFixed(1)} ms`;
+        diagnostics.record("camera_timing",{...timing, camera_clock:frame.packet.camera_clock, response_fps:rate, solve_ms:update.solve_ms});
+      }
       fpsCount = 0;
       fpsStart = now;
     }
@@ -686,7 +689,7 @@ function offerQuestFrame(token, snapshot) {
   else if(!hand){
     // A failed read has no server solve to render. Clear the local tracking
     // indication immediately while the independent server lease expires.
-    const message=snapshot.connection_error?'输入接收中断，正在重试':'等待新的有效骨架';
+    const message=source==='wuji_glove'?wujiSolverStatus(snapshot):snapshot.connection_error?'输入接收中断，正在重试':'等待新的有效骨架';
     $("tracking-dot").classList.remove("online");
     $("tracking-text").textContent=message;
     $("tracking-text").title=message;
@@ -705,19 +708,21 @@ function configureInputSource() {
   updateCalibrationLink();
   const quest = isWebXR();
   const wuji = isWuji(), manus = isManus(), leap = isLeapMotion(), metric = isMetricInput();
-  const rgbd = $("input-source").value === "realsense_rgbd", nativeCamera = isLeapCamera() || rgbd;
+  const backend = isBackendCamera();
+  const rgbd = $("input-source").value === "realsense_rgbd", nativeCamera = isLeapCamera() || rgbd || backend;
+  $("native-camera-control").hidden = !backend;
   $("quest-input-panel").hidden = !quest;
   $("wuji-input-panel").hidden = !wuji;
   $("manus-input-panel").hidden = !manus;
   $("leapmotion-input-panel").hidden = !leap;
   $("leap-camera-panel").hidden = !isLeapCamera();
   $("realsense-camera-panel").hidden = !rgbd;
-  $("camera-control").hidden = metric || nativeCamera;
   $("overlay-smoothing-control").hidden = metric;
-  $("mediapipe-filter-control").hidden = inputSource() !== "mediapipe";
+  $("mediapipe-two-control").hidden = $("input-source").value !== "native_mediapipe";
+  $("mediapipe-filter-control").hidden = (!backend && !isLeapCamera());
   $("video").hidden = nativeCamera;
   $("leap-camera-canvas").hidden = !nativeCamera;
-  $("leap-camera-canvas").setAttribute("aria-label", rgbd ? "D455f 深度融合 RGB 画面" : "Leap Motion 2 红外画面");
+  $("leap-camera-canvas").setAttribute("aria-label", backend ? "本机相机画面" : rgbd ? "D455f 深度融合 RGB 画面" : "Leap Motion 2 红外画面");
   overlay.video = nativeCamera ? $("leap-camera-canvas") : $("video");
   $("camera-title").textContent = "原始关键点输入";
   $("video").parentElement.querySelector(".mirror-label").hidden = metric;
@@ -725,6 +730,10 @@ function configureInputSource() {
   placeholder.querySelector("h3").textContent = leap ? "用 Leap Motion 2 采集手势" : wuji ? "用 Wuji 手套采集手势" : manus ? "用 Manus 手套采集手势" : quest ? "用 Quest 采集手势" : "让手势进入画面";
   placeholder.querySelector("p").textContent = leap ? "启动 Linux Ultraleap Tracking Service 后点击「开始识别」，将所选手放入设备视野" : wuji ? "连接手套后点击「开始识别」，在下方查看骨架与模型" : manus ? "将 Manus 手套接入 Linux 服务电脑，点击「开始识别」接收 21 点骨架" : quest ? "开始识别后，按上方连接信息在 Quest 进入 XR" : "点击「开始识别」，允许浏览器使用相机";
   placeholder.querySelector(":scope > span").textContent = metric ? "在下方骨架视图查看 21 点与模型映射" : "建议保持手掌完整入镜";
+  if (backend) {
+    placeholder.querySelector("h3").textContent = "本机相机待启动";
+    placeholder.querySelector("p").textContent = "点击「开始识别」，后端将打开所选摄像头并识别手势。";
+  }
   if (isLeapCamera()) {
     placeholder.querySelector('h3').textContent = '用 Leap Motion 2 红外相机识别手势';
     placeholder.querySelector('p').textContent = '通过 USB 3 连接到服务所在电脑，点击「开始识别」；MediaPipe 从红外画面检测手部';
@@ -741,6 +750,67 @@ function configureInputSource() {
   refreshControls();
 }
 
+function startCameraPreview(token, created, connection) {
+  const canvas = $("leap-camera-canvas"), context = canvas.getContext("2d");
+  let previewId = -1;
+  $("camera-state").textContent = "正在启动相机";
+  $("gpu-badge").className = "chip ready";
+  const source = inputSource(), engine = "本机 MediaPipe";
+  $("gpu-badge").querySelector("span").textContent = "后端 CPU 识别";
+  $("camera-caption").textContent = engine;
+  diagnostics.record("backend_camera_started", {pid:connection.pid,device:$("native-camera").value});
+  const fail = async error => {
+    if (token !== generation) return;
+    await stop({message:"后端相机已停止"});
+    notice(error.message);
+  };
+  questReceiver = new WebXRReceiver({
+    session:created.session, endpoint:"/api/hand-camera/latest", source,
+    staleAfterMs:connection.stale_after_ms, combined:true, background:true, pollMs:25,
+    requestData:()=>({after_preview:previewId, filtering:$("mediapipe-filter").checked}),
+    onStatus:snapshot=>{
+      if (token !== generation) return;
+      const meta = snapshot.source_metadata || {};
+      if (meta.event === "error") { void fail(Error(meta.error)); return; }
+      if (meta.stale || snapshot.connection_error || snapshot.age_ms >= connection.stale_after_ms) {
+        overlay.clear();
+        $("camera-state").textContent = snapshot.revision > 0 ? "相机画面已过期" : "等待相机";
+        $("camera-placeholder").hidden = false;
+        return;
+      }
+      const preview = snapshot.preview;
+      if (!preview) return;
+      previewId = preview.revision;
+      const image = new Image();
+      image.onload = () => {
+        if (token !== generation || previewId !== preview.revision) return;
+        if (canvas.width !== image.width || canvas.height !== image.height) {
+          canvas.width = image.width; canvas.height = image.height;
+        }
+        context.drawImage(image,0,0);
+        overlay.setHands(preview.normalized.map(hand=>hand.map(([x,y,z])=>({x,y,z}))),
+          preview.selected, {labels:preview.labels});
+        $("camera-caption").textContent = `${engine} · ${image.width} × ${image.height}`;
+        $("camera-placeholder").hidden = true;
+        $("camera-state").textContent = "相机已连接";
+      };
+      image.src = "data:image/jpeg;base64," + preview.jpeg;
+    },
+    onFrame:snapshot=>{
+      if (token !== generation || !snapshot.update) return;
+      const update=snapshot.update, meta=snapshot.source_metadata || {};
+      const start=snapshot.request_started_ms;
+      applyFrameUpdate({packet:{session:created.session,source},
+        frameId:update.sequence,hand:snapshot.hand,expected:$("side").value==="left"?"Left":"Right",
+        timestamp_ms:performance.now()-snapshot.age_ms,requestStartedAt:start,queuedAt:start},update);
+      if (Number.isFinite(update.read_to_result_ms))
+        $("camera-timing").textContent = `识别 ${meta.inference_ms.toFixed(1)} ms · 读帧到结果 ${update.read_to_result_ms.toFixed(1)} ms`;
+    },
+    onError:fail,
+  });
+  void questReceiver.poll();
+}
+
 async function start() {
   diagnostics.record("tracking_button",{state:diagnosticState()});
   if (active || starting) {
@@ -754,53 +824,19 @@ async function start() {
   $("tracking-text").textContent = isLeapMotion() ? "正在连接 Leap Motion 2…" : isWuji() ? "正在连接 Wuji 手套…" : isManus() ? "正在连接 Manus 手套…" : isWebXR() ? "正在创建 Quest 输入会话…" : "正在打开相机与识别引擎…";
   try {
     await ensureLocalRecording();
-    if (!isMetricInput()) {
-    if (!isLeapCamera() && $("input-source").value !== "realsense_rgbd") {
-    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
-      throw new Error(
-        "访问公网摄像头需要 HTTPS。请使用本站的 https:// 地址；本机开发可使用 localhost。",
-      );
-    const selected = $("camera").value;
-    const opening = new AbortController();
-    cameraOpening = opening;
-    const camera = await openMediaPipeCamera({
-      deviceId: selected, label: $("camera").selectedOptions[0]?.textContent || '', signal: opening.signal,
-      onStatus: message => {
-        if (token !== generation) return;
-        $("camera-state").textContent = '配置相机';
-        $("tracking-text").textContent = message;
-      },
-    });
-    const acquired = camera.stream;
-    if (token !== generation) {
-      acquired.getTracks().forEach((track) => track.stop());
-      return;
-    }
-    cameraOpening = null;
-    browserCamera = camera;
-    stream = acquired;
-    diagnostics.record('camera_configured', {realSense: camera.realSense, maximum_fps: camera.maxFrameRate,
-      width: camera.settings.width, height: camera.settings.height, frameRate: camera.settings.frameRate});
-    stream.getVideoTracks()[0].addEventListener("ended", () => {
-      if (token === generation) {
-        stop({ message: "摄像头已断开" });
-        notice("摄像头已断开，请重新连接后开始。");
-      }
-    });
-    $("video").srcObject = stream;
-    await $("video").play();
-    if (token !== generation) return;
-    $("camera-placeholder").hidden = true;
-    $("camera-state").textContent = "启动中";
-    } else {
-      leapCamera = $("input-source").value === "realsense_rgbd"
-        ? new RealSenseCameraClient($("leap-camera-canvas")) : new LeapCameraClient($("leap-camera-canvas"));
-    }
+    const backendCamera = isBackendCamera();
+    if (backendCamera && !$("native-camera").value) throw new Error("请选择本机可用的摄像头");
+    if (!isMetricInput() && !backendCamera) {
+    leapCamera = $("input-source").value === "realsense_rgbd"
+      ? new RealSenseCameraClient($("leap-camera-canvas")) : new LeapCameraClient($("leap-camera-canvas"));
     client = new DetectorClient();
-    const ready = await client.ask({ type: "init" });
+    const ready = await client.ask({type: "init", webcam: false, numHands: 2});
+    diagnostics.record("detector_ready", {delegate:ready.delegate,renderer:ready.renderer,
+      numHands:ready.numHands,reason:ready.fallbackReason});
     if (token !== generation) return;
     gpuBadge(ready.delegate);
-    if (ready.fallbackReason)
+    if (ready.softwareRenderer) notice("浏览器正在使用软件图形渲染，已选择 CPU 识别。");
+    else if (ready.fallbackReason)
       notice(
         "当前浏览器的 GPU 识别初始化失败，已切换为 CPU。可在浏览器设置中检查图形加速是否开启。",
       );
@@ -812,12 +848,13 @@ async function start() {
     }
     session = created;
     controlPreviewOnly = false;
-    if (created.hardware) a32Panel.update(await api('/api/a32/control', {session: created.session, action: 'tracking_start'}));
+    if (created.hardware) a32Panel.update(await api('/api/a32/control', {
+      session: created.session, action: 'tracking_start', command_compensation: compensation?.settings(),
+    }));
     showResponsePose(created.pose);
     $("record-status").textContent = recorder.active
       ? "关节角与遥测记录保存在本机浏览器 · 每段 512 MiB · 结束后保存"
       : "角度记录已关闭";
-    if (!isMetricInput() && !isLeapCamera() && $("input-source").value !== "realsense_rgbd") await enumerateCameras();
     if (token !== generation) return;
     starting = false;
     framePipeline = new LatestFrameQueue({
@@ -839,7 +876,15 @@ async function start() {
     sequence = 0;
     fpsCount = 0;
     fpsStart = performance.now();
-    lastVideoTime = -1;
+    if (backendCamera) {
+      const connection = await api("/api/hand-camera/create", {session:created.session,
+        device:$("native-camera").value, hands:$("mediapipe-two").checked ? 2 : 1,
+        filtering:$("mediapipe-filter").checked});
+      if (token !== generation) return;
+      startCameraPreview(token, created, connection);
+      refreshControls();
+      return;
+    }
     if (isLeapMotion()) {
       const connection = await api('/api/leapmotion/create', {session:created.session});
       if(token !== generation)return;
@@ -888,6 +933,8 @@ async function start() {
       return;
     }
     if (isWuji()) {
+      $("wuji-state").textContent="正在搜索手套";
+      $("wuji-solver-state").textContent="等待有效骨架";
       const connection = await api('/api/wuji/create', {session:created.session});
       if(token !== generation)return;
       $("camera-caption").textContent = "WUJI / 21 POINTS";
@@ -900,10 +947,16 @@ async function start() {
         onDiagnostic:(event,detail)=>diagnostics.record(event,detail),
         onStatus:snapshot=>{
           if(token!==generation)return;
-          $("wuji-state").textContent=wujiStatus(snapshot);
-          $("camera-state").textContent=snapshot.hand?"实时":"等待手套";
-          $("camera-placeholder").querySelector("h3").textContent=snapshot.hand?"Wuji 手套已连接":"等待 Wuji 手套";
-          $("camera-placeholder").querySelector("p").textContent=wujiStatus(snapshot);
+          const connected=snapshot.glove_status?.connected??!!snapshot.hand;
+          const error=snapshot.solver_status?.state==="error"||snapshot.source_metadata?.event==="processing_error";
+          const status=wujiStatus(snapshot), solve=wujiSolverStatus(snapshot);
+          $("wuji-state").textContent=status;
+          $("wuji-state").dataset.state=connected?"ok":snapshot.glove_status?.error?"error":"";
+          $("wuji-solver-state").textContent=solve;
+          $("wuji-solver-state").dataset.state=error?"error":solve==="正在跟随"?"ok":"";
+          $("camera-state").textContent=snapshot.hand?"实时":connected?"已连接":"等待手套";
+          $("camera-placeholder").querySelector("h3").textContent=connected?"Wuji 手套已连接":"等待 Wuji 手套";
+          $("camera-placeholder").querySelector("p").textContent=error?solve:status;
         },
         onError:async error=>{if(token===generation){await stop({message:"手套输入已停止"});notice(error.message);}},
       });
@@ -949,7 +1002,7 @@ async function start() {
       return;
     }
     $("camera-state").textContent = "实时";
-    $("camera-caption").textContent = isLeapCamera() ? 'LEAP MOTION 2 / 等待图像' : $("input-source").value === "realsense_rgbd" ? 'D455f RGB-D / 等待同帧图像' : cameraCaptureLabel(browserCamera);
+    $("camera-caption").textContent = isLeapCamera() ? 'LEAP MOTION 2 / 等待图像' : 'D455f RGB-D / 等待同帧图像';
     $("camera-caption").parentElement.classList.add("live");
     refreshControls();
     schedule(token);
@@ -960,7 +1013,9 @@ async function start() {
   }
 }
 
-$("start").addEventListener("click", start);
+$("start").addEventListener("click", () => {
+  if (active || starting || !compensation || compensation.validate()) return start();
+});
 $("input-source").addEventListener("change", configureInputSource);
 $("overlay-smoothing").addEventListener("change", () => {
   const enabled = $("overlay-smoothing").checked;
@@ -1016,8 +1071,6 @@ window.addEventListener("pagehide", () => {
   recorder.flush();
   client?.close();
   leapCamera?.close();
-  cameraOpening?.abort();
-  stream?.getTracks().forEach((track) => track.stop());
   questReceiver?.close();
   if (session)
     navigator.sendBeacon(
@@ -1109,13 +1162,31 @@ try {
   if (!health.ok) throw new Error("服务未连接");
   const service = await health.json();
   capabilities = service;
+  const localCameras = service.native_cameras || [];
+  const engines = service.camera_sources || ["native_mediapipe"];
+  const localOption = $("input-source").querySelector('[value="native_mediapipe"]');
+  localOption.disabled = localOption.hidden = !localCameras.length || !engines.includes("native_mediapipe");
+  $("native-camera").replaceChildren(...localCameras.map(c => new Option(c.label + " · " + c.id, c.id)));
+  $("input-source").value = Array.from($("input-source").options).find(o => !o.disabled).value;
+  if (service.command_compensation) {
+    compensation = new CommandCompensation($("command-compensation"), service.command_compensation,
+      async change => {
+        const result = await api("/api/command-compensation", change);
+        if (result.revision !== change.revision) throw new Error("下发补偿版本不匹配");
+        if (session?.session === change.session && active && !stopping) {
+          session.command_compensation = result.command_compensation;
+          recorder.record("command_compensation", result);
+        }
+      });
+  }
   diagnostics.record("service_ready",service);
   for (const option of $("hand-model").options) option.disabled = !service.models?.includes(option.value);
   const requestedModel = new URLSearchParams(location.search).get("model");
   if (service.models?.includes(requestedModel)) $("hand-model").value = requestedModel;
   const sourceParam = new URLSearchParams(location.search).get("source");
-  const requestedSource = sourceParam === "manus" ? "manus_glove" : sourceParam;
-  if (["webxr", "quest_adb", "wuji_glove", "manus_glove", "leapmotion", "leapmotion_camera", "realsense_rgbd"].includes(requestedSource)) $("input-source").value = requestedSource;
+  const requestedSource = ({manus:"manus_glove",mediapipe:"native_mediapipe"})[sourceParam] || sourceParam;
+  if (Array.from($("input-source").options).some(o => o.value === requestedSource && !o.disabled))
+    $("input-source").value = requestedSource;
   const requestedSide = new URLSearchParams(location.search).get("side");
   if (["left", "right"].includes(requestedSide)) $("side").value = requestedSide;
   configureInputSource();
@@ -1127,9 +1198,10 @@ try {
   skeleton = new SkeletonViewer($("skeleton-stage"));
   viewer = new HandViewer($("model-stage"));
   feedbackViewer = new HandViewer($("feedback-stage"));
+  // The three tracking previews only need a redraw when their scene changes.
+  for (const stage of [viewer, feedbackViewer, skeleton]) stage.renderOnChange?.();
   feedbackTimer = setInterval(refreshFeedback, 50);
   await loadModel();
-  await enumerateCameras();
   await refreshRecordings();
 } catch (error) {
   $("connection-text").textContent = "初始化失败";

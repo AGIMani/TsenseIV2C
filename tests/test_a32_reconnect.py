@@ -12,7 +12,7 @@ from test_a32_tracking_recording import make_session
 CASE = json.loads((Path(__file__).parent / "fixtures/a32_reconnect_feedback.json").read_text())
 
 
-@pytest.mark.parametrize("model_id", ["TsenseI_v3_2", "TsenseI_v3_2_withid"])
+@pytest.mark.parametrize("model_id", ["TsenseI_v3_2", "A3.2_v1.2"])
 @pytest.mark.parametrize("transport", ["usb", "eth"])
 @pytest.mark.parametrize("link_loss", [False, True])
 def test_reconnect_never_replays_previously_sent_pose(model_id, transport, link_loss):
@@ -51,7 +51,7 @@ def test_reconnect_never_replays_previously_sent_pose(model_id, transport, link_
         device.close()
 
 
-@pytest.mark.parametrize("model_id", ["TsenseI_v3_2_withid"])
+@pytest.mark.parametrize("model_id", ["A3.2_v1.2"])
 @pytest.mark.parametrize("direct_mode", [False, True])
 def test_tracking_reconnect_seeds_new_feedback_and_waits_for_new_target(tmp_path, monkeypatch, model_id, direct_mode):
     session, backend = make_session(tmp_path, monkeypatch, model_id)

@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 from test_a32_driver import connected_device
 
 
-@pytest.mark.parametrize("model", ["TsenseI_v3_2_withid"])
+@pytest.mark.parametrize("model", ["A3.2_v1.2"])
 def test_a32_snapshot_reads_actual_positions_without_changing_targets(tmp_path, model):
     device, backend = connected_device(model)
     session = A32Session(tmp_path, device=device, model_id=model, start=False)

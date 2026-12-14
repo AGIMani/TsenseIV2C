@@ -86,7 +86,7 @@ def _print_how_to_read(svg_or_html: Path) -> None:
     print("  1. 用 Chrome / Edge 打开 SVG")
     print("  2. 越宽的横条 = 占 CPU 时间越多（卡顿嫌疑最大）")
     print("  3. 从上往下是调用栈：顶层是入口，往下是被调用的函数")
-    print("  4. 优先搜索: paintGL / retarget / toporetarget / wilor /")
+    print("  4. 优先搜索: paintGL / retarget / wilor /")
     print("     mediapipe / processEvents / QTimer / update")
     print("  5. 若最宽条在 Qt 事件循环 / paintGL：多半是主线程渲染过重")
     print("  6. 若最宽条在推理/优化(torch/pinocchio)：考虑降频或挪到后台线程")

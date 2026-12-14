@@ -1,0 +1,1163 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot name="dxa32_right_1202r1_joint20_locked" a32_joint_coordinates="a32-signed-swing-v2" a32_thumb_zero_alignment="source-A3.2_v1.2">
+  <material name="rubber">
+    <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+  </material>
+  <material name="shell">
+    <color rgba="0.692071057 0.655930683 0.570481595 1" />
+  </material>
+  <material name="metal">
+    <color rgba="0.318546778 0.330343713 0.306999319 1" />
+  </material>
+  <link name="palm_link">
+    <inertial>
+      <origin xyz="0.0005108673608670983 -0.00244773063606946 0.0574796880718533" rpy="-0 0 -0" />
+      <mass value="0.480623884647118" />
+      <inertia ixx="0.000479796233540982" ixy="-7.73493617820262e-06" ixz="3.90414655650899e-06" iyy="0.000227454829291192" iyz="-9.70361914509859e-06" izz="0.000337046873170096" />
+    </inertial>
+    <collision name="surface_palm_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_palm_1.stl" />
+      </geometry>
+    </collision>
+    <collision name="surface_palm_2">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_palm_2.stl" />
+      </geometry>
+    </collision>
+    <collision name="surface_palm_3">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_palm_3.stl" />
+      </geometry>
+    </collision>
+    <collision name="surface_palm_4">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_palm_4.stl" />
+      </geometry>
+    </collision>
+    <visual name="palm_link_rubber">
+      <origin xyz="0.01690000001884971 0.005500039625317269 0.0931380026364395" rpy="-1.5707963267949 1.19904086659517e-14 -1.57079632679491" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/palm_pad_surface.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="palm_front_cover">
+      <origin xyz="0.01459965563194496 -0.0390109888004714 0.0695082992019089" rpy="-3.14072057205625 0.121491314359371 -1.56360062139015" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/palm_front_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="palm_back_cover">
+      <origin xyz="0.01459965563194696 -0.03906142090297141 0.06951435898965901" rpy="-3.14072057205625 0.121491314359371 -1.56360062139016" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/palm_back_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="palm_support_skin">
+      <origin xyz="0.0171 0.0055 0.093138006984" rpy="-0 0 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/palm_support_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+    <visual name="palm_rotary_fixed_skin">
+      <origin xyz="0.0171 0.0055 0.093138006984" rpy="-0 0 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/palm_rotary_fixed_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_thumb_rota_block_link">
+    <inertial>
+      <origin xyz="0.0182860137585204 -0.000613109657247617 -0.00863862046891687" rpy="-0 0 -0" />
+      <mass value="0.0450298680825527" />
+      <inertia ixx="3.67788559331259e-06" ixy="1.72380335475137e-08" ixz="1.70011970386033e-06" iyy="7.23028720159201e-06" iyz="-7.08220761117665e-08" izz="6.39761584701219e-06" />
+    </inertial>
+    <collision name="surface_thumb_base_axis1_carrier_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_thumb_base_axis1_carrier_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="thumb_base_proximal_carrier_rotary_output_skin">
+      <origin xyz="0 -0 0" rpy="-0 0 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_base_proximal_carrier_rotary_output_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+    <visual name="thumb_base_proximal_carrier_support_skin">
+      <origin xyz="0 -0 0" rpy="-0 0 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_base_proximal_carrier_support_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+    <visual name="thumb_base_proximal_carrier_rotary_fixed_skin">
+      <origin xyz="-0.0219562814782487 -0.0430344223910844 -0.0343355633249687" rpy="-2.91615012657694 1.2237546964505 1.23643190237931" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/palm_rotary_fixed_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_thumb_rotaback_link2">
+    <inertial>
+      <origin xyz="0.0277678649909196 0.00923313193650271 -0.00715800692592755" rpy="-0 0 -0" />
+      <mass value="0.0676623160413205" />
+      <inertia ixx="5.15852536326903e-06" ixy="-3.35347999240035e-06" ixz="-1.14972155037155e-06" iyy="1.49100226973614e-05" iyz="-5.37569517071801e-07" izz="1.57937161937704e-05" />
+    </inertial>
+    <collision name="surface_thumb_metacarpal_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_thumb_metacarpal_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="thumb_metacarpal_link_shell">
+      <origin xyz="0.0636432397771104 -0.0400880752803485 0.0248519861647667" rpy="3.14159265358978 -0.560181369614144 -1.30911869408744" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_knuckle_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="thumb_metacarpal_link_rubber">
+      <origin xyz="0.0566390957626798 -0.043533983951167 0.0135268832715581" rpy="3.14159265358978 -0.560181369614144 -1.30911869408744" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_knuckle_pad_surface.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="thumb_metacarpal_rotary_output_skin">
+      <origin xyz="-1.77809156287623e-17 -1.26851654180804e-17 -0.0122232936081801" rpy="-3.14159265358979 6.43929354282591e-15 1.5279744638954" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_base_proximal_carrier_rotary_output_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+    <visual name="thumb_metacarpal_stator_case_skin">
+      <origin xyz="0 -0 0" rpy="-0 0 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_metacarpal_stator_case_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+    <visual name="thumb_metacarpal_support_skin">
+      <origin xyz="0 -0 0" rpy="-0 0 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_metacarpal_support_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_thumb_MCP_link">
+    <inertial>
+      <origin xyz="0.00349309478953657 -0.0158588111191376 -0.0142778407304136" rpy="-0 0 -0" />
+      <mass value="0.0336592830555837" />
+      <inertia ixx="2.2766495378773e-06" ixy="-3.79972275212238e-07" ixz="-1.45190753116628e-09" iyy="1.82335508055245e-06" iyz="1.34984865502401e-09" izz="2.85526371693075e-06" />
+    </inertial>
+    <collision name="surface_thumb_proximal_phalanx_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_thumb_proximal_phalanx_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="thumb_proximal_phalanx_link_shell">
+      <origin xyz="0.0072451934674904 -0.0041508639605329 -0.0142716959937896" rpy="-0.520264266871551 -1.57079632679489 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/interphalangeal_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="thumb_proximal_phalanx_link_rubber">
+      <origin xyz="-0.010129851323988 -0.01436212634433 0.063725148007246" rpy="-0.52026426687152 -1.57079632679489 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_interphalangeal_pad_surface.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="thumb_proximal_phalanx_stator_case_skin">
+      <origin xyz="0 -0 0" rpy="-0 0 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_proximal_phalanx_stator_case_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_thumb_PIP_link">
+    <inertial>
+      <origin xyz="0.00064111694396064 -0.0113437783571277 -0.0222488269236416" rpy="-0 0 -0" />
+      <mass value="0.00428751256796845" />
+      <inertia ixx="2.41781749624521e-07" ixy="-5.13301898020844e-08" ixz="1.5061260705847e-10" iyy="2.04195678405766e-07" iyz="1.85558497823274e-10" izz="3.0880902378778e-07" />
+    </inertial>
+    <collision name="surface_thumb_distal_phalanx_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_thumb_distal_phalanx_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="thumb_distal_phalanx_link_rubber">
+      <origin xyz="0.00242850615318909 -0.014643102465153 -0.0222423102410385" rpy="1.5707963267949 -5.77315972805081e-15 2.71791394528641" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/fingertip_pad_surface.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="thumb_distal_phalanx_link_shell">
+      <origin xyz="0.00242850615318909 -0.014643102465153 -0.0222423102410385" rpy="1.5707963267949 -5.77315972805081e-15 2.71791394528641" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/fingertip_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="thumb_distal_phalanx_tip_sensor_pad_skin">
+      <origin xyz="0 -0 0" rpy="-0 0 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_distal_phalanx_tip_sensor_pad_skin.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="thumb_distal_phalanx_support_skin">
+      <origin xyz="0 -0 0" rpy="-0 0 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_distal_phalanx_support_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_index_MCP_link">
+    <inertial>
+      <origin xyz="0.00606353857953917 -0.0115110429540292 4.17887726117532e-05" rpy="-0 0 -0" />
+      <mass value="0.0245951648904163" />
+      <inertia ixx="1.31216055311617e-06" ixy="1.09297426655567e-07" ixz="2.7247238190928e-09" iyy="1.43494583536603e-06" iyz="1.91834115997388e-09" izz="1.63644008224418e-06" />
+    </inertial>
+    <collision name="surface_index_mcp_flexion_carrier_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_index_mcp_flexion_carrier_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="index_mcp_flexion_carrier_link_shell">
+      <origin xyz="-0.00487107234266714 0.00113254325851904 -3.21394865705926e-06" rpy="-0.429762279096703 -1.57079632679489 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/finger_knuckle_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="index_mcp_flexion_carrier_rotary_fixed_skin">
+      <origin xyz="0 -0 0" rpy="-0 0 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_mcp_flexion_carrier_rotary_fixed_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+    <visual name="index_mcp_flexion_carrier_support_skin">
+      <origin xyz="0 -0 0" rpy="-0 0 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_mcp_flexion_carrier_support_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_index_swing_link">
+    <inertial>
+      <origin xyz="0.0223064660748692 -2.34501706638169e-06 -0.0142231422409184" rpy="-0 0 -0" />
+      <mass value="0.0635752002746539" />
+      <inertia ixx="4.49576124179016e-06" ixy="1.11136472051083e-09" ixz="1.60221846995245e-06" iyy="1.035575961264e-05" iyz="-7.07389735424258e-10" izz="9.31868303480959e-06" />
+    </inertial>
+    <collision name="surface_index_proximal_phalanx_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_index_proximal_phalanx_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="index_proximal_phalanx_link_shell">
+      <origin xyz="-0.00800000000000109 -3.90798504668055e-17 -0.028499999999977" rpy="3.14159265358979 -2.88657986402541e-15 -1.5707963267949" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/proximal_finger_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="index_proximal_phalanx_link_rubber">
+      <origin xyz="0.0362389537708779 -0.0308936612415499 -0.0285499999999781" rpy="3.14159265358979 -4.44089209850063e-15 -1.5707963267949" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/proximal_finger_pad_surface.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="index_proximal_phalanx_stator_case_skin">
+      <origin xyz="0 -0 0" rpy="-0 0 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_proximal_phalanx_stator_case_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+    <visual name="index_proximal_phalanx_support_skin">
+      <origin xyz="0 -0 0" rpy="-0 0 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_proximal_phalanx_support_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+    <visual name="index_proximal_phalanx_rotary_output_skin">
+      <origin xyz="0 -0 0" rpy="-0 0 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_proximal_phalanx_rotary_output_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_index_PIP_link">
+    <inertial>
+      <origin xyz="0.00576635929525694 -0.015180435530792 -6.15958133879605e-06" rpy="-0 0 -0" />
+      <mass value="0.0336592830555837" />
+      <inertia ixx="2.3766565385508e-06" ixy="-2.98448959493659e-07" ixz="-1.63163862046171e-09" iyy="1.72338125119962e-06" iyz="1.12540413056037e-09" izz="2.85529690064418e-06" />
+    </inertial>
+    <collision name="surface_index_middle_phalanx_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_index_middle_phalanx_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="index_middle_phalanx_link_shell">
+      <origin xyz="0.0077726212315809 -0.00305104231231066 3.06599190480483e-15" rpy="-0.37405634599938 -1.57079632679489 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/interphalangeal_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="index_middle_phalanx_link_rubber">
+      <origin xyz="-0.00791569147455389 -0.015649790048971 0.077996844001049" rpy="-0.37405634599938 -1.57079632679489 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_interphalangeal_pad_surface.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="index_middle_phalanx_stator_case_skin">
+      <origin xyz="8.71551095182888e-14 -7.37430949637741e-15 0.0142716959938032" rpy="3.20576898360514e-15 5.32907051820075e-15 0.146207920872146" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_proximal_phalanx_stator_case_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_index_DIP_link">
+    <inertial>
+      <origin xyz="0.00264682921963359 -0.0110492820324716 -6.51668258801652e-06" rpy="-0 0 -0" />
+      <mass value="0.00428751256796845" />
+      <inertia ixx="2.58548244136399e-07" ixy="-4.15148935936145e-08" ixz="1.15239422575878e-10" iyy="1.87429183893882e-07" iyz="2.09370458766176e-10" izz="3.08809023787774e-07" />
+    </inertial>
+    <collision name="surface_index_distal_phalanx_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_index_distal_phalanx_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="index_distal_phalanx_link_rubber">
+      <origin xyz="0.00499209501504257 -0.0139784505329078 1.50954804212233e-14" rpy="1.5707963267949 -2.66453525910038e-15 2.89657414580957" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/fingertip_pad_surface.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="index_distal_phalanx_link_shell">
+      <origin xyz="0.00499209501504257 -0.0139784505329078 1.50954804212233e-14" rpy="1.5707963267949 -2.66453525910038e-15 2.89657414580957" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/fingertip_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="index_distal_phalanx_tip_sensor_pad_skin">
+      <origin xyz="-8.96622186219442e-14 -3.64291929955129e-16 0.0222423102410536" rpy="-7.35522753814166e-16 -3.10862446895044e-15 0.178660200523158" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_distal_phalanx_tip_sensor_pad_skin.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="index_distal_phalanx_support_skin">
+      <origin xyz="-8.97229339436034e-14 -3.60822483003176e-16 0.0222423102410535" rpy="-1.19348975147204e-15 -3.5527136788005e-15 0.17866020052316" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_distal_phalanx_support_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_mid_MCP_link">
+    <inertial>
+      <origin xyz="0.00606353802645682 -0.0115110441603934 4.17887726193732e-05" rpy="-0 0 -0" />
+      <mass value="0.0245951648904163" />
+      <inertia ixx="1.31216015878877e-06" ixy="1.09297244630525e-07" ixz="2.72472828179657e-09" iyy="1.43494630951183e-06" iyz="1.9183508530889e-09" izz="1.63644016206259e-06" />
+    </inertial>
+    <collision name="surface_middle_mcp_flexion_carrier_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_middle_mcp_flexion_carrier_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="middle_mcp_flexion_carrier_link_shell">
+      <origin xyz="-0.00487107234266605 0.00113254325851874 -3.2139486491766e-06" rpy="-0.429762279096702 -1.57079632679489 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/finger_knuckle_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="middle_mcp_flexion_carrier_rotary_fixed_skin">
+      <origin xyz="1.2941037130787e-15 -1.73472347597681e-18 7.70455747811649e-15" rpy="4.63288617384304e-15 -3.77475828372553e-15 -9.73432239850403e-16" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_mcp_flexion_carrier_rotary_fixed_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+    <visual name="middle_mcp_flexion_carrier_support_skin">
+      <origin xyz="1.45543299634454e-15 -1.4137996329211e-16 7.91651900283741e-15" rpy="5.64702520538008e-16 -4.44089209850063e-16 -4.14705997797874e-16" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_mcp_flexion_carrier_support_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_mid_swing_link">
+    <inertial>
+      <origin xyz="0.0223064076295095 -2.34646100335819e-06 -0.0125231422306088" rpy="-0 0 -0" />
+      <mass value="0.0635752002746539" />
+      <inertia ixx="4.49574851720597e-06" ixy="1.10624419133269e-09" ixz="1.60221730946976e-06" iyy="1.03557783967897e-05" iyz="-7.07278450908541e-10" izz="9.31868908989598e-06" />
+    </inertial>
+    <collision name="surface_middle_proximal_phalanx_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_middle_proximal_phalanx_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="middle_proximal_phalanx_link_shell">
+      <origin xyz="-0.00800000000000184 1.60944452209932e-14 -0.0267999999999764" rpy="3.14159265358977 -3.99680288865056e-15 -1.5707963267949" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/proximal_finger_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="middle_proximal_phalanx_link_rubber">
+      <origin xyz="0.0362389537708775 -0.030893661241534 -0.0268499999999785" rpy="3.14159265358977 -3.99680288865056e-15 -1.5707963267949" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/proximal_finger_pad_surface.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="middle_proximal_phalanx_rotary_output_skin">
+      <origin xyz="1.51869619310907e-15 7.31977412710139e-15 0.00169999999999816" rpy="4.06819043183852e-16 4.44089209850063e-16 -2.00571296949528e-16" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_proximal_phalanx_rotary_output_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+    <visual name="middle_proximal_phalanx_support_skin">
+      <origin xyz="-1.02348685082632e-16 1.57551380795817e-14 0.0017000000000004" rpy="-6.80002208432571e-16 2.39808173319034e-14 7.72386892861156e-17" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_proximal_phalanx_support_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+    <visual name="middle_proximal_phalanx_stator_case_skin">
+      <origin xyz="-5.20417042793042e-17 1.60663413725348e-14 0.00170000000000029" rpy="-5.0775668290585e-15 2.53130849614536e-14 -2.87467995830176e-15" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_proximal_phalanx_stator_case_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_mid_PIP_link">
+    <inertial>
+      <origin xyz="0.0057662733387091 -0.0151806549816127 -8.04262561998651e-06" rpy="-0 0 -0" />
+      <mass value="0.0336592830555837" />
+      <inertia ixx="2.3765731017762e-06" ixy="-2.98516084263214e-07" ixz="-1.61855752558953e-09" iyy="1.72344643735859e-06" iyz="8.83700965671134e-10" izz="2.855279325535e-06" />
+    </inertial>
+    <collision name="surface_middle_middle_phalanx_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_middle_middle_phalanx_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="middle_middle_phalanx_link_rubber">
+      <origin xyz="-0.00792938911017229 -0.0156846851838351 0.0779968440010197" rpy="-0.374056345999338 -1.57079632679489 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_interphalangeal_pad_surface.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="middle_middle_phalanx_link_shell">
+      <origin xyz="0.0077726212315299 -0.00305104231229069 -1.59997015636293e-14" rpy="-0.374056345999338 -1.57079632679489 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/interphalangeal_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="middle_middle_phalanx_stator_case_skin">
+      <origin xyz="-2.76688394418301e-16 1.63584423784613e-15 0.0142716959937738" rpy="-5.16253706450698e-15 2.66453525910038e-15 0.146207920872213" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_proximal_phalanx_stator_case_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_mid_DIP_link">
+    <inertial>
+      <origin xyz="0.00264682921972497 -0.0110492820324709 -6.51668261731208e-06" rpy="-0 0 -0" />
+      <mass value="0.00428751256796845" />
+      <inertia ixx="2.58548244136413e-07" ixy="-4.15148935935944e-08" ixz="1.15239422571202e-10" iyy="1.87429183893901e-07" iyz="2.09370458765919e-10" izz="3.08809023787799e-07" />
+    </inertial>
+    <collision name="surface_middle_distal_phalanx_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_middle_distal_phalanx_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="middle_distal_phalanx_link_rubber">
+      <origin xyz="0.00499209501513537 -0.0139784505329073 -1.41691658406273e-14" rpy="1.5707963267949 1.4210854715202e-14 2.89657414580958" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/fingertip_pad_surface.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="middle_distal_phalanx_link_shell">
+      <origin xyz="0.00499209501513537 -0.0139784505329073 -1.41691658406273e-14" rpy="1.5707963267949 1.4210854715202e-14 2.89657414580958" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/fingertip_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="middle_distal_phalanx_tip_sensor_pad_skin">
+      <origin xyz="-9.05959335328888e-16 1.02869102125425e-15 0.0222423102410241" rpy="-6.74460487459783e-15 -1.90958360235527e-14 0.178660200523146" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_distal_phalanx_tip_sensor_pad_skin.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="middle_distal_phalanx_support_skin">
+      <origin xyz="-9.48026379621325e-16 1.09114106638941e-15 0.0222423102410241" rpy="-7.105427357601e-15 -1.95399252334028e-14 0.178660200523147" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_distal_phalanx_support_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_ring_MCP_link">
+    <inertial>
+      <origin xyz="0.00606353857945014 -0.0115110429532895 4.17887726044454e-05" rpy="-0 0 -0" />
+      <mass value="0.0245951648904163" />
+      <inertia ixx="1.3121604115863e-06" ixy="1.09298058697823e-07" ixz="2.72472382916775e-09" iyy="1.43494597734069e-06" iyz="1.91834107071529e-09" izz="1.63644008268898e-06" />
+    </inertial>
+    <collision name="surface_ring_mcp_flexion_carrier_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_ring_mcp_flexion_carrier_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="ring_mcp_flexion_carrier_link_shell">
+      <origin xyz="-0.00487107234267095 0.00113254325851806 -3.21394866449154e-06" rpy="-0.429762279096703 -1.57079632679489 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/finger_knuckle_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="ring_mcp_flexion_carrier_rotary_fixed_skin">
+      <origin xyz="-3.90919935311373e-15 -1.01481323344643e-15 -7.28432071606111e-15" rpy="3.26708501045156e-15 -2.66453525910038e-15 -1.71010855917983e-16" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_mcp_flexion_carrier_rotary_fixed_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+    <visual name="ring_mcp_flexion_carrier_support_skin">
+      <origin xyz="-3.77128883677358e-15 -1.00440489259057e-15 -7.29638246523001e-15" rpy="4.53414351416816e-17 0 -1.26192287704636e-16" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_mcp_flexion_carrier_support_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_ring_swing_link">
+    <inertial>
+      <origin xyz="0.0223064674073991 -2.36931995625664e-06 -0.0142231420673295" rpy="-0 0 -0" />
+      <mass value="0.0635752002746539" />
+      <inertia ixx="4.49576091151168e-06" ixy="1.10069338223069e-09" ixz="1.60221866027783e-06" iyy="1.03557123067935e-05" iyz="-7.07442350441827e-10" izz="9.31863540015403e-06" />
+    </inertial>
+    <collision name="surface_ring_proximal_phalanx_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_ring_proximal_phalanx_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="ring_proximal_phalanx_link_shell">
+      <origin xyz="-0.00800000000000126 1.52766688188422e-16 -0.0284999999999765" rpy="3.14159265358979 -3.10862446895044e-15 -1.57079632679491" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/proximal_finger_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="ring_proximal_phalanx_link_rubber">
+      <origin xyz="0.036238953770877 -0.0308936612415502 -0.0285499999999776" rpy="3.14159265358979 -4.88498130835069e-15 -1.57079632679491" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/proximal_finger_pad_surface.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="ring_proximal_phalanx_stator_case_skin">
+      <origin xyz="-4.54497550705923e-16 8.14930398553362e-16 5.41233724504764e-16" rpy="-3.06160710018254e-15 6.66133814775094e-16 -1.10305014815823e-14" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_proximal_phalanx_stator_case_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+    <visual name="ring_proximal_phalanx_support_skin">
+      <origin xyz="-1.86482773667507e-17 4.06575814682064e-18 4.85722573273506e-16" rpy="1.12110371649422e-16 4.44089209850063e-16 -1.0879476713727e-14" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_proximal_phalanx_support_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+    <visual name="ring_proximal_phalanx_rotary_output_skin">
+      <origin xyz="2.30067701001424e-15 7.40580556948811e-15 -2.94035629178069e-15" rpy="5.95050594705642e-16 4.44089209850063e-16 -1.12729698105409e-14" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_proximal_phalanx_rotary_output_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_ring_PIP_link">
+    <inertial>
+      <origin xyz="0.00576626979313776 -0.0151806630673891 -5.999606491196e-06" rpy="-0 0 -0" />
+      <mass value="0.0336592830555837" />
+      <inertia ixx="2.37657284859471e-06" ixy="-2.98515332749761e-07" ixz="-1.62960517067381e-09" iyy="1.72344724285764e-06" iyz="1.15394940582248e-09" izz="2.85527794597766e-06" />
+    </inertial>
+    <collision name="surface_ring_middle_phalanx_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_ring_middle_phalanx_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="ring_middle_phalanx_link_rubber">
+      <origin xyz="-0.0079293891101736 -0.015684685183837 0.077996844001037" rpy="-0.37405634599941 -1.57079632679489 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_interphalangeal_pad_surface.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="ring_middle_phalanx_link_shell">
+      <origin xyz="0.0077726212315278 -0.00305104231229237 1.31450406115619e-15" rpy="-0.374056345999441 -1.57079632679489 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/interphalangeal_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="ring_middle_phalanx_stator_case_skin">
+      <origin xyz="-2.63677968348475e-15 -9.55832635263221e-16 0.0142716959937872" rpy="4.17721413015215e-15 3.99680288865056e-15 0.14620792087211" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_proximal_phalanx_stator_case_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_ring_DIP_link">
+    <inertial>
+      <origin xyz="0.00264682921974143 -0.0110492820324513 -6.51668259405862e-06" rpy="-0 0 -0" />
+      <mass value="0.00428751256796845" />
+      <inertia ixx="2.58548244136406e-07" ixy="-4.15148935936054e-08" ixz="1.15239422576026e-10" iyy="1.87429183893881e-07" iyz="2.09370458765453e-10" izz="3.08809023787781e-07" />
+    </inertial>
+    <collision name="surface_ring_distal_phalanx_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_ring_distal_phalanx_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="ring_distal_phalanx_link_rubber">
+      <origin xyz="0.00499209501515066 -0.0139784505328874 9.02389274415327e-15" rpy="1.5707963267949 -2.88657986402541e-15 2.89657414580962" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/fingertip_pad_surface.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="ring_distal_phalanx_link_shell">
+      <origin xyz="0.00499209501515066 -0.0139784505328874 9.02389274415327e-15" rpy="1.5707963267949 -2.88657986402541e-15 2.89657414580962" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/fingertip_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="ring_distal_phalanx_tip_sensor_pad_skin">
+      <origin xyz="1.7724970796662e-14 1.98452365651747e-14 0.0222423102410475" rpy="-7.49400541621981e-16 -2.88657986402541e-15 0.178660200523209" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_distal_phalanx_tip_sensor_pad_skin.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="ring_distal_phalanx_support_skin">
+      <origin xyz="1.76638217941338e-14 1.98591143529825e-14 0.0222423102410475" rpy="-1.19348975147204e-15 -3.99680288865056e-15 0.178660200523211" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_distal_phalanx_support_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_pinky_MCP_link">
+    <inertial>
+      <origin xyz="0.00606353802652405 -0.0115110441605404 4.17887726337237e-05" rpy="-0 0 -0" />
+      <mass value="0.0245951648904163" />
+      <inertia ixx="1.31216027488184e-06" ixy="1.09297142856135e-07" ixz="2.72472827373346e-09" iyy="1.43494619331611e-06" iyz="1.91835087073098e-09" izz="1.63644016195997e-06" />
+    </inertial>
+    <collision name="surface_little_mcp_flexion_carrier_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_little_mcp_flexion_carrier_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="little_mcp_flexion_carrier_link_shell">
+      <origin xyz="-0.00487107234266549 0.00113254325851801 -3.21394863505731e-06" rpy="-0.429762279096702 -1.57079632679489 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/finger_knuckle_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="little_mcp_flexion_carrier_rotary_fixed_skin">
+      <origin xyz="1.58813934225677e-15 -9.97465998686664e-16 2.20570089970451e-14" rpy="5.28106188721459e-17 -1.55431223447522e-15 -1.04111922835658e-15" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_mcp_flexion_carrier_rotary_fixed_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+    <visual name="little_mcp_flexion_carrier_support_skin">
+      <origin xyz="1.65492619608187e-15 -9.62771529167128e-16 2.20732178195238e-14" rpy="-4.06507818158386e-15 1.77635683940025e-15 -1.45099261307653e-15" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_mcp_flexion_carrier_support_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_pinky_swing_link">
+    <inertial>
+      <origin xyz="0.0223064648006424 -2.35552415586395e-06 -0.0152731421658719" rpy="-0 0 -0" />
+      <mass value="0.0635752002746539" />
+      <inertia ixx="4.49575520202026e-06" ixy="1.10074328388494e-09" ixz="1.60221842046702e-06" iyy="1.03557416000183e-05" iyz="-7.07456628874393e-10" izz="9.31865898371241e-06" />
+    </inertial>
+    <collision name="surface_little_proximal_phalanx_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_little_proximal_phalanx_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="little_proximal_phalanx_link_shell">
+      <origin xyz="-0.008000000000001 -1.65130131790647e-14 -0.0295499999999767" rpy="3.14159265358979 -2.66453525910038e-15 -1.5707963267949" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/proximal_finger_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="little_proximal_phalanx_link_rubber">
+      <origin xyz="0.0362389537708776 -0.0308936612415664 -0.0295999999999778" rpy="3.14159265358979 -4.44089209850063e-15 -1.5707963267949" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/proximal_finger_pad_surface.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="little_proximal_phalanx_rotary_output_skin">
+      <origin xyz="1.58607935812904e-15 -7.66173149230331e-15 -0.00105000000000182" rpy="7.09775125945374e-16 -2.57571741713036e-14 3.03910978854832e-17" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_proximal_phalanx_rotary_output_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+    <visual name="little_proximal_phalanx_stator_case_skin">
+      <origin xyz="-3.33066907387547e-16 -1.63804110249813e-14 -0.0010499999999989" rpy="-5.73423826538426e-15 2.22044604925031e-15 1.02758193512872e-15" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_proximal_phalanx_stator_case_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+    <visual name="little_proximal_phalanx_support_skin">
+      <origin xyz="2.2291196666302e-16 -1.6594093720651e-14 -0.00104999999999976" rpy="2.59705307752666e-16 0 -3.10510003030022e-16" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/index_proximal_phalanx_support_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_pinky_PIP_link">
+    <inertial>
+      <origin xyz="0.00767240201487446 -0.0143121063121067 -5.92290494059174e-06" rpy="-0 0 -0" />
+      <mass value="0.0336592830555837" />
+      <inertia ixx="2.4419652575276e-06" ixy="-2.05251113248248e-07" ixz="-1.77206343046017e-09" iyy="1.6580575783069e-06" iyz="9.21555509101685e-10" izz="2.85528062817485e-06" />
+    </inertial>
+    <collision name="surface_little_middle_phalanx_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_little_middle_phalanx_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="little_middle_phalanx_link_rubber">
+      <origin xyz="-0.00584444101680581 -0.0165748927651957 0.077996844001065" rpy="-0.244975156526224 -1.57079632679489 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_interphalangeal_pad_surface.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="little_middle_phalanx_link_shell">
+      <origin xyz="0.00810069697764529 -0.00202514406316068 2.86561885332048e-14" rpy="-0.244975156526224 -1.57079632679489 -0" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/interphalangeal_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="little_middle_phalanx_stator_case_skin">
+      <origin xyz="-3.60128593612785e-15 -5.84601811404184e-16 0.0142716959938181" rpy="3.13638004456607e-15 -1.11022302462516e-14 0.275289110345328" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_proximal_phalanx_stator_case_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_hand_pinky_DIP_link">
+    <inertial>
+      <origin xyz="0.00264596040749031 -0.0110494901182569 -0.000213271840813341" rpy="-0 0 -0" />
+      <mass value="0.00428751256796845" />
+      <inertia ixx="2.58541715072033e-07" ixy="-4.15204851655435e-08" ixz="1.15255885000049e-10" iyy="1.87435712958253e-07" iyz="2.09361396852989e-10" izz="3.0880902378778e-07" />
+    </inertial>
+    <collision name="surface_little_distal_phalanx_1">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/right/collision/convex/surface_little_distal_phalanx_1.stl" />
+      </geometry>
+    </collision>
+    <visual name="little_distal_phalanx_link_rubber">
+      <origin xyz="0.0049909958753942 -0.0139788430176762 -0.00020675515821025" rpy="1.5707963267949 -2.66453525910038e-15 2.89649551589961" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/fingertip_pad_surface.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="little_distal_phalanx_link_shell">
+      <origin xyz="0.0049909958753942 -0.0139788430176762 -0.00020675515821025" rpy="1.5707963267949 -2.66453525910038e-15 2.89649551589961" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/fingertip_cover_surface.stl" />
+      </geometry>
+      <material name="shell">
+        <color rgba="0.692071057 0.655930683 0.570481595 1" />
+      </material>
+    </visual>
+    <visual name="little_distal_phalanx_tip_sensor_pad_skin">
+      <origin xyz="-1.92120624964431e-16 2.84494650060196e-16 0.0220355550828282" rpy="-3.7470027081099e-16 -3.10862446895044e-15 0.1785815706132" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_distal_phalanx_tip_sensor_pad_skin.stl" />
+      </geometry>
+      <material name="rubber">
+        <color rgba="0.0683848542 0.0732389559 0.0683848542 1" />
+      </material>
+    </visual>
+    <visual name="little_distal_phalanx_support_skin">
+      <origin xyz="-2.27248775352962e-16 3.30464822173582e-16 0.0220355550828282" rpy="-7.35522753814166e-16 -3.77475828372553e-15 0.178581570613201" />
+      <geometry>
+        <mesh filename="../meshes/right/visual/thumb_distal_phalanx_support_skin.stl" />
+      </geometry>
+      <material name="metal">
+        <color rgba="0.318546778 0.330343713 0.306999319 1" />
+      </material>
+    </visual>
+  </link>
+  <joint name="right_hand_thumb_rota_block_joint" type="revolute">
+    <parent link="palm_link" />
+    <child link="right_hand_thumb_rota_block_link" />
+    <origin xyz="0.01098844097100939 0.02269491196484163 0.0400609747450531" rpy="-0.220294688752237 0.3502512280472854 2.009803049925482" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="0.0" upper="2.2689280275926285" effort="0.01" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_thumb_rotaback_joint2" type="revolute">
+    <parent link="right_hand_thumb_rota_block_link" />
+    <child link="right_hand_thumb_rotaback_link2" />
+    <origin xyz="0.023191275535892 -0.00030420816075325 -0.012300064175523" rpy="1.57079632679508 -1.50994792374994 2.80722822917483" />
+    <axis xyz="-0 0 1" />
+    <limit lower="0.0" upper="1.7453292519943295" effort="0.01" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_thumb_MCP_joint" type="revolute">
+    <parent link="right_hand_thumb_rotaback_link2" />
+    <child link="right_hand_thumb_MCP_link" />
+    <origin xyz="0.053954652049451 -0.002388435612516 -0.008732247738541" rpy="-0.67020163408399 -0.82576896491221 2.6555023737016" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="0" upper="1.5707963267949" effort="0.00246913168567" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_thumb_PIP_joint" type="revolute">
+    <parent link="right_hand_thumb_MCP_link" />
+    <child link="right_hand_thumb_PIP_link" />
+    <origin xyz="-0.0090202505832335 -0.024796876404412 0.0079706142472493" rpy="-1.0234868508263e-14 4.2188474935756e-15 -0.096585558568125" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="0" upper="1.5707963267949" effort="0.00183752386679" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_index_MCP_joint" type="revolute">
+    <parent link="palm_link" />
+    <child link="right_hand_index_MCP_link" />
+    <origin xyz="0.01359970409663217 0.03156721555707812 0.09170723475338305" rpy="-1.450850993164427 0.4262583385237633 -3.084615774699238" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="0" upper="1.5707963267949" effort="0.00274737826878" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_index_swing_joint" type="revolute">
+    <parent link="right_hand_index_MCP_link" />
+    <child link="right_hand_index_swing_link" />
+    <origin xyz="0.018196447538263 -0.019340354107076 -3.2139486641145e-06" rpy="-1.5707963267949 8.8817841970013e-16 -2.0005586058916" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="-0.3490658503988659" upper="0.3490658503988659" effort="0.01" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_index_PIP_joint" type="revolute">
+    <parent link="right_hand_index_swing_link" />
+    <child link="right_hand_index_PIP_link" />
+    <origin xyz="0.041999999999999 -1.1102230246252e-16 -0.026999999999999" rpy="-1.5707963267949 -1.1967399807955 3.1415926535898" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="0" upper="1.5707963267949" effort="0.00246913168569" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_index_DIP_joint" type="revolute">
+    <parent link="right_hand_index_PIP_link" />
+    <child link="right_hand_index_DIP_link" />
+    <origin xyz="-0.0053114137217825 -0.02584644819459 -1.044303532538e-15" rpy="-0 0 -0.12903783821917" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="0" upper="1.5707963267949" effort="0.00183752386677" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_mid_MCP_joint" type="revolute">
+    <parent link="palm_link" />
+    <child link="right_hand_mid_MCP_link" />
+    <origin xyz="0.01359970409663147 0.005586068686397944 0.09213800698434299" rpy="-1.570796326794885 0.4297622790966797 -3.134449988610637" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="0" upper="1.5707963267949" effort="0.00274737826878" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_mid_swing_joint" type="revolute">
+    <parent link="right_hand_mid_MCP_link" />
+    <child link="right_hand_mid_swing_link" />
+    <origin xyz="0.016651037339347 -0.018632041099237 -3.2139486491181e-06" rpy="-1.5707963267949 2.2204460492503e-15 -2.0005586058916" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="-0.3490658503988659" upper="0.3490658503988659" effort="0.01" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_mid_PIP_joint" type="revolute">
+    <parent link="right_hand_mid_swing_link" />
+    <child link="right_hand_mid_PIP_link" />
+    <origin xyz="0.042 -4.2758223177397e-16 -0.025299999999999" rpy="-1.5707963267949 -1.1967399807956 3.1415926535898" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="0" upper="1.5707963267949" effort="0.00246913168567" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_mid_DIP_joint" type="revolute">
+    <parent link="right_hand_mid_PIP_link" />
+    <child link="right_hand_mid_DIP_link" />
+    <origin xyz="-0.0053114137218684 -0.02584644819458 -1.0822099509936e-15" rpy="7.3552275381417e-16 1.1102230246252e-15 -0.12903783821913" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="0" upper="1.5707963267949" effort="0.00183752386679" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_ring_MCP_joint" type="revolute">
+    <parent link="palm_link" />
+    <child link="right_hand_ring_MCP_link" />
+    <origin xyz="0.01359970409663117 -0.01848844875953193 0.08499350313007609" rpy="-1.666766012560973 0.428640989261067 3.108772647613317" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="0" upper="1.5707963267949" effort="0.00274737826878" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_ring_swing_joint" type="revolute">
+    <parent link="right_hand_ring_MCP_link" />
+    <child link="right_hand_ring_swing_link" />
+    <origin xyz="0.018196447538264 -0.019340354107076 -3.213948663993e-06" rpy="-1.5707963267949 1.1546319456102e-14 -2.0005586058916" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="-0.3490658503988659" upper="0.3490658503988659" effort="0.01" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_ring_PIP_joint" type="revolute">
+    <parent link="right_hand_ring_swing_link" />
+    <child link="right_hand_ring_PIP_link" />
+    <origin xyz="0.041999999999999 1.1449174941447e-16 -0.026999999999999" rpy="-1.5707963267949 -1.1967399807955 3.1415926535898" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="0" upper="1.5707963267949" effort="0.00246913168567" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_ring_DIP_joint" type="revolute">
+    <parent link="right_hand_ring_PIP_link" />
+    <child link="right_hand_ring_DIP_link" />
+    <origin xyz="-0.0053114137218725 -0.02584644819458 -4.8919202022546e-16" rpy="-0 0 -0.12903783821922" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="0" upper="1.5707963267949" effort="0.00183752386681" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_pinky_MCP_joint" type="revolute">
+    <parent link="palm_link" />
+    <child link="right_hand_pinky_MCP_link" />
+    <origin xyz="0.0135997040966305 -0.0404423661926432 0.08032669606405059" rpy="-1.704355943328067 0.4272508287553929 3.093171195658643" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="0" upper="1.5707963267949" effort="0.00274737826878" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_pinky_swing_joint" type="revolute">
+    <parent link="right_hand_pinky_MCP_link" />
+    <child link="right_hand_pinky_swing_link" />
+    <origin xyz="0.01915096560230706 -0.01977784155309375 -3.21394864965287e-06" rpy="-1.5707963267949 -2.8865798640254e-15 -2.0005586058916" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="-0.3490658503988659" upper="0.3490658503988659" effort="0.01" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_pinky_PIP_joint" type="revolute">
+    <parent link="right_hand_pinky_swing_link" />
+    <child link="right_hand_pinky_PIP_link" />
+    <origin xyz="0.041999999999999 2.9205804441546e-14 -0.028049999999999" rpy="-1.5707963267949 -1.3258211702687 3.1415926535898" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="0" upper="1.5707963267949" effort="0.00246913168567" velocity="1.0" />
+  </joint>
+  <joint name="right_hand_pinky_DIP_joint" type="revolute">
+    <parent link="right_hand_pinky_PIP_link" />
+    <child link="right_hand_pinky_DIP_link" />
+    <origin xyz="-0.0019401927236785 -0.026315122120086 0.00020675515823971" rpy="-1.8365029549189e-16 0 0.00012198116398564" />
+    <axis xyz="-0 0 -1" />
+    <limit lower="0" upper="1.5707963267949" effort="0.00183752386679" velocity="1.0" />
+  </joint>
+</robot>

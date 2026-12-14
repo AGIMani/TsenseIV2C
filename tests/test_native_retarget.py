@@ -10,13 +10,11 @@ import sys
 
 import numpy as np
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
 from a32_kinematics import native_retarget
 from a32_kinematics.native_retarget import NativeRetargeter, SDK_ROOT
-from a32_kinematics.retarget_calibration import CalibrationMapping
 from hand_profiles import HandModelSession, load_hand_profile
 
 
@@ -28,19 +26,14 @@ def test_native_joint_angles_match_the_sdk_example(side, pose, pinch, tmp_path):
     profile = replace(profile, retarget_options={**profile.retarget_options, 'pinch_enabled': pinch})
     points_path = SDK_ROOT / 'examples' / f'{side}_{pose}.xyz'
     with closing(NativeRetargeter(profile, side)) as solver:
-        mapping = CalibrationMapping(profile, side, SDK_ROOT / 'models' / f'{side}.urdf')
-        calibration = tmp_path / 'active.yaml'
-        calibration.write_text(yaml.safe_dump(mapping.convert(solver.fk.keypoints)))
+        calibration = profile.path("keypoints", side)
         example = subprocess.run([
-            SDK_ROOT / 'bin' / 'retarget_example', side, calibration, 'wrist', points_path,
+            SDK_ROOT / 'bin' / 'retarget_example', side, profile.path('urdf', side), calibration, 'wrist', points_path,
             'default' if pinch else 'off',
         ], capture_output=True, text=True, check=True)
         rows = list(csv.DictReader(io.StringIO(example.stdout)))
         actual = solver.retarget(np.loadtxt(points_path)).joint_values
-    # The CAD import manifest defines the web/hardware channel names. Read it
-    # independently of the adapter and compare named angles, including signs.
-    aliases = yaml.safe_load((profile.root / 'source_mapping.yaml').read_text())['name_mapping'][side]['joints']
-    expected = {aliases[row['joint_name']]: float(row['angle_rad']) for row in rows}
+    expected = {row['joint_name']: float(row['angle_rad']) for row in rows}
     assert len(expected) == 20
     assert expected.keys() == actual.keys() == profile.joint_limits(side).keys()
     # The C example prints each result to 12 significant digits.
@@ -80,11 +73,10 @@ def test_web_session_reports_a_missing_native_library(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize('side', ['left', 'right'])
-def test_piano_native_reads_active_urdf_and_calibration(side, tmp_path):
+def test_native_reads_active_urdf_and_calibration(side, tmp_path):
     import xml.etree.ElementTree as ET
-    from hand_profiles import PIANO_MODEL_ID
 
-    profile = load_hand_profile(PIANO_MODEL_ID)
+    profile = load_hand_profile()
     with closing(profile.create_retargeter(side)) as installed:
         target = installed.fk.compute({k: lo + .45*(hi-lo) for k, (lo, hi) in profile.joint_limits(side).items()})
         original = installed.retarget(target).joint_values
@@ -99,14 +91,13 @@ def test_piano_native_reads_active_urdf_and_calibration(side, tmp_path):
     sides = deepcopy(profile.sides)
     sides[side]['urdf'] = str(path)
     edited = replace(profile, sides=sides)
-    reference = edited.create_reference_retargeter(side)
     with closing(edited.create_retargeter(side)) as native:
         assert isinstance(native, NativeRetargeter)
-        assert native.config.sdk_version.endswith('-piano')
-        for xyz in (target, native.fk.compute(), target):
-            actual = native.retarget(xyz).joint_values
-            expected = reference.retarget(xyz, include_artifacts=False).joint_values
-            np.testing.assert_allclose([actual[k] for k in expected], list(expected.values()), atol=1e-7, rtol=0)
+        assert native.config.sdk_version == '1.2.0'
+        assert native.config.urdf_path == path
+        cold = native.retarget(target).joint_values
+        native.retarget(native.fk.compute())
         native.reset()
         fresh = native.retarget(target).joint_values
+        assert fresh == pytest.approx(cold, abs=1e-10)
         assert max(abs(fresh[k] - original[k]) for k in fresh) > .001

@@ -15,7 +15,7 @@ const errors = [];
 const page = await browser.newPage({viewport: {width: 1440, height: 1100}});
 page.on('pageerror', error => errors.push(error.message));
 try {
-  for (const model of ['TsenseI_v3_2_withid']) {
+  for (const model of ['A3.2_v1.2']) {
     await page.goto(`${base}/?model=${model}`);
     await page.waitForFunction(() => !document.getElementById('start').disabled);
     assert.equal(await page.locator('#hand-model').inputValue(), model);
@@ -62,7 +62,7 @@ try {
     await page.setViewportSize({width: 1440, height: 1100});
   }
   assert.deepEqual(errors, []);
-  console.log('A32_BROWSER_OK: A3.2 with ID, real meshes, left/right, SDK panel, camera inference/frame/stop, session, missing-hand hold, mobile layout');
+  console.log('A32_BROWSER_OK: A3.2 v1.2, real meshes, left/right, SDK panel, camera inference/frame/stop, session, missing-hand hold, mobile layout');
 } catch (error) {
   console.error({errors, state: await page.locator('#camera-state').textContent(),
     notice: await page.locator('#notice').textContent()});

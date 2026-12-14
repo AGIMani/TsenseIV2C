@@ -1,4 +1,5 @@
 """Contact-local projection: free fingers track, touching chains can articulate."""
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import sys
@@ -12,6 +13,7 @@ mujoco = pytest.importorskip("mujoco")
 pytest.importorskip("mink")
 from hand_profiles import load_hand_profile
 from online_control.online_motion_track.mink_guard import MinkCollisionGuard
+from online_control.online_motion_track.pipeline_v3_2.pipeline import MediaPipeHandPipeline
 
 
 def assert_safe_motion(guard, before, output):
@@ -32,9 +34,38 @@ def converging_pose(profile, side):
     return pose
 
 
+@pytest.mark.parametrize("failed_qp", [False, True])
+def test_wuji_proximal_contact_does_not_freeze_distal_or_other_joints(monkeypatch, failed_qp):
+    # Left-hand frame 5840: a slow thumb/index query used to freeze the
+    # whole hand, leaving the little PIP 33.74 degrees behind its target.
+    case = json.loads((ROOT / "tests/fixtures/wuji_a32_mink_free_joints.json").read_text())
+    anchor, target = case["anchor"], case["target"]
+    # Inject QP failure only in the Python reference. The normal case
+    # exercises the actual native web pipeline.
+    guard = (MinkCollisionGuard(load_hand_profile(), "left", single_step=True)
+             if failed_qp else MediaPipeHandPipeline("left", "mink").mink_guard)
+    assert guard.search_budget_ms is None
+    if failed_qp:
+        monkeypatch.setattr(guard, "solve_qp", lambda *args, **kwargs: None)
+    # Simulate a slow native call deterministically without sleeping.
+    import online_control.online_motion_track.mink_guard as module
+    ticks = iter(range(10000))
+    monkeypatch.setattr(module, "time", SimpleNamespace(perf_counter=lambda: next(ticks) * .03))
+    result = guard.project(target, confirmed_pose=anchor)
+    assert guard.diagnostics["blocking_pairs"] == [
+        ["surface_thumb_distal_phalanx_1", "surface_index_proximal_phalanx_1"]]
+    assert not guard.diagnostics["search_budget_exhausted"]
+    assert guard.diagnostics["iterations"] == 1
+    for name in target:
+        if "_thumb_" not in name and name not in ("left_hand_index_MCP_joint", "left_hand_index_swing_joint"):
+            assert result[name] == target[name]
+    assert result != target
+    assert_safe_motion(guard, guard._vector(anchor), result)
+
+
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_free_fingers_track_while_touching_fingers_bend_together(side):
-    profile = load_hand_profile("TsenseI_v3_2_withid")
+    profile = load_hand_profile("A3.2_v1.2")
     guard = MinkCollisionGuard(profile, side)
     target = converging_pose(profile, side)
     for _ in range(3):
@@ -73,7 +104,7 @@ def test_free_fingers_track_while_touching_fingers_bend_together(side):
 
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_solver_failure_holds_only_blocked_chains(side, monkeypatch):
-    profile = load_hand_profile("TsenseI_v3_2_withid")
+    profile = load_hand_profile("A3.2_v1.2")
     guard = MinkCollisionGuard(profile, side)
     target = converging_pose(profile, side)
     for name in target:
@@ -147,7 +178,7 @@ def test_swept_collision_and_exhausted_budget_leave_free_finger_moving(crossing_
 
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_combined_finger_paths_remain_safe_for_fast_targets(side):
-    profile = load_hand_profile("TsenseI_v3_2_withid")
+    profile = load_hand_profile("A3.2_v1.2")
     guard = MinkCollisionGuard(profile, side)
     rng = np.random.default_rng(9017)
     for _ in range(30):
@@ -187,7 +218,7 @@ def test_expired_short_step_keeps_only_the_last_certified_combination(crossing_p
 
 @pytest.mark.parametrize('side', ['left', 'right'])
 def test_short_step_releases_after_touching(side):
-    profile = load_hand_profile('TsenseI_v3_2_withid')
+    profile = load_hand_profile('A3.2_v1.2')
     guard = MinkCollisionGuard(profile, side, search_budget_ms=1000.)
     target = converging_pose(profile, side)
     initial = profile.init_pose(side)
@@ -200,3 +231,94 @@ def test_short_step_releases_after_touching(side):
     released = guard.project(initial, confirmed_pose=previous)
     assert released == initial
     assert_safe_motion(guard, guard._vector(previous), released)
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_mink_ruckig_samples_keep_clearance_when_pinch_target_changes(side):
+    from a32_driver import A32Device
+    from online_control.online_motion_track.a32.motion import MinkMotion
+    from online_control.online_motion_track.command_compensation import active_gains, compensation_settings
+
+    # The independent finger trajectories produced a 0.076 mm thumb/index
+    # gap just before Wuji frame 177, invalidating its next solver anchor.
+    case = json.loads((ROOT / "tests/fixtures/a32_mink_segment.json").read_text().replace("left_hand_", side + "_hand_"))
+    profile = load_hand_profile()
+    guard = MinkCollisionGuard(profile, side, single_step=True)
+    device = A32Device(side, model_id=profile.model_id)
+    motion = MinkMotion(guard, device)
+    check = MinkCollisionGuard(profile, side, single_step=True)
+    data = mujoco.MjData(check.model)
+    if side == "left":
+        with pytest.raises(ValueError, match="最小间距"):
+            motion.plan(case["unsafe"], case["next_target"], {})
+    start = case["start"]
+    gains = active_gains(compensation_settings(), side)
+    for target, scales in [(case["pose"], {}), (case["next_target"], gains), (profile.init_pose(side), {})]:
+        end, progress = motion.plan(start, target, scales)
+        assert 0 < progress[0] <= progress[-1] == 1.
+        assert np.all(np.diff(progress) >= 0)
+        assert end == device.constrain_pose(end)
+        check._begin_frame()
+        for s in progress:
+            sample = end if s == 1. else {n: q + (end[n] - q) * s for n, q in start.items()}
+            assert min(check.distances(sample)) >= .0005
+            data.qpos[check.qadr] = [sample[n] for n in check.names]
+            mujoco.mj_forward(check.model, data)
+            assert not any(c.dist < -1e-7 for c in data.contact)
+        start = end
+    assert start != case["start"]
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_rolling_splice_checks_actual_curved_samples_and_late_fallback(native):
+    from a32_driver import A32Device
+    from online_control.online_motion_track.a32.motion import MinkMotion, rest_states
+
+    case = json.loads((ROOT / "tests/fixtures/a32_mink_segment.json").read_text())
+    profile = load_hand_profile()
+    guard = MinkCollisionGuard(profile, "left", single_step=True)
+    device = A32Device("left", model_id=profile.model_id)
+    motion = MinkMotion(guard, device)
+    end, fractions = motion.plan(case["start"], case["pose"], {})
+    path = rest_states(guard._vector(case["start"]), guard._vector(end), fractions)
+    q, v, a = [dict(zip(guard.names, row)) for row in path[16]]
+    forecast = dict(parent=176, tick=16, finish=len(fractions), pose=q, velocity=v,
+                    acceleration=a, goal=end, deadline_ns=10**20)
+    if native:
+        from online_control.online_motion_track.a32.native_mink import NativeMinkGuard, NativeMinkMotion
+        guard = NativeMinkGuard(profile, "left")
+        motion = NativeMinkMotion(guard, device)
+    _, planned = motion.replan(forecast, case["next_target"], {})
+    assert planned.tick == 16 and guard.diagnostics["trajectory_mode"] == "rolling"
+    names = device.mapper.joint_names
+    np.testing.assert_array_equal(planned.rows[0], [[r[n] for n in names] for r in (q, v, a)])
+    assert np.max(np.abs(planned.rows[0, 1])) > 0
+    check = MinkCollisionGuard(profile, "left", single_step=True)
+    check._begin_frame()
+    samples = [check._vector(dict(zip(names, row))) for row in planned.rows[:, 0]]
+    assert all(check._distances(row).min() >= .0005 for row in samples)
+    assert all(check._path_feasible(x, y) for x, y in zip(samples, samples[1:]))
+    _, late = motion.replan({**forecast, "deadline_ns": 0}, case["next_target"], {})
+    assert guard.diagnostics["trajectory_mode"] == "fallback_late"
+    assert late.tick == len(fractions)
+    np.testing.assert_array_equal(late.rows[0, 0], [end[n] for n in names])
+    assert not late.rows[0, 1:].any()
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_native_projection_matches_reference_and_rejects_bad_anchor(side):
+    from online_control.online_motion_track.a32.native_mink import NativeMinkGuard
+    profile = load_hand_profile()
+    guard = NativeMinkGuard(profile, side)
+    reference = MinkCollisionGuard(profile, side, single_step=True)
+    assert set(guard.pairs) == set(reference.pairs)
+    case = json.loads((ROOT / "tests/fixtures/wuji_a32_mink_free_joints.json").read_text()
+                      .replace("left_hand_", side + "_hand_"))
+    expected = reference.project(case["target"], confirmed_pose=case["anchor"])
+    actual = guard.project(case["target"], confirmed_pose=case["anchor"])
+    np.testing.assert_allclose([actual[n] for n in guard.names],
+                               [expected[n] for n in guard.names], atol=1e-9, rtol=0)
+    assert guard.diagnostics["backend"] == "cpp"
+    with pytest.raises(ValueError, match="最小间距"):
+        guard.project(case["anchor"], confirmed_pose=case["target"])
+    np.testing.assert_array_equal(guard.q, [actual[n] for n in guard.names])

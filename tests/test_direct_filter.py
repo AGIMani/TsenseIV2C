@@ -40,31 +40,3 @@ def test_invalid_values_and_joint_change_rejected():
     f=DirectJointFilter();f.reset({"q":0.})
     for target in ({"q":math.nan},{"q":math.inf},{"wrong_joint":1.}):
         with pytest.raises(ValueError):f.sample(target,.002)
-
-
-def test_v2_direct_filter_runs_before_collision_and_rebases():
-    from types import SimpleNamespace
-    from hand_profiles import load_hand_profile
-    from online_control.online_motion_track.pipeline_v2.control_pipeline import LightControlPipeline
-    c = LightControlPipeline(hand_side="left", ruckig_enabled=False, allow_direct_downlink=True)
-    initial = load_hand_profile("TsenseI_v2").init_pose("left")
-    c.rebase_browser_preview(initial)
-    c._tracking_transition = SimpleNamespace(phase="tracking",tick=lambda **_:None,
-                                            snapshot=lambda:{"phase":"tracking"})
-    n = "left_hand_mid_PIP_joint"
-    target = {**initial,n:.7}
-    observed=[]
-    def project(pose):
-        observed.append(pose[n]);return {**pose,n:min(.1,pose[n])}, {"limited":pose[n]>.1}
-    c._sample_collision_guard=SimpleNamespace(project=project)
-    assert c.push_target(target,frame_id=1)
-    c._control_tick(now=1.)
-    assert .1 < observed[-1] < .7
-    status=c.snapshot()
-    assert status['ruckig_joint_angles_rad'][n] == .1
-    assert status['direct_filter']['input_joint_angles_rad'][n] == .7
-    assert status['direct_filter']['filtered_joint_angles_rad'][n] == observed[-1]
-    assert c._direct_filter.pose[n] == .1
-    c.push_target({**initial,n:.1},frame_id=2)
-    c._control_tick(now=1.002)
-    assert c.current_ui_pose()[n] == .1

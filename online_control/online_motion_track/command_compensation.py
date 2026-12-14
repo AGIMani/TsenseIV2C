@@ -1,35 +1,44 @@
-"""当前项目专用的下发角度补偿，在碰撞检查和轨迹规划前应用一次。
+"""网页手势的 SDK 槽位倍率。实物跟踪启用 Mink 时，先将补偿后的槽位换算回关节角再规划。"""
 
-本文件的关节倍率仅适用于当前项目的网页手势控制，不属于 SDK 的通用行为。
-其他项目引用、集成或复用 SDK 时，应移除本补偿模块及其调用，使用未乘倍率的
-关节目标角；不要将这些倍率迁入 SDK 驱动、角度/行程转换或公共下发接口。
-移除补偿时仍须保留关节限位、碰撞检查及轨迹规划等原有处理。
-"""
-import math
+FINGERS = ("thumb", "index", "mid", "ring", "pinky")
+MAX_GAIN = 2.0
+DEFAULT_GAINS = {
+    "thumb_rota_block_joint": 1., "thumb_rotaback_joint2": 1.,
+    "thumb_MCP_joint": 1.1, "thumb_PIP_joint": 1.,
+}
+for finger in FINGERS[1:]:
+    DEFAULT_GAINS.update({
+        f"{finger}_MCP_joint": 1.2 if finger == "index" else 1.1,
+        f"{finger}_swing_joint": 1.,
+        f"{finger}_PIP_joint": 1.1 if finger == "index" else 1.,
+        f"{finger}_DIP_joint": {"index": 1.2, "pinky": .8}.get(finger, 1.),
+    })
 
-INDEX_PIP_GAIN = 1.1
-MCP_GAIN = 1.1
-INDEX_MCP_GAIN = 1.2
-INDEX_DIP_GAIN = 1.2
-PINKY_DIP_GAIN = 0.8
+
+def compensation_settings(options=None, *, current=None):
+    """Validate overrides against the current session or project defaults."""
+    if options is None:
+        options = {}
+    if not isinstance(options, dict) or options.keys() - {"enabled", "fingers", "gains"}:
+        raise ValueError("下发补偿参数无效")
+    enabled = options.get("enabled", current["enabled"] if current else True)
+    fingers = options.get("fingers", {})
+    gains = options.get("gains", {})
+    if (not isinstance(enabled, bool) or not isinstance(fingers, dict)
+            or fingers.keys() - set(FINGERS) or not all(isinstance(v, bool) for v in fingers.values())):
+        raise ValueError("下发补偿开关必须为布尔值，手指名称须有效")
+    if not isinstance(gains, dict) or gains.keys() - DEFAULT_GAINS.keys():
+        raise ValueError("下发补偿关节无效")
+    for name, value in gains.items():
+        if type(value) not in (int, float) or not 0 <= value <= MAX_GAIN:
+            raise ValueError(f"{name} 倍率须在 0 到 {MAX_GAIN:g} 之间")
+    base_fingers = current["fingers"] if current else dict.fromkeys(FINGERS, True)
+    base_gains = current["gains"] if current else DEFAULT_GAINS
+    return {"enabled": enabled, "fingers": {**base_fingers, **fingers}, "gains": {**base_gains, **gains}}
 
 
-def compensate_command_pose(pose, limits):
-    """Apply per-joint command gains once in joint space, retaining model limits."""
-    target = dict(pose)
-    for side in ("left", "right"):
-        gains = {f"{side}_hand_{finger}_MCP_joint": MCP_GAIN
-                 for finger in ("thumb", "index", "mid", "ring", "pinky")}
-        gains[f"{side}_hand_index_PIP_joint"] = INDEX_PIP_GAIN
-        gains[f"{side}_hand_index_MCP_joint"] = INDEX_MCP_GAIN
-        gains[f"{side}_hand_index_DIP_joint"] = INDEX_DIP_GAIN
-        gains[f"{side}_hand_pinky_DIP_joint"] = PINKY_DIP_GAIN
-        for name, gain in gains.items():
-            if name not in target:
-                continue
-            angle = float(target[name])
-            if not math.isfinite(angle):
-                raise ValueError(f"Non-finite command angle: {name}")
-            lo, hi = limits[name]
-            target[name] = min(hi, max(lo, angle * gain))
-    return target
+def active_gains(settings, side):
+    if not settings["enabled"]:
+        return {}
+    return {f"{side}_hand_{name}": gain for name, gain in settings["gains"].items()
+            if gain != 1. and settings["fingers"][name.split("_", 1)[0]]}

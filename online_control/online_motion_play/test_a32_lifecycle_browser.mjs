@@ -17,7 +17,7 @@ const snapshot = async () => {
 try {
   await page.goto(base);
   await page.waitForFunction(() => document.getElementById('control').textContent === '释放控制');
-  await page.locator('#modelSelect').selectOption('TsenseI_v3_2_withid');
+  await page.locator('#modelSelect').selectOption('A3.2_v1.2');
   await page.waitForFunction(() => !document.getElementById('a32Connection').hidden);
   await page.locator('#connect').click();
   await page.waitForFunction(() => document.getElementById('connection').textContent.includes('SDK 已连接'));

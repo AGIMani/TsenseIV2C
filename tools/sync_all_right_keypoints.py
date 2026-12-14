@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 from datetime import datetime
 import math
 from pathlib import Path
@@ -65,6 +66,7 @@ def prepare(profile_path):
     if 'base_link' in result:
         result['base_link'] = right_name(result['base_link'])
     result.update(hand_side='right', urdf_path=right['urdf'],
+                  urdf_sha256=hashlib.sha256((root / right['urdf']).read_bytes()).hexdigest(),
                   mirrored_from=left['keypoints'], mirror_plane={'x': 'YZ', 'y': 'XZ', 'z': 'XY'}[axis])
     return model, target, result
 

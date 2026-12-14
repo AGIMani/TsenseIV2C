@@ -30,7 +30,7 @@ class A32Device:
     motor-disable commands; an already accepted motion or home may continue.
     """
 
-    def __init__(self, hand_side="left", model_id="TsenseI_v3_2", *, backend=None,
+    def __init__(self, hand_side="left", model_id="A3.2_v1.2", *, backend=None,
                  hardware_config=None, telemetry_timeout_ms=500, home_timeout_s=30.):
         self.hand_side, self.model_id = hand_side, model_id
         self.mapper = A32StrokeMapper(hand_side, model_id=model_id)
@@ -434,7 +434,7 @@ class A32Device:
             # Only a new SDK telemetry frame can confirm the resulting state.
             return self.get_state()
 
-    def prepare_targets(self, pose, *, clamp=True, motor_scales=None):
+    def prepare_targets(self, pose, *, clamp=True, motor_scales=None, control=False):
         """Pure conversion useful for previews/tests; never loads or calls a DLL."""
         constrained = self.constrain_pose(pose)
         changed = {name: value for name, value in constrained.items() if abs(value - pose[name]) > 1e-9}
@@ -444,7 +444,11 @@ class A32Device:
         if set(scales) - set(self._by_joint):
             raise A32DriverError("Unknown A3.2 motor scale joint")
         for scale in scales.values():
-            if isinstance(scale, bool) or not isinstance(scale, Real) or not math.isfinite(scale) or scale <= 0:
+            if isinstance(scale, bool) or not isinstance(scale, Real) or not math.isfinite(scale):
+                raise A32DriverError("A3.2 motor scales must be finite numbers")
+            if control and not 0 <= scale <= 2:
+                raise A32DriverError("A3.2 tracking slot gains must be in [0, 2]")
+            if not control and scale <= 0:
                 raise A32DriverError("A3.2 motor scales must be finite and positive")
         converted = self.mapper.convert(constrained)
         scaled_clamps = {}
@@ -458,7 +462,7 @@ class A32Device:
             value *= scales.get(c["joint"], 1.0)
             bounded = min(hi, max(lo, value))
             if abs(bounded - value) > 2e-6:
-                if not clamp:
+                if not clamp and not control:
                     raise A32DriverError(f"A3.2 scaled target exceeds physical limits: {c['joint']}")
                 scaled_clamps[c["joint"]] = bounded
             (own if c["channel"] == "self" else mit)[c["index"]] = bounded
@@ -476,7 +480,7 @@ class A32Device:
                 raise A32DriverError("A3.2 is not enabled; enable before sending")
             if state["homing"]:
                 raise A32DriverError("Wait for A3.2 homing to complete before sending")
-            targets = self.prepare_targets(pose, clamp=clamp, motor_scales=motor_scales)
+            targets = self.prepare_targets(pose, clamp=clamp, motor_scales=motor_scales, control=control)
             try:
                 backend = self._transport()
                 if control and hasattr(backend, 'send_targets'):
@@ -493,8 +497,8 @@ class A32Device:
             self._last_targets = targets
             return targets
 
-    def send_control_targets(self, pose, *, clamp=False):
-        return self.send_joint_targets(pose, clamp=clamp, control=True)
+    def send_control_targets(self, pose, *, clamp=False, motor_scales=None):
+        return self.send_joint_targets(pose, clamp=clamp, control=True, motor_scales=motor_scales)
 
     send_pose = send_joint_targets
 

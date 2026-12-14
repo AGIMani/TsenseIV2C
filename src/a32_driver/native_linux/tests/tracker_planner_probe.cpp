@@ -1,5 +1,6 @@
 #include "tracker_planner.hpp"
-#include <algorithm>
+#include <vector>
+#include <utility>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
@@ -15,34 +16,40 @@ tracker::Pose pose() {
 }
 }  // namespace
 
-int main(int argc, char** argv) {
+int main() {
     try {
-        if (argc != 2) throw std::runtime_error("expected MJCF path");
         std::array<tracker::JointConfig,20> config{};
         for (auto& c : config) {
             read(c.name); read(c.lower); read(c.upper); read(c.direction);
             read(c.offset); read(c.motor_lower); read(c.motor_upper); read(c.slot);
         }
-        tracker::Planner planner(config, argv[1]);
+        tracker::Planner planner(config);
         std::cout << std::setprecision(17);
         std::string command;
         while (std::cin >> command) {
             if (command == "seed") {
-                planner.seed(pose(), true);
+                planner.seed(pose());
             } else if (command == "target") {
                 planner.target(pose());
-            } else if (command == "sample" || command == "unguarded") {
-                bool guard = command == "sample";
+            } else if (command == "splice") {
+                int count;
+                read(count);
+                if (count<1 || count>256) throw std::runtime_error("invalid trajectory length");
+                tracker::Motion start{pose(),pose(),pose()};
+                std::vector<tracker::Motion> path(count);
+                for (auto& state : path) state={pose(),pose(),pose()};
+                planner.splice(start,std::move(path));
+            } else if (command == "sample") {
                 double dt;
                 read(dt);
-                auto next = planner.step(dt, false, guard);
+                auto next = planner.step(dt, false);
                 // A transport failure must never advance the committed pose:
                 // generating the same tick twice before commit is idempotent.
-                if (planner.step(dt, false, guard) != next)
+                if (planner.step(dt, false) != next)
                     throw std::runtime_error("uncommitted step advanced the planner");
                 planner.commit();
-                std::cout << planner.held_mask();
-                for (const auto q : next) std::cout << ' ' << q;
+                for (size_t j = 0; j < next.size(); ++j)
+                    std::cout << (j ? " " : "") << next[j];
                 std::cout << '\n';
             } else if (command == "encode") {
                 std::array<float,18> self;

@@ -109,7 +109,7 @@ def test_sdk_cpp_and_python_reject_invalid_rotary_or_nonfinite_angles(native_con
             sdk_stroke.angles_deg_to_actuators(pose)
 
 
-@pytest.mark.parametrize("model_id", ["TsenseI_v3_2", "TsenseI_v3_2_withid"])
+@pytest.mark.parametrize("model_id", ["TsenseI_v3_2", "A3.2_v1.2"])
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_sdk_forward_inverse_roundtrip_all_application_channels(model_id, side):
     mapper = A32StrokeMapper(side, model_id=model_id)
@@ -202,9 +202,12 @@ def test_motor_size_curves_and_all_hardware_destinations(sdk_cpp):
 def test_customer_cad_endpoint_angles_match_cpp_and_python(sdk_cpp):
     from hand_profiles import load_hand_profile
 
-    mapper = A32StrokeMapper(model_id="TsenseI_v3_2_withid")
-    limits = load_hand_profile(mapper.model_id).joint_limits()
-    assert dict(zip(mapper.joint_names, mapper._limits)) == limits
+    mapper = A32StrokeMapper(model_id="A3.2_v1.2")
+    model = load_hand_profile(mapper.model_id).joint_limits()
+    limits = dict(zip(mapper.joint_names, mapper._limits))
+    for name, (lo, hi) in model.items():
+        cap = hi if "_thumb_" in name or "_swing_" in name else min(1.57, hi)
+        assert limits[name] == pytest.approx((lo, cap), abs=1e-12)
     array20 = ctypes.c_float * 20
     for endpoint in (0, 1):
         angles = array20(*(math.degrees(limits[name][endpoint]) for name in mapper.joint_names))

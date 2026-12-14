@@ -12,7 +12,6 @@ sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 from online_control.online_motion_track.pipeline_v3_2.skeleton_angles import skeleton_joint_angles, ANGLE_KEYS
 from online_control.online_motion_track.pipeline_v3_2.pipeline import MediaPipeHandPipeline
 from online_control.online_motion_track.pipeline_v3_2.recording import SessionRecorder
-from online_control.online_motion_track.command_compensation import compensate_command_pose
 
 
 def radial_hand():
@@ -75,7 +74,7 @@ def test_log_distinguishes_retarget_collision_output_and_held_frames(tmp_path, m
     result = pipeline.process(obs)
     assert result.tracking
     assert result.retarget_pose == raw
-    assert result.pose == {n: v / 2 for n, v in compensate_command_pose(raw, pipeline.session.limits).items()}
+    assert result.pose == {n: v / 2 for n, v in raw.items()}
     recorder = SessionRecorder(tmp_path, pipeline, camera_source=0, smoothing=True)
     recorder.record_frame(0, obs, result, capture_timestamp_ns=123, camera_size=[640, 480])
     held = pipeline.process(None)

@@ -3,7 +3,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
 source "$SCRIPT_DIR/common.sh"
 hand_require_venv track
-if [[ ! -e "$HAND_PROJECT_ROOT/vendor/tsensei-retarget/lib/libtsensei_retarget.so" ]]; then
+if [[ ! -e "$HAND_PROJECT_ROOT/vendor/tsensei-retarget/lib/libtsensei_retarget.so.1.2.0" ]]; then
   case " $* " in
     *" --help "*|*" -h "*) ;;
     *" --check "*) echo 'Missing TsenseIRetarget SDK. Run bash migration/ubuntu/install-retarget-sdk.sh' >&2; exit 1 ;;

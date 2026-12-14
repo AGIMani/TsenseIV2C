@@ -29,7 +29,7 @@ class CalibrationSession:
     """No control adapter or hardware target; all edits remain in this draft."""
     file_lock = threading.Lock()
 
-    def __init__(self, side='left', *, model_id='TsenseI_v3_2_withid', input_source='mediapipe'):
+    def __init__(self, side='left', *, model_id='A3.2_v1.2', input_source='mediapipe'):
         if model_id not in A32_MODEL_IDS or side not in ('left', 'right'):
             raise ValueError('动态标定手型或手别无效')
         self.model_id, self.side = model_id, side

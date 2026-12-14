@@ -83,14 +83,14 @@ const state=async()=>{
 };
 const stop=async()=>{await page.locator('#start').click();await page.waitForFunction(()=>!document.querySelector('#input-source').disabled);};
 try {
-  await page.goto(url+'/?source=realsense_rgbd&model=TsenseI_v3_2_withid');
+  await page.goto(url+'/?source=realsense_rgbd&model=A3.2_v1.2');
   await page.addStyleTag({content:'#model-stage,#feedback-stage,#skeleton-stage{height:200px!important;min-height:200px!important;}'});await ready();
   console.log('RGBD_UI page ready');
   for(const source of ['mediapipe','realsense_rgbd','leapmotion_camera','leapmotion','webxr','wuji_glove'])
     assert.equal(await page.locator(`#input-source option[value="${source}"]`).count(),1);
   assert.equal(await page.locator('#input-source').inputValue(),'realsense_rgbd');
   assert(await page.locator('#realsense-camera-panel').isVisible());
-  assert(!(await page.locator('#camera-control').isVisible()));
+  assert(!(await page.locator('#native-camera-control').isVisible()));
   if(await page.locator('#recording').isChecked())await page.locator('label').filter({has:page.locator('#recording')}).click();
   await page.locator('#start').click();console.log('RGBD_UI started');await live();
   await page.waitForFunction(()=>document.querySelector('#realsense-camera-state').textContent.includes('识别'));
@@ -109,8 +109,8 @@ try {
   assert.match(await page.locator('#realsense-camera-state').textContent(),/已停止/);
   console.log('RGBD_UI synthetic paired depth tracking / unavailable hold / resume / stop passed');
 
-  await page.locator('#input-source').selectOption('mediapipe');
-  assert(await page.locator('#camera-control').isVisible());assert(!(await page.locator('#realsense-camera-panel').isVisible()));
+  await page.locator('#input-source').selectOption('native_mediapipe');
+  assert(await page.locator('#native-camera-control').isVisible());assert(!(await page.locator('#realsense-camera-panel').isVisible()));
   await page.locator('#start').click();await live();
   assert.equal(await page.evaluate(()=>window.cameraRequests),1);
   assert.equal((await state()).sessions,0,'ordinary webcam must not lease depth capture');
@@ -123,7 +123,7 @@ try {
   await page.goto(url+'/calibration?source=realsense_rgbd');
   await page.addStyleTag({content:'.cal-stage{height:200px!important;min-height:200px!important;}'});await ready();
   assert.equal(await page.locator('#input-source').inputValue(),'realsense_rgbd');
-  assert(!(await page.locator('#camera-control').isVisible()));
+  assert(!(await page.locator('#native-camera-control').isVisible()));
   await page.locator('#start').click();
   await page.waitForFunction(()=>document.querySelector('#input-status').textContent.includes('21 点有效深度'));
   assert.equal(await page.evaluate(()=>window.cameraRequests),0);

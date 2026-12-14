@@ -241,6 +241,8 @@ class OfflineDriverTest(unittest.TestCase):
         self.assertEqual(packet[87:106], bytes(19))
         second = self.hand.send_targets(positions, [1, -2])
         self.assertEqual(peer.next()[6], 1)
+        self.assertEqual(second["sequence"], first["sequence"] + 1)
+        self.assertAlmostEqual(second["interval_ms"], (second["started_ns"] - first["started_ns"]) / 1e6)
         self.assertGreaterEqual(second["started_ns"] - first["started_ns"], 1_000_000)
         self.assertGreaterEqual(second["finished_ns"], second["started_ns"])
         cached = self.hand.get_state()["targets"]

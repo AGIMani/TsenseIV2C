@@ -39,7 +39,7 @@ def test_named_outputs_match_reference_and_units(side, method, tolerance_mm):
     assert pose == before
     assert len(result.linear_strokes_mm) == 14 and len(result.rotary_positions_deg) == 6
     assert result.clamped_joints_rad == {}
-    assert set(pose) == set(load_hand_profile("TsenseI_v3_2_withid").joint_limits(side))
+    assert set(pose) == set(load_hand_profile("A3.2_v1.2").joint_limits(side))
     for channel, value in zip(mapper.description()["channels"], expected):
         name = channel["joint"]
         if channel["type"] == "linear":
@@ -54,7 +54,7 @@ def test_named_outputs_match_reference_and_units(side, method, tolerance_mm):
 @pytest.mark.parametrize("method", ["exact", "lut"])
 def test_pinky_flexion_and_signed_swing_remain_independent(side, method):
     mapper = A32StrokeMapper(side, method=method)
-    pose = load_hand_profile("TsenseI_v3_2_withid").init_pose(side)
+    pose = load_hand_profile("A3.2_v1.2").init_pose(side)
     mcp, swing = (f"{side}_hand_pinky_{part}_joint" for part in ("MCP", "swing"))
     pose[mcp] = 1.0  # Legal flexion must not be clamped to swing's 0.35 rad.
     expected = sdk_stroke.joint_angle_deg_to_actuator(16, math.degrees(pose[mcp]))
@@ -72,16 +72,20 @@ def test_pinky_flexion_and_signed_swing_remain_independent(side, method):
 
 
 def test_current_shell_uses_stable_sdk_channels_with_exact_model_ranges():
-    profile = load_hand_profile("TsenseI_v3_2_withid")
+    profile = load_hand_profile("A3.2_v1.2")
     for side in ("left", "right"):
         mapper = A32StrokeMapper(side, model_id=profile.model_id)
-        assert dict(zip(mapper.joint_names, mapper._limits)) == profile.joint_limits(side)
+        for name, bounds in zip(mapper.joint_names, mapper._limits):
+            lo, hi = profile.joint_limits(side)[name]
+            if "_thumb_" not in name and "_swing_" not in name:
+                hi = min(hi, 1.57)
+            assert bounds == pytest.approx((lo, hi), abs=1e-12)
         assert all(c["source_sign"] == 1 for c in mapper.description()["channels"])
 
 
 def test_strict_limits_and_explicit_preview_clamp():
     mapper = A32StrokeMapper()
-    pose = load_hand_profile("TsenseI_v3_2_withid").init_pose()
+    pose = load_hand_profile("A3.2_v1.2").init_pose()
     pose["left_hand_index_MCP_joint"] = 1.58
     with pytest.raises(A32Error, match="AngleLimit"):
         mapper.convert(pose)
@@ -104,7 +108,7 @@ def test_extended_mcp_range_uses_sdk_full_linear_domain(model_id, side, method):
         name = channel["joint"]
         if not name.endswith("_MCP_joint"):
             continue
-        upper = math.pi / 2 if model_id.endswith("withid") and "_thumb_" in name else 1.57
+        upper = math.pi / 2 if "_thumb_" in name else 1.57
         assert channel["limits_rad"] == [0., upper]
         for angle in (0., upper):
             pose[name] = angle
@@ -121,7 +125,7 @@ def test_v2_and_wrong_side_poses_are_rejected():
     with pytest.raises(ValueError, match="own complete 20-joint"):
         mapper.convert({"retired_v2_joint": 0.})
     with pytest.raises(ValueError, match="own complete 20-joint"):
-        mapper.convert(load_hand_profile("TsenseI_v3_2_withid").init_pose("right"))
+        mapper.convert(load_hand_profile("A3.2_v1.2").init_pose("right"))
     with pytest.raises(ValueError, match="own complete 20-joint"):
         mapper.convert({})
 
@@ -154,13 +158,13 @@ assert len(r.linear_strokes_mm) == 14
 assert len(r.rotary_positions_deg) == 6
 from a32_driver.recording import A32SessionRecorder
 import json
-recorder = A32SessionRecorder('logs', model_id='TsenseI_v3_2_withid')
+recorder = A32SessionRecorder('logs', model_id='A3.2_v1.2')
 path = recorder.start()
 recorder.record_state({'connected':False, 'telemetry_age_ms':-1})
 recorder.stop()
 rows = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
 assert [row['type'] for row in rows] == ['session', 'sdk_status', 'session_end']
-assert rows[0]['metadata']['model_id'] == 'TsenseI_v3_2_withid'
+assert rows[0]['metadata']['model_id'] == 'A3.2_v1.2'
 assert all('wall_time' in row and 'wall_time_unix_ms' in row for row in rows)
 assert not any(n.startswith(('kinematics', 'usb', 'protocol')) for n in sys.modules)
 """

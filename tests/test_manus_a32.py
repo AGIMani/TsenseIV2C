@@ -34,7 +34,7 @@ def app(device, tmp_path, monkeypatch):
     value.close()
 
 
-def start(app, glove, *, side='left', model='TsenseI_v3_2_withid'):
+def start(app, glove, *, side='left', model='A3.2_v1.2'):
     token = app.create(dict(side=side, model_id=model, input_source='manus_glove', recording=False))['session']
     session = app.get(token)
     assert isinstance(session, session_module.A32WebSession)
@@ -54,7 +54,7 @@ def solved(app, token):
 
 
 @pytest.mark.parametrize('side', ['left', 'right'])
-@pytest.mark.parametrize('model', ['TsenseI_v3_2_withid'])
+@pytest.mark.parametrize('model', ['A3.2_v1.2'])
 def test_manus_updates_target_then_manual_arm_sends_and_expiry_holds(app, side, model):
     application, clock, glove, backends = app
     token, session = start(application, glove, side=side, model=model)

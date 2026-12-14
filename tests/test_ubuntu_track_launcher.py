@@ -16,7 +16,7 @@ def launcher(tmp_path):
     root = tmp_path / 'project with spaces'
     sdk_lib = root / 'vendor/tsensei-retarget/lib'
     sdk_lib.mkdir(parents=True)
-    (sdk_lib / 'libtsensei_retarget.so').touch()
+    (sdk_lib / 'libtsensei_retarget.so.1.2.0').touch()
     scripts = root / 'migration/ubuntu'
     scripts.mkdir(parents=True)
     for name in ('common.sh', 'start-track.sh', 'start-quest.sh', 'start-wuji.sh'):

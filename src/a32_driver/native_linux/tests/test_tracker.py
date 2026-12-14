@@ -30,9 +30,9 @@ def wait_for(condition):
 
 class TrackerTest(unittest.TestCase):
     def exercise(self, side, direct):
-        profile = load_hand_profile("TsenseI_v3_2_withid")
+        profile = load_hand_profile("A3.2_v1.2")
         device = A32Device(side, model_id=profile.model_id)
-        client = TrackerClient(device, profile)
+        client = TrackerClient(device)
         peer = Device("tcp", reply=False)
         self.addCleanup(peer.close)
         self.addCleanup(client.close)
@@ -40,23 +40,17 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(peer.next(), HOST_QUERY)
         # A second service cannot open a competing connection or emit a
         # handshake to the same physical endpoint.
-        other = TrackerClient(device, profile)
+        other = TrackerClient(device)
         try:
             with self.assertRaisesRegex(A32DriverError, "already owned"):
                 other.connect_eth("127.0.0.1", peer.port)
         finally:
             other.close()
         seed = profile.init_pose(side)
-        with self.assertRaises(A32DriverError):
-            client.arm(seed, direct, not direct, client.epoch)
-        # Valid telemetry header, all slots offline, no homing/fault. Legacy
-        # mixed-feedback operation is allowed once the first packet arrives.
-        telemetry = bytearray(484)
-        struct.pack_into("<HBBII", telemetry, 0, 0x1234, 3, 0, 12, 0)
-        peer.send(frame(1, peer.firmware) + frame(2, telemetry))
-        wait_for(lambda: client.get_state()["telemetry_age_ms"] >= 0)
+        # The loopback peer withholds all telemetry throughout arming and streaming.
+        self.assertLess(client.get_state()["telemetry_age_ms"], 0)
         epoch_before_arm = client.epoch
-        client.arm(seed, direct, not direct, epoch_before_arm)
+        client.arm(seed, direct, epoch_before_arm)
         physical = device.prepare_targets(seed, clamp=False)
         sample = client.samples(0)["samples"][0]
         for name in ("self", "mit_pos"):
@@ -105,14 +99,14 @@ class TrackerTest(unittest.TestCase):
         time.sleep(.025)
         self.assertEqual(client.status()["tick"], stopped["tick"])
         with self.assertRaises(A32DriverError):
-            client.arm(seed, direct, not direct, epoch_before_arm)
+            client.arm(seed, direct, epoch_before_arm)
         # A late answer from the old solver generation must not restart motion.
         client._offer("TARGET " + " ".join(map(str, [stopped["epoch"]-1, 8, time.monotonic_ns(),
                                                     *(seed[n] for n in client.names)])))
         time.sleep(.012)
         self.assertEqual(client.status()["tick"], stopped["tick"])
         self.assertTrue(client.get_state()["connected"])
-        client.arm(seed, direct, not direct, client.epoch)
+        client.arm(seed, direct, client.epoch)
         if direct:
             # A live peer and status queries do not renew the explicit UI lease.
             time.sleep(2.05)
@@ -125,8 +119,8 @@ class TrackerTest(unittest.TestCase):
             self.assertTrue(client.status()["error"])
 
     def test_stop_cancels_remaining_homing_slot_requests(self):
-        profile = load_hand_profile("TsenseI_v3_2_withid")
-        client = TrackerClient(A32Device("left", model_id=profile.model_id), profile)
+        profile = load_hand_profile("A3.2_v1.2")
+        client = TrackerClient(A32Device("left", model_id=profile.model_id))
         peer = Device("tcp", reply=False)
         self.addCleanup(peer.close)
         self.addCleanup(client.close)
@@ -144,10 +138,80 @@ class TrackerTest(unittest.TestCase):
             with self.assertRaises(queue.Empty):
                 peer.frames.get(timeout=.03)
 
+    def test_slot_gains_follow_accepted_frames_only(self):
+        profile = load_hand_profile("A3.2_v1.2")
+        for side, direct in (("left", False), ("right", True)):
+            with self.subTest(side=side, direct=direct):
+                device = A32Device(side, model_id=profile.model_id)
+                client = TrackerClient(device)
+                peer = Device("tcp", reply=False)
+                self.addCleanup(peer.close)
+                self.addCleanup(client.close)
+                client.connect_eth("127.0.0.1", peer.port)
+                self.assertEqual(peer.next(), HOST_QUERY)
+                peer.send(frame(1, bytes((1, 0, 1, 0, 0, 0, 2, 1))))
+                wait_for(lambda: client.get_state()["firmware"].get("rot_abs"))
+                q = {n: (-.22 if "swing" in n else .95) for n in client.names}
+                gains = {n: (i % 5) * .5 for i, n in enumerate(client.names)}
+                client.arm(q, direct, client.epoch)
+                for frame_id, scales in ((-1, {}), (1, gains), (2, {})):
+                    cursor = 0 if frame_id < 0 else client.status()["tick"]
+                    if frame_id >= 0:
+                        self.assertTrue(client.publish(q, frame_id, time.monotonic_ns(), motor_scales=scales))
+                        wait_for(lambda: client.status()["frame_id"] == frame_id)
+                        if frame_id == 1:
+                            # A late packet with different gains cannot rescale a held target.
+                            self.assertTrue(client.publish(q, 0, time.monotonic_ns()))
+                            wait_for(lambda: client.status()["rejected_targets"] > 0)
+                        tick = client.status()["tick"]
+                        wait_for(lambda: client.status()["tick"] > tick)
+                    expected = device.prepare_targets(q, clamp=False, control=True, motor_scales=scales)
+                    samples = [row for row in client.samples(cursor)["samples"] if row["frame_id"] == frame_id]
+                    self.assertGreaterEqual(len(samples), 1 if frame_id < 0 else 2)
+                    for row in samples:
+                        for actual, nominal in zip(row["pose"], q.values(), strict=True):
+                            self.assertAlmostEqual(actual, nominal, places=6)
+                        for slot in ("self", "mit_pos"):
+                            for actual, value in zip(row[slot], expected[slot], strict=True):
+                                self.assertAlmostEqual(actual, value, places=4)
+                client.stop()
+
+    def test_native_pinch_keeps_nominal_pose_and_maps_slot_gains(self):
+        profile = load_hand_profile("A3.2_v1.2")
+        device = A32Device("left", model_id=profile.model_id)
+        client = TrackerClient(device)
+        peer = Device("tcp", reply=False)
+        self.addCleanup(peer.close)
+        self.addCleanup(client.close)
+        client.connect_eth("127.0.0.1", peer.port)
+        self.assertEqual(peer.next(), HOST_QUERY)
+        peer.send(frame(1, bytes((1, 0, 1, 0, 0, 0, 2, 1))))
+        wait_for(lambda: client.get_state()["firmware"].get("rot_abs"))
+        # Pinch with a small gap between the thumb and index pads.
+        q = dict(zip(profile.init_pose("left"), [
+            1.38944, .81622, .39213, .18306, .59121, -.23249, .91488, .71452,
+            0., -.08186, .43866, 0., 0., .08995, .27557, .23930, 0., .34906, .52896, .41477,
+        ], strict=True))
+        client.arm(q, False, client.epoch)
+        self.assertTrue(client.publish(q, 1, time.monotonic_ns(), motor_scales={"left_hand_pinky_DIP_joint": .8}))
+        wait_for(lambda: client.status()["frame_id"] == 1)
+        gains = {"left_hand_thumb_MCP_joint": 1.1, "left_hand_index_MCP_joint": 1.2,
+                 "left_hand_index_PIP_joint": 1.1, "left_hand_index_DIP_joint": 1.2}
+        self.assertTrue(client.publish(q, 2, time.monotonic_ns(), motor_scales=gains))
+        wait_for(lambda: client.status()["frame_id"] == 2)
+        self.assertTrue(client.status()["armed"])
+        expected = device.prepare_targets(q, clamp=False, control=True, motor_scales=gains)
+        sample = next(row for row in client.samples(0)["samples"] if row["frame_id"] == 2)
+        for slot in ("self", "mit_pos"):
+            for actual, value in zip(sample[slot], expected[slot], strict=True):
+                self.assertAlmostEqual(actual, value, places=4)
+        self.assertEqual(sample["pose"], [q[name] for name in client.names])
+        client.stop()
+
     def test_right_direct(self):
         self.exercise("right", True)
 
-    def test_left_guarded(self):
+    def test_left_ruckig(self):
         self.exercise("left", False)
 
 

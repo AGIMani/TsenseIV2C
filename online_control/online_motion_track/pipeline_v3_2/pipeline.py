@@ -9,10 +9,10 @@ import numpy as np
 from hand_profiles import A32_MODEL_IDS, HandModelSession
 from a32_kinematics import A32StrokeMapper
 from utils.mediapipe_frame import apply_mediapipe_transformations
-from online_control.online_motion_track.command_compensation import compensate_command_pose
+from online_control.online_motion_track.command_compensation import compensation_settings
 
 
-MODEL_ID = "TsenseI_v3_2_withid"
+MODEL_ID = "A3.2_v1.2"
 COLLISION_MODES = ("off", "mink")
 EDGES = tuple((a, b) for start in (1, 5, 9, 13, 17)
               for a, b in zip((0, start, start + 1, start + 2),
@@ -78,12 +78,13 @@ def prepare_points(points, hand_side: str) -> np.ndarray:
 
 class MediaPipeHandPipeline:
     def __init__(self, hand_side="left", collision_mode="off", *, expected_label=None, retarget_options=None,
-                 model_id=MODEL_ID, stroke_mapper=None, collision_guard=None):
+                 model_id=MODEL_ID, stroke_mapper=None, collision_guard=None, command_compensation=None):
         if collision_mode not in COLLISION_MODES:
             raise ValueError(f"Invalid collision mode: {collision_mode}")
         if model_id not in A32_MODEL_IDS:
             raise ValueError("未知 A3.2 手型")
         self.session = HandModelSession(model_id, hand_side)
+        self.set_command_compensation(command_compensation)
         self.stroke_mapper = stroke_mapper if stroke_mapper is not None else A32StrokeMapper(hand_side, model_id=model_id)
         if retarget_options:
             self.session.profile = replace(self.session.profile, retarget_options={
@@ -95,10 +96,16 @@ class MediaPipeHandPipeline:
         self.contacts = 0
         self.capsules = []
         self.command_anchor = None
+        self.motion_scales = None
+        self.motion = None
+        self.checked_path = None
         self.mink_guard = collision_guard
         if collision_guard is None and collision_mode == "mink":
-            from online_control.online_motion_track.mink_guard import MinkCollisionGuard
-            self.mink_guard = MinkCollisionGuard(self.session.profile, hand_side, search_budget_ms=20.0)
+            from ..a32.native_mink import NativeMinkGuard
+            self.mink_guard = NativeMinkGuard(self.session.profile, hand_side)
+
+    def set_command_compensation(self, options):
+        self.command_compensation = compensation_settings(options)
 
     def _hold(self, message, *, retarget_pose=None, points=None, depth_source="none"):
         if self.collision_bypass:
@@ -112,6 +119,7 @@ class MediaPipeHandPipeline:
                           actuation=self.stroke_mapper.preview(self.session.pose))
 
     def process(self, observation) -> PoseUpdate:
+        self.checked_path = None
         if observation is None or observation.held_last_valid:
             return self._hold("未检测到所选手，保持上一姿态")
         if (observation.used_fallback_hand
@@ -137,12 +145,19 @@ class MediaPipeHandPipeline:
         start = time.perf_counter()
         try:
             retarget_pose = self.session.retarget(points, collision=False)
-            target = compensate_command_pose(retarget_pose, self.session.limits)
+            target = dict(retarget_pose)
             if guard:
                 # Keep the SDK's observation history across collision corrections.
                 # The guard owns the safe command history; a blocked joint must
                 # not force the other fingers to restart IK on every frame.
-                if self.command_anchor is None:
+                if self.command_anchor is not None and self.motion_scales is not None:
+                    if self.motion is None:
+                        from a32_driver import A32Device
+                        from ..a32.native_mink import NativeMinkMotion
+                        device = A32Device(self.session.hand_side, model_id=self.session.profile.model_id)
+                        self.motion = NativeMinkMotion(guard, device)
+                    target, self.checked_path = self.motion.replan(self.command_anchor, target, self.motion_scales)
+                elif self.command_anchor is None:
                     target = guard.project(target)
                 else:
                     target = guard.project(target, confirmed_pose=self.command_anchor)

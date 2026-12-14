@@ -20,14 +20,12 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 
-from TsenseI_retargeting import TopoRetargetConfig, TopoRetargeter  # noqa: E402
+from hand_profiles import MODEL_ID, PROFILE_PATHS, load_hand_profile  # noqa: E402
+from TsenseI_retargeting.fk import RobotKeypointFK  # noqa: E402
+from TsenseI_retargeting.fk.urdf import rpy_matrix  # noqa: E402
 
-
-ROBOT_ROOT = ROOT / "assets" / "hands" / "TsenseI_hand"
-URDF_PATH = ROBOT_ROOT / "urdf" / "TsenseI__hand_left_v1.urdf"
-KEYPOINT_PATH = ROBOT_ROOT / "robot_keypoints_21.yaml"
 OUTPUT_PATH = ROOT / "tools" / "robot_keypoints_21_visualization.png"
 
 FINGER_COLORS = {
@@ -54,39 +52,31 @@ def _xyz(text: str | None, default: tuple[float, float, float]) -> np.ndarray:
     return np.asarray([float(item) for item in text.split()], dtype=np.float64)
 
 
-def _load_keypoint_rows(path: Path = KEYPOINT_PATH) -> list[dict]:
+def _load_keypoint_rows(path: Path) -> list[dict]:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     return sorted(data["keypoints"], key=lambda item: int(item["id"]))
 
 
 def _load_zero_pose_geometry(
-    solver: TopoRetargeter,
+    fk: RobotKeypointFK,
     *, wrist_relative: bool = True,
 ) -> tuple[np.ndarray, list[np.ndarray]]:
-    kin = solver._analytic_kinematics
-    if kin is None:
-        raise RuntimeError(f"Pinocchio backend unavailable: {solver._analytic_kinematics_error}")
-
-    q = np.zeros(len(solver.joint_names), dtype=np.float64)
-    keypoints = kin.compute_points(q)
+    keypoints = fk.compute()
+    placements = fk.model.forward_kinematics({})
     wrist = keypoints[0].copy() if wrist_relative else np.zeros(3)
     keypoints -= wrist
 
-    urdf_path = Path(solver.urdf_path)
+    urdf_path = fk.model.urdf_path
     root = ET.parse(urdf_path).getroot()
     transformed_meshes: list[np.ndarray] = []
     for link in root.findall("link"):
         link_name = str(link.get("name"))
-        frame_id = int(kin.model.getFrameId(link_name))
-        if frame_id >= kin.model.nframes:
-            continue
-        placement = kin.data.oMf[frame_id]
-
+        placement = placements[link_name]
         for visual in link.findall("visual"):
             mesh_node = visual.find("geometry/mesh")
             if mesh_node is None or not mesh_node.get("filename"):
                 continue
-            mesh_path = solver.fk.model.resolve_mesh_path(str(mesh_node.get("filename")))
+            mesh_path = fk.model.resolve_mesh_path(str(mesh_node.get("filename")))
             mesh = trimesh.load_mesh(mesh_path, process=True)
             if isinstance(mesh, trimesh.Scene):
                 mesh = mesh.to_geometry()
@@ -103,9 +93,9 @@ def _load_zero_pose_geometry(
             origin = visual.find("origin")
             origin_xyz = _xyz(origin.get("xyz") if origin is not None else None, (0.0, 0.0, 0.0))
             origin_rpy = _xyz(origin.get("rpy") if origin is not None else None, (0.0, 0.0, 0.0))
-            visual_rotation = kin.pin.rpy.rpyToMatrix(origin_rpy)
+            visual_rotation = rpy_matrix(*origin_rpy)
             vertices = vertices @ visual_rotation.T + origin_xyz
-            vertices = vertices @ placement.rotation.T + placement.translation - wrist
+            vertices = vertices @ placement[:3, :3].T + placement[:3, 3] - wrist
             transformed_meshes.append(vertices[np.asarray(mesh.faces, dtype=np.intp)])
 
     return keypoints, transformed_meshes
@@ -181,10 +171,12 @@ def _draw_keypoints(
             )
 
 
-def render(output_path: Path = OUTPUT_PATH, *, config: TopoRetargetConfig | None = None) -> Path:
-    solver = TopoRetargeter(config or TopoRetargetConfig(robot_root=ROBOT_ROOT))
-    rows = _load_keypoint_rows(Path(solver.keypoint_path))
-    points, meshes = _load_zero_pose_geometry(solver)
+def render(output_path: Path = OUTPUT_PATH, *, model_id=MODEL_ID, side="left") -> Path:
+    profile = load_hand_profile(model_id)
+    calibration = profile.path("keypoints", side)
+    fk = RobotKeypointFK(profile.path("urdf", side), calibration)
+    rows = _load_keypoint_rows(calibration)
+    points, meshes = _load_zero_pose_geometry(fk)
     width_axis = int(np.argmax(np.ptp(points[[5,9,13,17], :2], axis=0)))
     front_dims, side_dims = (width_axis, 2), (1-width_axis, 2)
 
@@ -253,7 +245,7 @@ def render(output_path: Path = OUTPUT_PATH, *, config: TopoRetargetConfig | None
         )
     legend_ax.text(
         0.02, 0.05,
-        f"Source: {solver.keypoint_path}",
+        f"Source: {calibration}",
         fontsize=9, color="#64748b",
     )
 
@@ -273,14 +265,11 @@ def render(output_path: Path = OUTPUT_PATH, *, config: TopoRetargetConfig | None
 
 if __name__ == "__main__":
     import argparse
-    sys.path.insert(0, str(ROOT / "src"))
-    from hand_profiles import PROFILE_PATHS, load_hand_profile
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", choices=PROFILE_PATHS, default="TsenseI_v2")
+    parser.add_argument("--model", choices=PROFILE_PATHS, default=MODEL_ID)
     parser.add_argument("--hand-side", choices=("left", "right"), default="left")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     profile = load_hand_profile(args.model)
-    solver = profile.create_reference_retargeter(args.hand_side)
-    result = render(args.output or profile.root / f"keypoints_{args.hand_side}.png", config=solver.config)
+    result = render(args.output or profile.root / f"keypoints_{args.hand_side}.png", model_id=args.model, side=args.hand_side)
     print(result)

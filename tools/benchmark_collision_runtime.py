@@ -142,7 +142,7 @@ def main():
     parser.add_argument("--baseline-dir", type=Path)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--models", nargs="+", default=["TsenseI_v3_0", "TsenseI_v3_0_withid",
-                                                       "TsenseI_v3_2", "TsenseI_v3_2_withid"])
+                                                       "TsenseI_v3_2", "A3.2_v1.2"])
     parser.add_argument("--merge", action="store_true", help="Preserve other models in an existing output file")
     args = parser.parse_args()
     result = {"environment": {"python": platform.python_version(), "mujoco": mujoco.__version__},

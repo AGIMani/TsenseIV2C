@@ -20,7 +20,6 @@ error_urdf/
 *.bat
 *.md
 !TsenseI_retargeting/README.md
-!TsenseI_retargeting/robots/README.md
 !docs/**/*.md
 !docs/*.md
 

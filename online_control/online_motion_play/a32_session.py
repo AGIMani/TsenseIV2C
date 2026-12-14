@@ -25,7 +25,7 @@ from a32_kinematics.joint_coordinates import (
     POSITIVE_SWING_AXIS_ALIGNMENT, migrate_legacy_pose, migrate_positive_pose, migrate_signed_pose,
 )
 from a32_recording import A32SessionRecorder
-from hand_profiles import A32_MODEL_IDS as MODEL_IDS, PIANO_MODEL_ID, load_hand_profile
+from hand_profiles import A32_MODEL_IDS as MODEL_IDS, load_hand_profile
 from utils.control_clock import precise_control_timer
 from utils.motion_limits import configure_ruckig
 
@@ -48,7 +48,7 @@ def synchronized(method):
 
 
 class A32Session:
-    def __init__(self, data_dir, side="left", *, model_id="TsenseI_v3_2_withid", device=None, clock=None, start=True, recording_dir=None):
+    def __init__(self, data_dir, side="left", *, model_id="A3.2_v1.2", device=None, clock=None, start=True, recording_dir=None):
         if model_id not in MODEL_IDS:
             raise ValueError("不支持的 A3.2 型号")
         self.model_id, self.side = model_id, side
@@ -122,7 +122,7 @@ class A32Session:
 
     @property
     def path(self):
-        prefix = "a32_withid_piano" if self.model_id == PIANO_MODEL_ID else "a32_withid"
+        prefix = "a32_v12"
         return self.data_dir / f"motions_{prefix}_{self.side}.json"
 
     @property
@@ -288,7 +288,7 @@ class A32Session:
 
     def validate_file(self, data):
         if not isinstance(data, dict) or data.get("_model_id") != self.model_id or data.get("_hand_side") != self.side:
-            raise ValueError("请选择相同型号和手别的 A3.2 with ID 动作文件")
+            raise ValueError("请选择相同型号和手别的 A3.2 v1.2 动作文件")
         motions = data.get("motions")
         if not isinstance(motions, dict) or len(motions) > 2000:
             raise ValueError("motions 必须为不超过 2000 个动作的对象")

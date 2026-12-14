@@ -18,7 +18,7 @@ try{
   await page.goto(base);
   const origin=1791546487119;
   const rows=[{type:'session',t:.013,started_at:new Date(origin+13).toISOString(),
-    metadata:{model_id:'TsenseI_v3_2_withid',hand_side:'left'}}];
+    metadata:{model_id:'A3.2_v1.2',hand_side:'left'}}];
   for(let i=0;i<100;i++){
     const t=1+i*.002,sent_at_unix_ms=origin+t*1000;
     rows.push({type:'h7',t:1.25,source:'a32_sdk_successful_write',sent:true,tick:i+1,

@@ -3,8 +3,8 @@ import {chromium} from '@playwright/test';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../../../',import.meta.url));
-const browser=await chromium.launch({headless:true,
-  executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
+const browser=await chromium.launch({headless:true, args:['--enable-gpu','--use-angle=gl'],
+  executablePath:process.env.CHROME_PATH||'/usr/bin/google-chrome'});
 // The launcher verifies TLS against its local CA; this preview check uses a fresh browser profile.
 const page=await browser.newPage({viewport:{width:1440,height:1100},ignoreHTTPSErrors:true});
 const errors=[],frames=[];
@@ -24,11 +24,12 @@ page.on('response',async r=>{
 });
 try{
   await page.goto((process.env.WEB_URL||'https://127.0.0.1:8766')+'/?model='+
-    (process.env.HAND_MODEL||'TsenseI_v3_2_withid')+'&source=wuji_glove');
+    (process.env.HAND_MODEL||'A3.2_v1.2')+'&source=wuji_glove');
   await page.waitForFunction(()=>!document.querySelector('#start').disabled);
   if(await page.locator('#recording').isChecked())await page.locator('label').filter({has:page.locator('#recording')}).click();
   await page.locator('#start').click();
   await page.waitForFunction(()=>document.querySelector('#wuji-state').textContent.includes('已连接'),{timeout:30000});
+  await page.waitForFunction(()=>document.querySelector('#wuji-solver-state').textContent.includes('正在跟随'));
   await page.waitForFunction(()=>document.querySelector('#tracking-text').textContent.includes('正在跟随'),{timeout:30000});
   await page.waitForFunction(()=>Number(document.querySelector('#fps').textContent)>0);
   const duration=Number(process.env.DURATION_SECONDS||2);
@@ -39,7 +40,7 @@ try{
   const stats=values=>{const a=values.filter(Number.isFinite).sort((a,b)=>a-b);
     return a.length?Object.fromEntries([['p50',.5],['p95',.95],['max',1]].map(([k,p])=>[k,a[Math.floor((a.length-1)*p)]])):null;};
   const summary={time:new Date().toISOString(),url:page.url(),source:'REAL_WUJI_GLOVE',
-    input:await page.locator('#wuji-state').innerText(),tracking:await page.locator('#tracking-text').innerText(),
+    solver:await page.locator('#wuji-solver-state').innerText(),input:await page.locator('#wuji-state').innerText(),tracking:await page.locator('#tracking-text').innerText(),
     fps:await page.locator('#fps').innerText(),received:frames.length,trackingFrames:frames.filter(f=>f.tracking).length,
     measurement:{duration_s:(performance.now()-started)/1000,frames:measuredFrames.length,
       tracking:measuredFrames.filter(f=>f.tracking).length,

@@ -1,4 +1,4 @@
-export class DetectorClient {
+class WorkerClient {
   constructor() {
     this.worker = new Worker("/detector.worker.js", { type: "module" });
     this.pending = null;
@@ -36,3 +36,79 @@ export class DetectorClient {
   }
 }
 
+
+// Compare under the actual page load. The two engines never infer concurrently.
+// Retain the original bitmap during the short CPU trial so a failed trial or a
+// wrong-hand result can immediately fall back to the GPU on that same frame.
+export class DetectorClient {
+  constructor({makeWorker = () => new WorkerClient(), copy = bitmap => createImageBitmap(bitmap)} = {}) {
+    this.makeWorker = makeWorker;
+    this.copy = copy;
+    this.live = makeWorker();
+    this.samples = [];
+    this.handFrames = 0;
+    this.cpuSamples = [];
+  }
+  selected(result) {
+    return result?.handedness?.some(h => h[0]?.categoryName === this.options.expected);
+  }
+  async ask(message, transfer = []) {
+    if (message.type === "init") {
+      this.options = message;
+      const ready = await this.live.ask(message);
+      this.compare = message.webcam && ready.delegate === "GPU";
+      return ready;
+    }
+    const started = performance.now();
+    if (this.probeReady) {
+      const trial = this.trial;
+      let copy;
+      try {
+        copy = await this.copy(message.bitmap);
+        if (this.closed) throw Error("识别已停止");
+        const response = await trial.ask({...message, bitmap:copy}, [copy]);
+        if (this.selected(response.result)) {
+          message.bitmap.close();
+          this.cpuSamples.push(Math.max(response.inference_ms, performance.now()-started));
+          if (this.cpuSamples.length === 9) {
+            // Ignore two cold frames. Retain the GPU unless CPU clearly wins.
+            const cpu = this.cpuSamples.slice(2).sort((a,b)=>a-b)[3];
+            if (cpu < this.gpuMedian * .9) {
+              this.live.close();
+              this.live = trial;
+              this.trial = null;
+              this.probeReady = false;
+              response.delegateChange = {delegate:"CPU",gpu_ms:this.gpuMedian,cpu_ms:cpu};
+            } else this.dropTrial();
+          }
+          return response;
+        }
+      } catch (error) {
+        if (this.closed) { message.bitmap.close(); throw error; }
+      } finally { copy?.close(); }
+      this.dropTrial();
+    }
+    const response = await this.live.ask(message, transfer);
+    if (this.compare && !this.closed && this.selected(response.result)) {
+      // Ignore shader compilation and initial scene setup when comparing backends.
+      if (++this.handFrames <= 12) return response;
+      this.samples.push(Math.max(response.inference_ms, performance.now()-started));
+      if (this.samples.length > 9) this.samples.shift();
+      if (this.samples.length === 9) {
+        this.gpuMedian = [...this.samples].sort((a,b)=>a-b)[4];
+        if (this.gpuMedian > Math.min(22, 1000 / (this.options.fps || 30))) {
+          this.compare = false;
+          try {
+            const trial = this.trial = this.makeWorker();
+            void trial.ask({...this.options,cpuTrial:true}).then(() => {
+              if (this.trial === trial) this.probeReady = true;
+            }).catch(() => this.dropTrial());
+          } catch { this.dropTrial(); }
+        }
+      }
+    }
+    return response;
+  }
+  dropTrial() { this.probeReady = false; this.trial?.close(); this.trial = null; }
+  close() { this.closed = true; this.dropTrial(); this.live.close(); }
+}

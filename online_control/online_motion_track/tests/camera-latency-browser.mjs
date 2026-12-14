@@ -21,8 +21,8 @@ const server=createServer(async(req,res)=>{
     if(path.startsWith('/api/')){
       let text='';for await(const chunk of req)text+=chunk;
       const body=text?JSON.parse(text):{};let result={};
-      if(path==='/api/health')result={models:['TsenseI_v3_2_withid'],a32_control_available:false,
-        a32_collision_modes:{TsenseI_v3_2_withid:['off']}};
+      if(path==='/api/health')result={models:['A3.2_v1.2'],a32_control_available:false,
+        a32_collision_modes:{'A3.2_v1.2':['off']}};
       if(path==='/api/session')result={session:'fixture',pose:initial};
       if(path==='/api/frame'){
         frames.push(body);

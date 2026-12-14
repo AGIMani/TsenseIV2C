@@ -6,6 +6,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 from .wuji_sdk_source import SkeletonStore, acquire, cleanup_resources
+from .wuji_process import acquire_isolated
 
 
 class LatestWujiSdkClient:
@@ -21,6 +22,10 @@ class LatestWujiSdkClient:
 
     def _run(self, worker):
         try:
+            if self.sdk_loader is None:
+                return acquire_isolated(worker['store'], worker['stop'], self.address, self.serial,
+                                        **self.acquire_options)
+            # Injected in-memory test backends have no native SDK or device.
             acquire(worker['store'], worker['stop'], self.address, self.serial,
                     sdk_loader=self.sdk_loader, **self.acquire_options)
         except Exception as exc:
@@ -46,6 +51,19 @@ class LatestWujiSdkClient:
                 result.update(frame=None, age_ms=None, connected=False, state='stopping')
             result['transport'].update(address=self.address, serial=self.serial)
             return result
+
+    def status(self, side):
+        """Read device state independently of the last solved/accepted frame."""
+        with self.lock:
+            worker = self.worker
+            if not worker or worker['stop'].is_set():
+                return dict(state='waiting', connected=False, age_ms=None)
+            store = worker['store']
+            with store.lock:
+                item = store.frames.get(side)
+                age = max(0., (store.clock() - item[1])*1000) if item else None
+                return dict(state=store.state, connected=side in store.sides, age_ms=age,
+                            sides=sorted(store.sides), error=store.error)
 
     def commit_if_current(self, side, snapshot, action):
         with self.lock:

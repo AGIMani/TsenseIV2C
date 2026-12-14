@@ -51,6 +51,8 @@ export class Stage {
     this.grid.material.transparent = true;
     this.grid.material.opacity = 0.38;
     this.scene.add(this.grid);
+    this.dirty = true;
+    this.controls.addEventListener("change", () => { this.dirty = true; });
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(element);
     this.center = new THREE.Vector3(0, 0, 0.05);
@@ -60,15 +62,27 @@ export class Stage {
       if (
         element.clientWidth === 0 ||
         element.clientHeight === 0 ||
-        document.hidden
+        this.offscreen || document.hidden
       )
         return;
       this.controls.update();
+      if (this.onChangeOnly && !this.dirty) return;
+      this.dirty = false;
       this.beforeRender?.();
       this.renderer.render(this.scene, this.camera);
     });
   }
+  renderOnChange() {
+    this.onChangeOnly = true;
+    if (typeof IntersectionObserver === "undefined") return;
+    this.visibilityObserver = new IntersectionObserver(([entry]) => {
+      this.offscreen = !entry.isIntersecting;
+      this.dirty = true;
+    });
+    this.visibilityObserver.observe(this.element);
+  }
   resize() {
+    this.dirty = true;
     const w = this.element.clientWidth,
       h = this.element.clientHeight;
     if (!w || !h) return;
@@ -88,7 +102,7 @@ export class Stage {
       -1,
       0.25,
     ).normalize();
-    if (this.modelId === "TsenseI_v3_2_withid" || this.modelId === "TsenseI_A3.2_withid_piano") {
+    if (this.modelId === "A3.2_v1.2") {
       direction.set(side === "right" ? -1 : 1, -0.3, 0.25).normalize();
     }
     this.camera.position.copy(this.center).addScaledVector(direction, distance);
@@ -98,6 +112,7 @@ export class Stage {
   }
   dispose() {
     this.renderer.setAnimationLoop(null);
+    this.visibilityObserver?.disconnect();
     this.resizeObserver.disconnect();
     this.controls.dispose();
     disposeTree(this.scene);
@@ -114,7 +129,7 @@ export class HandViewer extends Stage {
     this.environmentTarget = createAluminumEnvironment(THREE, this.renderer);
     this.scene.environment = this.environmentTarget.texture;
   }
-  async load(side, model = "TsenseI_v3_2_withid") {
+  async load(side, model = "A3.2_v1.2") {
     const response = await fetch(`/api/model?side=${side}&model=${encodeURIComponent(model)}`);
     if (!response.ok) throw new Error("无法读取模型配置");
     const description = await response.json();
@@ -154,6 +169,7 @@ export class HandViewer extends Stage {
     return description;
   }
   setPose(pose) {
+    this.dirty = true;
     this.robot?.setPose(pose);
   }
 }
@@ -224,6 +240,7 @@ export class SkeletonViewer extends Stage {
   }
   setPoints(points, side = "left") {
     const vectors = palmFacingSkeleton(points, side);
+    this.dirty ||= !!vectors || this.hand.visible;
     this.hand.visible = !!vectors;
     if (!vectors) return;
     this.nodes.forEach((mesh, i) => mesh.position.copy(vectors[i]));

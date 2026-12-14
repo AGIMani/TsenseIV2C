@@ -71,6 +71,7 @@ class SessionRecorder:
                 "model_id": session.profile.model_id, "hand_side": session.hand_side,
                 "camera_source": camera_source, "input_source": input_source, "smoothing_enabled": smoothing,
                 "collision_mode": pipeline.collision_mode,
+                "command_compensation": pipeline.command_compensation,
                 "retarget_config": asdict(session.retargeter.config),
                 "urdf_path": str(urdf_path), "urdf_sha256": hashlib.sha256(urdf_path.read_bytes()).hexdigest(),
                 "calibration_path": str(calibration_path),
@@ -95,6 +96,9 @@ class SessionRecorder:
         record = {"timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds"), **record}
         self._json.write(json.dumps(json_safe(record), ensure_ascii=False, allow_nan=False) + "\n")
         self._json.flush()
+
+    def record_compensation(self, settings, revision):
+        self._write({"type": "command_compensation", "revision": revision, "command_compensation": settings})
 
     def record_frame(self, frame_id, observation, result, *, capture_timestamp_ns, camera_size,
                      input_source=None, source_metadata=None, raw_webxr=None, mediapipe_filter_enabled=None):

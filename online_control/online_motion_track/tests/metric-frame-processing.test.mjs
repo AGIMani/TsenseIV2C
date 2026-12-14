@@ -3,13 +3,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {wujiSolverStatus} from '../static/wuji-receiver.js';
 
 const app=readFileSync(new URL('../static/app.js',import.meta.url),'utf8');
 const source=app.slice(app.indexOf('function offerQuestFrame'),app.indexOf('function configureInputSource'));
 function harness(){
   const uploaded=[],applied=[],observed=[],records=[];
   const display={value:'left',classList:{remove:()=>{}},textContent:'',title:''};
-  const context={active:true,generation:2,session:{session:'synthetic'},sequence:0,
+  const context={wujiSolverStatus,active:true,generation:2,session:{session:'synthetic'},sequence:0,
     performance:{now:()=>100},Date,$:()=>display,isControlModel:()=>true,latestWorld:[],skeleton:{setPoints:()=>{}},
     localControl:{observeHand:(...args)=>observed.push(args)},
     recorder:{record:(...args)=>records.push(args)},framePipeline:{offer:f=>uploaded.push(f)},

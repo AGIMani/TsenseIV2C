@@ -47,7 +47,7 @@ function snapshot(model, side) {
 
 test('model/side changes and repeated polls render every joint in all three units', () => {
   const h = harness();
-  for (const model of ['TsenseI_v3_2_withid']) {
+  for (const model of ['A3.2_v1.2']) {
     for (const side of ['left', 'right']) {
       const state = snapshot(model, side);
       h.ui.render(state);
@@ -68,7 +68,7 @@ test('model/side changes and repeated polls render every joint in all three unit
 });
 
 test('model selector keeps the connected/read-only restrictions', () => {
-  const h = harness(), state = snapshot('TsenseI_v3_2_withid', 'right');
+  const h = harness(), state = snapshot('A3.2_v1.2', 'right');
   h.ui.render({...state, connected:true});
   assert.equal(h.$('modelSelect').disabled, true);
   h.ui.render({...state, control:{owned:false, available:true}});
@@ -78,7 +78,7 @@ test('model selector keeps the connected/read-only restrictions', () => {
 });
 
 test('exact CAD endpoints survive all displayed units and rounded numeric text', () => {
-  const h = harness(), state = snapshot('TsenseI_v3_2_withid', 'left');
+  const h = harness(), state = snapshot('A3.2_v1.2', 'left');
   const joint = state.joints[0];
   Object.assign(joint, {min:-Math.PI / 9, max:Math.PI / 9, value:0,
     downlink:{min:-20, max:20, unit:'deg', slot:'self 15', at_ui_min:-20, at_ui_max:20}});
@@ -100,13 +100,13 @@ test('exact CAD endpoints survive all displayed units and rounded numeric text',
 test('regression fixture reproduces the previous rendering failure', () => {
   const broken = source.replace("    const [finger, ...parts] = spec.short.split('_');\n    const part = parts.join('_');\n", '')
     .replace("      let group = $('finger-' + finger);", "      const [finger, ...parts] = spec.short.split('_'); const part = parts.join('_'); let group = $('finger-' + finger);");
-  assert.throws(() => harness(broken).ui.render(snapshot('TsenseI_v3_2_withid', 'left')), /finger is not defined/);
+  assert.throws(() => harness(broken).ui.render(snapshot('A3.2_v1.2', 'left')), /finger is not defined/);
 });
 
 test('A3.2 compensation checkbox renders server state and respects control ownership', () => {
   const actionSection = html.slice(html.indexOf('<h2>动作与序列</h2>'), html.indexOf('id="a32Motors"'));
   assert.ok(actionSection.includes('id="a32EnableMotorCompensation"'));
-  const h = harness(), state = snapshot('TsenseI_v3_2_withid', 'left');
+  const h = harness(), state = snapshot('A3.2_v1.2', 'left');
   state.controls.a32EnableMotorCompensation = {
     id:'left:a32EnableMotorCompensation', kind:'check', enabled:true,
     text:'增加系数补偿', value:true,
@@ -127,7 +127,7 @@ test('A3.2 compensation checkbox renders server state and respects control owner
 
 
 test('live numbers follow measured feedback in every unit and flag missing/stale channels', () => {
-  const h = harness(), state = snapshot('TsenseI_v3_2_withid', 'left');
+  const h = harness(), state = snapshot('A3.2_v1.2', 'left');
   state.controls.realtimeJointControl = {id:'live', kind:'check', enabled:true, value:true};
   const joint = state.joints[0];
   joint.feedback = {rad:.2, stroke:-4.2};

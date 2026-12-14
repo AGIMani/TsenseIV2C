@@ -54,8 +54,8 @@
           <div class="control-item">
             <label for="hand-model">手型</label>
             <div class="select-wrap"><select id="hand-model">
-              <option value="TsenseI_v3_2_withid">A3.2 with ID</option>
-              <option value="TsenseI_A3.2_withid_piano">A3.2 with ID 钢琴手</option>
+              <option value="A3.2_v1.2">A3.2 v1.2</option>
+
             </select></div>
           </div>
           <div class="control-item">
@@ -70,7 +70,7 @@
           <div class="control-item">
             <label for="input-source">关键点来源</label>
             <div class="select-wrap"><select id="input-source">
-              <option value="mediapipe">MediaPipe · 相机</option>
+              <option value="native_mediapipe" disabled hidden>MediaPipe · 本机后端</option>
               <option value="realsense_rgbd">D455f 深度融合 · 21 点</option>
               <option value="leapmotion_camera">Leap Motion 2 相机 · MediaPipe · 120 fps</option>
               <option value="webxr">Quest 3 · WebXR</option>
@@ -80,13 +80,9 @@
               <option value="leapmotion">Leap Motion 2 · 红外追踪</option>
             </select></div>
           </div>
-          <div class="control-item camera-control" id="camera-control">
-            <label for="camera">视频来源</label>
-            <div class="select-wrap">
-              <select id="camera" title="RealSense 会自动选择当前浏览器支持的最高采集帧率，再启动 MediaPipe；分辨率可能随帧率调整。">
-                <option value="">默认摄像头</option>
-              </select>
-            </div>
+          <div class="control-item camera-control" id="native-camera-control" hidden>
+            <label for="native-camera">本机摄像头</label>
+            <div class="select-wrap"><select id="native-camera"></select></div>
           </div>
           <div class="control-item">
             <label for="collision-mode">自碰撞处理</label>
@@ -101,9 +97,13 @@
             <input id="overlay-smoothing" type="checkbox" checked />
             <span class="switch"></span><span>画面骨架平滑</span>
           </label>
-          <label id="mediapipe-filter-control" class="record-control" title="平滑送入重定向的 MediaPipe 关键点，可在识别中切换">
+          <label id="mediapipe-two-control" class="record-control" title="默认只识别一只手，请将选定的手放入画面。需要在双手同框时选择左右手，可在开始前开启此项。">
+            <input id="mediapipe-two" type="checkbox" />
+            <span class="switch"></span><span>双手同框择手</span>
+          </label>
+          <label id="mediapipe-filter-control" class="record-control" title="平滑送入重定向的相机关键点，可在识别中切换">
             <input id="mediapipe-filter" type="checkbox" checked />
-            <span class="switch"></span><span>MediaPipe 输入滤波</span>
+            <span class="switch"></span><span>相机输入滤波</span>
           </label>
           <div class="preview-mode-control">
           <label class="record-control" title="A3 直控：限位后直接映射，关闭 Ruckig、碰撞处理和额外关节平滑；切换将结束当前会话">
@@ -128,9 +128,29 @@
             ><span>开始识别</span>
           </button>
         </section>
+        <section id="command-compensation" class="gain-panel" hidden aria-label="五指下发补偿">
+          <div class="gain-toolbar">
+            <label class="record-control">
+              <input id="gain-enabled" type="checkbox">
+              <span class="switch"></span><span>五指下发补偿</span>
+            </label>
+            <span id="gain-status" role="status"></span>
+            <span id="gain-sync" role="status"></span>
+            <button type="button" class="secondary" id="gain-retry" hidden>重试同步</button>
+            <button type="button" class="secondary" id="gain-edit" aria-expanded="false" aria-controls="gain-editor">调整系数</button>
+          </div>
+          <div id="gain-editor" hidden>
+            <div id="gain-groups"></div>
+            <div class="gain-toolbar">
+              <span id="gain-help">倍率作用于 SDK 槽位（直线 mm、旋转 °），范围 0–2，1 为原值。开启 Mink 后，调整从下一条有效轨迹生效。左右手设置分别保存在本机浏览器。</span>
+              <button type="button" class="secondary" id="gain-reset">恢复默认系数</button>
+            </div>
+          </div>
+        </section>
         <section id="a32-sdk-panel" class="hardware-panel" hidden aria-label="A3.2 SDK 控制">
           <div class="hardware-heading"><strong>A3.2 · 本机 SDK 控制</strong><span id="a32-sdk-state">未连接</span></div>
-          <p class="hardware-note">A3.2 with ID 使用本机原生 SDK。开始识别后可手动开启实时下发；关闭碰撞保护时也可下发。每次开启均需本次连接的新鲜完整反馈，并从当前实测位置起步。找零可选，仅覆盖 18 路自研电机。</p>
+          <p class="hardware-note">A3.2 v1.2 使用本机原生 SDK。开始识别后可手动开启实时下发；关闭碰撞保护时也可下发。有有效反馈的关节从实测位置起步，其余使用当前软件姿态。无反馈也能开启，起步时机械手可能移动。找零可选，仅覆盖 18 路自研电机。</p>
+          <p class="hardware-note">开启 Mink 后，每次检查最多 32 ms 的跟踪动作及完整制动路径。输入中断或新路径未通过时，沿已验证的轨迹停稳。</p>
           <div class="hardware-controls">
             <label for="a32-transport">连接方式</label><select id="a32-transport"><option value="usb">USB CDC</option><option value="eth">ETH TCP</option></select>
             <label for="a32-address">设备</label><input id="a32-address" type="text" placeholder="auto 或 /dev/ttyACM0">
@@ -187,7 +207,12 @@
           <p class="hardware-note">在服务所在 Linux 电脑安装 Manus SDK 并接入手套，选择对应左右手后点击「开始识别」。本地接收 21 点骨架；连接后仅预览，机械手下发需手动开启。SDK 或授权不可用时会显示具体原因。</p>
         </section>
         <section id="wuji-input-panel" class="hardware-panel" hidden aria-label="Wuji 数据手套">
-          <div class="hardware-heading"><strong>Wuji · 21 点骨架输入</strong><span id="wuji-state" role="status">待开始</span></div>
+          <div class="hardware-heading"><strong>Wuji · 21 点骨架输入</strong>
+            <div class="wuji-statuses" role="status">
+              <div><b>手套连接</b><span id="wuji-state">待开始</span></div>
+              <div><b>骨架求解</b><span id="wuji-solver-state">待开始</span></div>
+            </div>
+          </div>
           <p class="hardware-note">选择与手套一致的左右手，点击「开始识别」。连接后可在下方查看骨架与模型跟随。</p>
         </section>
         <section id="quest-input-panel" class="hardware-panel" hidden aria-label="Quest 3 配对">
@@ -244,7 +269,7 @@
               <span class="tracking-text"
                 ><i id="tracking-dot"></i
                 ><span id="tracking-text">等待开始识别</span></span
-              ><span class="stat"><strong id="fps">—</strong> FPS</span>
+              ><span class="stat" id="camera-timing"></span><span class="stat"><strong id="fps">—</strong> FPS</span>
             </div>
           </section>
           <section class="panel skeleton-panel" aria-labelledby="skeleton-title">

@@ -30,7 +30,7 @@ def pump_until(predicate, timeout=3, tick=None):
 def test_all_joint_controls_update_session_and_browser_pose(bridge):
     before = bridge.snapshot()
     assert len(before["joints"]) == 20
-    assert before["model_id"] == "TsenseI_v3_2_withid"
+    assert before["model_id"] == "A3.2_v1.2"
     for spec in before["joints"]:
         value = (spec["min"] + spec["max"]) / 2
         bridge.dispatch("widget", {"id": spec["id"], "value": value, "commit": True})
@@ -160,7 +160,7 @@ def test_download_is_a_named_attachment_with_compatible_payload(bridge):
     handler.end_headers = lambda: None
     handler.do_GET()
     assert statuses == [200]
-    assert headers["Content-Disposition"] == 'attachment; filename="motions_TsenseI_v3_2_withid_right.json"'
+    assert headers["Content-Disposition"] == 'attachment; filename="motions_A3.2_v1.2_right.json"'
     assert json.loads(handler.wfile.getvalue()) == payload
 
 
@@ -183,7 +183,7 @@ def test_control_queue_serializes_requests_and_runs_tick_without_gui(bridge, mon
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             results = list(pool.map(lambda _: bridge.call("state", client="viewer"), range(8)))
-        assert all(result["model_id"] == "TsenseI_v3_2_withid" for result in results)
+        assert all(result["model_id"] == "A3.2_v1.2" for result in results)
         assert set(identities) == {worker.ident}
         pump_until(lambda: len(ticks) >= 2)
         assert set(ticks) == {worker.ident}

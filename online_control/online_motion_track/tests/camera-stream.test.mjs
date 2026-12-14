@@ -47,11 +47,11 @@ test('known RealSense skips the initial 30 FPS cap; default camera is also detec
   }
 });
 
-test('ordinary webcams keep their 640x480 / 30 FPS request and need no capabilities API',async()=>{
+test('ordinary webcams prefer 60 FPS without requiring it or capping faster modes',async()=>{
   const h=fixture({label:'UGREEN Camera'});delete h.track.getCapabilities;
-  const camera=await openMediaPipeCamera({mediaDevices:h.mediaDevices});
+  const camera=await openMediaPipeCamera({mediaDevices:h.mediaDevices,fastCapture:true});
   assert.equal(camera.realSense,false);assert.equal(camera.maxFrameRate,null);
-  assert.equal(h.calls[0].video.frameRate.max,30);assert.equal(h.applied.length,0);
+  assert.deepEqual(h.calls[0].video.frameRate,{ideal:60});assert.equal(h.applied.length,0);
   assert.match(cameraCaptureLabel(camera),/^CAMERA/);
 });
 
@@ -128,6 +128,12 @@ test('cancel during reopen also releases the replacement camera',async()=>{
 
 test('page startup awaits RealSense configuration, while Leap keeps its separate image path',async()=>{
   for(const page of ['app','calibration']) for(const leap of [false,true]) {
+    if(page==='app'&&!leap) {
+      const app=readFileSync(new URL('../static/app.js',import.meta.url),'utf8');
+      assert.doesNotMatch(app,/openMediaPipeCamera|getUserMedia/);
+      assert.match(app,/hand-camera\/create/);
+      continue;
+    }
     const h=fixture(),mode=deferred(),init=deferred(),events=[],elements=new Map();
     h.track.addEventListener=()=>{};
     h.track.applyConstraints=async()=>{await mode.promise;h.settings.frameRate=90;h.settings.height=360;};
@@ -135,7 +141,7 @@ test('page startup awaits RealSense configuration, while Leap keeps its separate
       $:id=>{if(!elements.has(id))elements.set(id,{value:'rgb-camera',selectedOptions:[{textContent:h.track.label}],play:async()=>{},parentElement:{classList:{add(){}}}});return elements.get(id);},
       window:{isSecureContext:true},navigator:{mediaDevices:h.mediaDevices},
       diagnostics:{record(){}},diagnosticState(){},refreshControls(){},refresh(){},notice(){},
-      ensureLocalRecording:async()=>{},isLeapCamera:()=>leap,isLeapMotion:()=>false,isWuji:()=>false,isManus:()=>false,isWebXR:()=>false,isMetricInput:()=>false,
+      ensureLocalRecording:async()=>{},isBackendCamera:()=>false,isLeapCamera:()=>leap,isLeapMotion:()=>false,isWuji:()=>false,isManus:()=>false,isWebXR:()=>false,isMetricInput:()=>false,
       LeapCameraClient:class {},cameraCaptureLabel,browserCamera:null,gpuBadge(){},
       isControlModel:()=>false,isA32:()=>false,directMode:()=>false,showResponsePose(){},recorder:{active:false},
       enumerateCameras:async()=>{},cameras:async()=>{},LatestFrameQueue:class {},createQueue(){},performance,

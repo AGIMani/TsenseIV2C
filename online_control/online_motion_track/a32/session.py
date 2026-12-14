@@ -4,6 +4,8 @@ from numbers import Real
 import threading
 import time
 
+from online_control.online_motion_track.command_compensation import active_gains, compensation_settings
+from online_control.online_motion_track.mediapipe_camera import CAMERA_SOURCES
 from online_control.online_motion_track.main import StaleFrameError, WebSession
 from utils.control_session_recorder import control_log_directory
 from .control import A32Control
@@ -36,11 +38,13 @@ def _camera_age_at_receive(packet, received_unix_ms):
 
 
 class A32WebSession(WebSession):
-    def __init__(self, side="left", recording=False, log_dir=None, collision_mode="off", *, model_id="TsenseI_v3_2_withid",
-                 input_source="mediapipe"):
+    def __init__(self, side="left", recording=False, log_dir=None, collision_mode="off", *, model_id="A3.2_v1.2",
+                 input_source="mediapipe", command_compensation=None):
         angle_log_dir = log_dir if log_dir is not None else control_log_directory({"model_id": model_id})
-        super().__init__(side, recording, angle_log_dir, collision_mode, model_id=model_id, input_source=input_source)
+        super().__init__(side, recording, angle_log_dir, collision_mode, model_id=model_id,
+                         input_source=input_source, command_compensation=command_compensation)
         self.lock = threading.RLock()
+        self._pending_solve = None
         self.solver = None
         try:
             self.control = A32Control(self.pipeline.session.profile, side, collision_mode, recording_dir=log_dir)
@@ -60,6 +64,7 @@ class A32WebSession(WebSession):
         return {"model_id": self.model_id, "pose": self.pipeline.session.pose,
                 "camera_freshness_limit_ms": self.control.INPUT_TIMEOUT * 1000,
                 "input_source": self.input_source,
+                "command_compensation": self.pipeline.command_compensation,
                 "init_pose": self.pipeline.session.profile.init_pose(self.pipeline.session.hand_side),
                 "joint_limits": self.control.device.joint_limits(),
                 "collision_mode": "off" if self.control.direct_mode else self.pipeline.collision_mode,
@@ -96,8 +101,10 @@ class A32WebSession(WebSession):
             self.control.touch()
             if action == "connect" and not device.is_connected:
                 self.control.start_recording(transport=data.get("transport", "usb"),
+                    command_compensation=self.pipeline.command_compensation,
                     input_source=self.input_source,
-                    camera_source={"webxr": "quest3-webxr", "wuji_glove": "wuji-glove", "manus_glove": "manus-glove", "leapmotion": "leap-motion-2", "realsense_rgbd": "realsense-rgbd"}.get(self.input_source, "browser-webcam"))
+                    camera_source=self.camera_source if getattr(self, "camera_source", None) in CAMERA_SOURCES else
+                    {"webxr": "quest3-webxr", "wuji_glove": "wuji-glove", "manus_glove": "manus-glove", "leapmotion": "leap-motion-2", "realsense_rgbd": "realsense-rgbd"}.get(self.input_source, "browser-webcam"))
             self.control.record_action("requested", request_action=action,
                                        request={k: v for k, v in data.items() if k != "session"})
             try:
@@ -140,14 +147,27 @@ class A32WebSession(WebSession):
             self.control.home(reset=action == "reset_home", slot=data.get("slot"),
                               iq_counts=data.get("iq_counts", 80), expected_generation=expected_generation)
         elif action == "tracking_start":
+            # The SDK can be connected before the user finishes editing the gains.
+            settings = self.pipeline.command_compensation
+            if "command_compensation" in data:
+                settings = compensation_settings(data["command_compensation"])
+            changed = settings != self.pipeline.command_compensation
+            if changed and (self.control.armed or self.control.stop_pending):
+                raise ValueError("请先停止下发，再修改下发补偿")
             if self.solver:
                 self.solver.call('reset')
+            if changed:
+                self.pipeline.set_command_compensation(settings)
             self.control.start_tracking()
             self.last_sequence, self.last_timestamp = -1, -1.
             self.filter.reset()
             self.normalized_filter.reset()
         else:
             raise ValueError("未知 A3.2 操作")
+
+    def _apply_compensation(self, settings, revision):
+        super()._apply_compensation(settings, revision)
+        self.control.record_event("command_compensation", revision=revision, command_compensation=settings)
 
     def set_direct_mode(self, enabled):
         if not isinstance(enabled, bool):
@@ -267,12 +287,26 @@ class A32WebSession(WebSession):
         # solver must not make an old observation appear fresh at control.push.
         received_at = time.perf_counter()
         received_monotonic = time.monotonic()
+        # Keep one solve in flight and at most one waiting observation. A
+        # continuously faster source must not starve the in-flight solve.
+        ticket = None
         with self.control.lock:
             received_generation = self.control.generation
+            if self.control.native and self.control.armed and self.control.collision_enabled:
+                ticket = (received_generation, int(packet["sequence"]))
+                pending = self._pending_solve
+                if pending and pending[0] == received_generation and pending[1] >= ticket[1]:
+                    raise StaleFrameError("已有更新的待求解帧")
+                self._pending_solve = ticket
         camera_input = packet.get("source", self.input_source) == "mediapipe"
         capture_age, camera_age_error = (_camera_age_at_receive(packet, time.time() * 1000)
                                          if camera_input else (None, None))
         with self.lock:
+            if ticket is not None:
+                with self.control.lock:
+                    if ticket is not self._pending_solve:
+                        raise StaleFrameError("待求解帧已被新目标替换")
+                    self._pending_solve = None
             if self.closed:
                 raise ValueError("会话已停止，请重新开始")
             began = time.perf_counter()
@@ -283,7 +317,11 @@ class A32WebSession(WebSession):
             self.pipeline.command_anchor = anchor
             try:
                 if self.solver and anchor is not None and self.pipeline.mink_guard and not self.control.direct_mode:
-                    result = self.solver.process(packet, confirmed_pose=anchor)
+                    scales = (active_gains(self.pipeline.command_compensation, self.pipeline.session.hand_side)
+                              if self.control.native else None)
+                    if scales is not None:
+                        anchor = self.control.forecast()
+                    result = self.solver.process(packet, confirmed_pose=anchor, motor_scales=scales)
                 elif self.solver:
                     result = self.solver.process(packet)
                 elif touch_client:
@@ -291,6 +329,7 @@ class A32WebSession(WebSession):
                 else:
                     result = super().process(packet, touch_client=False)
                 result["direct_mode"] = self.control.direct_mode
+                path = result.pop("_checked_path", None)
                 solved = time.perf_counter()
                 angle_frame = result.pop("_angle_record", None)
                 result["control_accepted"] = False
@@ -321,10 +360,22 @@ class A32WebSession(WebSession):
                             captured = received_monotonic
                             if isinstance(source_age, Real) and math.isfinite(source_age):
                                 captured -= max(0., source_age) / 1000.
-                            accepted = self.control.push(result["pose"], result["sequence"],
-                                generation=generation, captured_monotonic=captured)
+                            segment = {}
+                            if self.control.native and self.control.collision_enabled and self.control.armed:
+                                if path is None or anchor is None:
+                                    raise ValueError("Mink 未提供已校验的轨迹")
+                                segment = {"segment": (anchor, path)}
+                            accepted = self.control.push(result["pose"], result["sequence"], **segment,
+                                generation=generation, captured_monotonic=captured,
+                                motor_scales=active_gains(self.pipeline.command_compensation,
+                                                          self.pipeline.session.hand_side))
                             result["control_accepted"] = accepted is not False
-                            if accepted is False:
+                            if accepted is False and path is not None and path.retain_previous:
+                                mode = result["collision"]["trajectory_mode"]
+                                result["control_skip_reason"] = mode
+                                reason = "错过衔接时间" if mode == "fallback_late" else "新路径未通过检查"
+                                result["control_message"] = f"{reason}，沿已验证的轨迹停稳"
+                            elif accepted is False:
                                 result["control_skip_reason"] = "control_target_rejected"
                                 result["control_message"] = "控制端已丢弃过期或失效目标"
                         elif packet.get("hand") is None or packet["hand"].get("label") != self.pipeline.expected_label:
