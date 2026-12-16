@@ -252,7 +252,7 @@ def test_mink_ruckig_samples_keep_clearance_when_pinch_target_changes(side):
         with pytest.raises(ValueError, match="最小间距"):
             motion.plan(case["unsafe"], case["next_target"], {})
     start = case["start"]
-    gains = active_gains(compensation_settings(), side)
+    gains = active_gains(compensation_settings({"enabled": True}), side)
     for target, scales in [(case["pose"], {}), (case["next_target"], gains), (profile.init_pose(side), {})]:
         end, progress = motion.plan(start, target, scales)
         assert 0 < progress[0] <= progress[-1] == 1.

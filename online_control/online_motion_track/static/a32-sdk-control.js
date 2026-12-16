@@ -7,6 +7,7 @@ export class A32SdkPanel {
     this.state = {}; this.busy = false; this.timer = null; this.serial = 0; this.lastTick = 0;
     this.$ = id => document.getElementById(id);
     for (const [id, action] of [['a32-connect', 'connect'], ['a32-home', 'home'], ['a32-reset-home', 'reset_home'],
+      ['a32-soft-off', 'soft_off'], ['a32-restore-load', 'restore_load'],
       ['a32-arm', 'arm'], ['a32-stop', 'emergency_stop']]) {
       this.$(id).addEventListener('click', () => this.command(action));
     }
@@ -19,7 +20,7 @@ export class A32SdkPanel {
     this.render();
   }
   reset() {
-    this.serial++; clearTimeout(this.timer); this.timer = null; this.state = {}; this.updatedAt = null; this.busy = false; this.lastTick = 0;
+    this.serial++; clearTimeout(this.timer); this.timer = null; this.state = {}; this.powerPending = null; this.updatedAt = null; this.busy = false; this.lastTick = 0;
   }
   update(state, {display = false} = {}) {
     if (!this.enabled || !state) return;
@@ -47,9 +48,17 @@ export class A32SdkPanel {
     const s = this.state, connected = !!s.connected, busy = this.busy;
     const allowed = this.available && (this.side === 'left' || this.side === 'right');
     const homing = !!s.homing_active;
+    const loadBlocked = s.load_state === 'off' || s.load_state === 'unconfirmed';
+    const waiting = {off: '等待软关机回执', on: '等待恢复负载回执'}[s.pending_load];
+    const loadLabel = {on: '已供电', off: '已软关机', unconfirmed: '未确认，请恢复负载'};
+    this.$('a32-load-state').textContent = '12V 负载 · ' + (!connected ? '未连接'
+      : this.powerPending || waiting || loadLabel[s.load_state] || '状态未知');
+    const powerDisabled = !allowed || !connected || busy || homing;
+    this.$('a32-soft-off').disabled = powerDisabled || s.load_state === 'off';
+    this.$('a32-restore-load').disabled = powerDisabled || !!s.armed || s.load_state === 'on';
     const armIssue = !allowed ? '本机 SDK 或手侧不可用' : !connected ? '请先连接 SDK'
-      : !this.isRunning() ? '请先开始识别' : homing ? '自研电机找零中'
-      : s.arm_issue || s.control_telemetry_issue || '';
+      : waiting || (loadBlocked ? '请先恢复 12V 负载' : !this.isRunning() ? '请先开始识别' : homing ? '自研电机找零中'
+      : s.arm_issue || s.control_telemetry_issue || '');
     this.$('a32-sdk-state').textContent = !this.available ? '预览可用 · 实物控制需本机原生 SDK 服务'
       : s.last_error || (homing ? '自研电机找零中' : connected ? s.armed ? 'SDK 实时下发中' : armIssue || '已连接 · 实时下发关闭' : '未连接');
     this.$('a32-connect').textContent = connected ? '断开 SDK' : '连接 SDK';
@@ -57,8 +66,8 @@ export class A32SdkPanel {
     this.$('a32-transport').disabled = connected || busy;
     this.$('a32-address').disabled = connected || busy;
     this.$('a32-address').placeholder = this.$('a32-transport').value === 'eth' ? '192.168.1.100' : 'auto 或 /dev/ttyACM0';
-    this.$('a32-home').disabled = !connected || busy || homing;
-    this.$('a32-reset-home').disabled = !connected || busy;
+    this.$('a32-home').disabled = !connected || busy || homing || loadBlocked;
+    this.$('a32-reset-home').disabled = !connected || busy || loadBlocked;
     this.$('a32-iq').disabled = busy || homing;
     this.$('a32-arm').disabled = busy || (!s.armed && !!armIssue);
     this.$('a32-arm').title = s.armed ? '' : armIssue;
@@ -108,6 +117,8 @@ export class A32SdkPanel {
   async command(action) {
     if (this.busy && action !== 'emergency_stop') return;
     const serial = this.serial;
+    if (action === 'soft_off' && !window.confirm('软关机会停止下发并使机械手卸力，抓取的物品可能掉落。确认软关机？')) return;
+    this.powerPending = {soft_off: '正在软关机…', restore_load: '正在恢复…'}[action];
     this.busy = true; this.render();
     try {
       const current = await this.ensureSession();
@@ -131,10 +142,11 @@ export class A32SdkPanel {
     } catch (error) {
       if (serial === this.serial) {
         this.record('a32_sdk_error', {action,error:error.message,hand_side:this.side});
+        if (this.powerPending) this.begin();
         this.notice(error.message);
       }
     }
-    finally { if (serial === this.serial) { this.busy = false; this.render(); } }
+    finally { if (serial === this.serial) { this.powerPending = null; this.busy = false; this.render(); } }
   }
   async finish(current) {
     clearTimeout(this.timer);

@@ -46,6 +46,15 @@ test('A3.2 v1.2 output requires tracking and connection, and accepts missing or 
       assert.equal(elements.get('a32-sdk-state').textContent, 'SDK 实时下发中');
       panel.update({...panel.state, armed: false, target_ready: false});
       assert.equal(elements.get('a32-arm').disabled, false);
+      for (const pending_load of ['off', 'on']) {
+        panel.update({...panel.state, load_state:'unconfirmed', pending_load});
+        assert.match(elements.get('a32-load-state').textContent, /等待.*回执/);
+        assert.equal(elements.get('a32-arm').disabled, true);
+        assert.equal(elements.get('a32-connect').disabled, false);
+        assert.equal(elements.get('a32-stop').disabled, false);
+      }
+      panel.update({...panel.state, load_state:'on', pending_load:''});
+      assert.equal(elements.get('a32-arm').disabled, false);
       running = false; panel.render();
       assert.equal(elements.get('a32-arm').disabled, true);
       running = true;

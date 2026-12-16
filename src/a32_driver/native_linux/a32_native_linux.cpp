@@ -3,6 +3,7 @@
 #include "protocol.hpp"
 #include "a32_native.hpp"
 #include "a3/Stroke.h"
+#include "a3/detail/Protocol.h"
 #include "a3/Types.h"
 #include "a3/Version.h"
 #include <algorithm>
@@ -65,6 +66,7 @@ static int copyText(const std::string& text, char* out, int capacity) {
 // copies them once, then releases the RX/TX lock before formatting JSON.
 struct PublishedState {
     bool connected{};
+    std::string loadState{"unknown"}, pendingLoad;
     std::string link, error, failedOperation, disconnectReason;
     int errorCode{}, disconnectCode{};
     uint64_t disconnectCount{}, rxOk{}, sendAttempts{}, sendSuccesses{}, sendFailures{};
@@ -112,6 +114,7 @@ struct Context : PublishedState {
         if (tcpClaim>=0) { ::close(tcpClaim); tcpClaim=-1; }
         serialExclusive=false;
         std::lock_guard<std::mutex> lock(stateMutex);
+        loadState="unknown"; pendingLoad.clear();
         connected=false; transportLive=false; receivedAt=0; targetsSet=false;
         hand={}; board={}; firmware={}; rxHz=txHz=0;
         publishSafety();
@@ -121,6 +124,7 @@ struct Context : PublishedState {
         std::lock_guard<std::mutex> lock(stateMutex);
         if (transportLive) {
             transportLive=false; connected=false;
+            loadState="unknown"; pendingLoad.clear();
             ++disconnectCount; disconnectCode=errorCode=code;
             disconnectedAt=nowMs(); disconnectedUnix=unixMs();
             disconnectReason=error=reason;
@@ -171,6 +175,12 @@ struct Context : PublishedState {
                                 if (previousRx && stamp>previousRx) rxHz=1e9/static_cast<double>(stamp-previousRx);
                                 previousRx=stamp;
                             }
+                        } else if (fun==a3::kFunSoftPower) {
+                            a3::SoftPower reply;
+                            if (a3::parseSoftPower(payload.data(),payload.size(),&reply)) {
+                                std::lock_guard<std::mutex> lock(stateMutex);
+                                acceptPowerReply(reply);
+                            }
                         } else if (fun==3) {
                             a32wire::Board decoded;
                             if (a32wire::parse_board(payload,decoded)) {
@@ -217,6 +227,7 @@ struct Context : PublishedState {
     }
     void startConnection(const std::string& name, bool isTcp) {
         { std::lock_guard<std::mutex> lock(stateMutex);
+          loadState="unknown"; pendingLoad.clear();
           link=name; tcp=isTcp; transportLive=true; connected=false; stop.store(false);
           firmware={}; hand={}; board={}; receivedAt=0; previousRx=0; rxOk=0;
           targetsSet=false; error.clear(); errorCode=0; failedOperation.clear(); }
@@ -250,9 +261,58 @@ struct Context : PublishedState {
         targetSelf={};
         targetMit={};
     }
+    void requireLoad() {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        if (loadState=="off" || loadState=="unconfirmed")
+            throw Failure(6,"请先恢复 12V 负载");
+    }
+    void softPower(bool restore) {
+        // Dispatch only. Waiting here would also block STOP and disconnect
+        // on the tracker's command channel. RX publishes the result separately.
+        stopSending();
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            if (!connected) throw Failure(1,"not connected");
+            pendingLoad=restore ? "on" : "off";
+            loadState="unconfirmed";
+            if (failedOperation=="soft_power") { error.clear(); errorCode=0; failedOperation.clear(); }
+        }
+        writeAll(a3::packSoftPower(restore ? a3::kSoftPowerOn : a3::kSoftPowerOff));
+    }
+    // Called by RX with stateMutex held. Ignore unsolicited or stale replies.
+    void acceptPowerReply(const a3::SoftPower& reply) {
+        if (!connected || pendingLoad.empty()) return;
+        auto reject=[&](const char* message) {
+            failedOperation="soft_power"; error=message; errorCode=7;
+            pendingLoad.clear();
+        };
+        switch (reply.status) {
+            case 0: break;
+            case 1: return reject("设备拒绝负载指令");
+            case 2: return reject("电机升级中，无法切换负载");
+            case 3: return reject("负载切换尚未完成，请稍后重试");
+            default: return reject("未知负载指令错误");
+        }
+        if (reply.state>1) return reject("设备返回无效的负载状态");
+        const char* reported=reply.state ? "off" : "on";
+        if (pendingLoad!=reported) {
+            // 0x2D has no request ID. An earlier opposite command may have
+            // replied late. Never enable motion on a mismatched confirmation.
+            failedOperation="soft_power"; error="设备负载状态与请求不符"; errorCode=7;
+            if (reply.state==1) loadState="off";
+            return;
+        }
+        loadState=reported;
+        pendingLoad.clear();
+        // Old joint readings must not seed the next enable after a power cycle.
+        hand={}; receivedAt=0; previousRx=0; rxHz=0;
+        publishSafety();
+        if (failedOperation=="soft_power") { error.clear(); errorCode=0; failedOperation.clear(); }
+    }
     void sendOnce(SendTiming* timing) {
         a32wire::Bytes bytes;
         { std::lock_guard<std::mutex> lock(stateMutex);
+          if (loadState=="off" || loadState=="unconfirmed") throw Failure(6,"请先恢复 12V 负载");
           if (!targetsSet) throw Failure(6,"set explicit targets before sending; connect does not initialize motion");
           if (!firmware.valid && (targetMit[0]!=0.f || targetMit[1]!=0.f)) {
               targetsSet=false;
@@ -442,9 +502,15 @@ API int a32_set_motion_timeout(Context* c, int ms) noexcept {
         c->motionWriteTimeout=std::chrono::milliseconds(ms);
     });
 }
+API int a32_soft_power(Context* c,int restore) noexcept {
+    return invoke(c,"soft_power",[&] {
+        if (restore!=0 && restore!=1) throw Failure(6,"invalid load command");
+        c->softPower(restore!=0);
+    });
+}
 API int a32_enable_all(Context* c,int enabled) noexcept {
     return invoke(c,"enable_all",[&] {
-        if (enabled) c->writeAll(a32wire::enable());
+        if (enabled) { c->requireLoad(); c->writeAll(a32wire::enable()); }
         else c->stopSending();
     });
 }
@@ -452,12 +518,14 @@ API int a32_home_slot(Context* c,int slot,float iq) noexcept {
     return invoke(c,"home_slot",[&] {
         if (slot<0 || slot>=18) throw Failure(5,"invalid self motor slot (0..17)");
         if (!std::isfinite(iq) || iq<=0) throw Failure(6,"homing current must be positive finite motor counts");
+        c->requireLoad();
         c->writeAll(a32wire::home(slot,false,iq));
     });
 }
 API int a32_home_reset_slot(Context* c,int slot) noexcept {
     return invoke(c,"home_reset_slot",[&] {
         if (slot<0 || slot>=18) throw Failure(5,"invalid self motor slot (0..17)");
+        c->requireLoad();
         c->writeAll(a32wire::home(slot,true,0));
     });
 }
@@ -484,6 +552,8 @@ API int a32_state(Context* c,char* out,int capacity) noexcept {
         }
         std::ostringstream s; s << std::setprecision(9) << std::boolalpha;
         s << "{\"connected\":" << state.connected << ",\"streaming\":false,\"sdk_version\":" << quote(a3::sdkVersion())
+          << ",\"load_state\":" << quote(state.loadState)
+          << ",\"pending_load\":" << quote(state.pendingLoad)
           << ",\"native_implementation\":\"a3-sdk-protocol-linux-abi2/1.0\",\"link\":" << quote(state.link)
           << ",\"telemetry_format\":\"a32-native-sdk-state/v2\",\"telemetry_units\":{\"self_current\":\"A\",\"external_current\":\"A\"}"
           << ",\"rx_mask\":" << state.hand.mask << ",\"rx_ok\":" << state.rxOk << ",\"rx_hz\":"; number(s,state.rxHz);

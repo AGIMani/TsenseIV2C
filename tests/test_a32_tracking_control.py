@@ -690,3 +690,53 @@ def test_web_session_can_arm_without_telemetry_for_each_source(source, monkeypat
         assert len(device.writes) == 1
     finally:
         session.close()
+
+
+def test_soft_power_stops_native_writes_and_restores_without_arming(tmp_path):
+    import queue
+    from a32_driver.native_linux.tests.test_offline import Device, HOST_QUERY, frame
+    from online_control.online_motion_track.a32.session import A32WebSession
+
+    peer = Device("tcp")
+    session = A32WebSession(log_dir=tmp_path)
+    try:
+        session.command("connect", {"transport": "eth", "host": "127.0.0.1", "port": peer.port})
+        assert peer.next() == HOST_QUERY
+        session.command("tracking_start", {})
+        assert session.command("arm", {"enabled": True})["armed"]
+        with pytest.raises(ValueError, match="先停止下发"):
+            session.command("restore_load", {})
+        def confirmed(expected):
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                state = session.status()
+                if not state["pending_load"] and state["load_state"] == expected:
+                    return state
+                time.sleep(.01)
+            pytest.fail(f"missing {expected} load acknowledgement")
+
+        pending = session.command("soft_off", {})
+        assert pending["pending_load"] == "off" and not pending["armed"]
+        # Drain writes already sent before the explicit stop.
+        packet = peer.next()
+        while packet[5] != 0x2D:
+            packet = peer.next()
+        assert packet == frame(0x2D, bytes([1]))
+        peer.send(frame(0x2D, bytes([0, 1])))
+        off = confirmed("off")
+        assert off["connected"] and not off["armed"]
+        assert not off["command_ready"] and not off["enabled"]
+        for action in ("arm", "home", "reset_home"):
+            with pytest.raises(ValueError, match="恢复"):
+                session.command(action, {"enabled": True})
+        pending = session.command("restore_load", {})
+        assert pending["pending_load"] == "on" and not pending["armed"]
+        assert peer.next() == frame(0x2D, bytes([2]))
+        peer.send(frame(0x2D, bytes([0, 0])))
+        on = confirmed("on")
+        assert on["connected"] and not on["armed"] and not on["enabled"]
+        with pytest.raises(queue.Empty):
+            peer.frames.get(timeout=.05)
+    finally:
+        session.close()
+        peer.close()

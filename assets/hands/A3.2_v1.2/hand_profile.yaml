@@ -18,4 +18,4 @@ mirror_axis: y
 collision_scope: different_fingers_only
 retarget_backend: tsensei-retarget
 retarget:
-  pinch_enabled: true
+  pinch_enabled: false

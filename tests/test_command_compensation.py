@@ -13,13 +13,20 @@ from online_control.online_motion_track.main import StaleFrameError, WebSession
 from test_web_v3_2 import packet
 
 
+def test_no_slot_compensation_without_explicit_opt_in():
+    for settings in (compensation_settings(), compensation_settings({"gains": {"index_MCP_joint": 1.5}})):
+        assert settings["enabled"] is False
+        for side in ("left", "right"):
+            assert active_gains(settings, side) == {}
+
+
 @pytest.mark.parametrize("side", ["left", "right"])
 @pytest.mark.parametrize("gain", [0., .8, 1., 1.2, 2.])
 def test_gains_apply_once_after_conversion_and_clamp_slots(side, gain):
     device = A32Device(side, model_id="A3.2_v1.2")
     pose = {n: (-.22 if "swing" in n else .95) for n in device.joint_limits()}
     before = dict(pose)
-    options = {"gains": dict.fromkeys(compensation_settings()["gains"], gain), "fingers": {"ring": False}}
+    options = {"enabled": True, "gains": dict.fromkeys(compensation_settings()["gains"], gain), "fingers": {"ring": False}}
     scales = active_gains(compensation_settings(options), side)
     raw = device.prepare_targets(pose, clamp=False)
     out = device.prepare_targets(pose, clamp=False, control=True, motor_scales=scales)
@@ -75,7 +82,7 @@ def test_invalid_compensation_rejected(options):
 @pytest.mark.parametrize('side', ['left', 'right'])
 def test_all_joint_gains_are_session_local_and_bounded(side, monkeypatch):
     defaults = compensation_settings()
-    options = {'gains': dict.fromkeys(defaults['gains'], 2.), 'fingers': {'index': False}}
+    options = {'enabled': True, 'gains': dict.fromkeys(defaults['gains'], 2.), 'fingers': {'index': False}}
     session = WebSession(side, recording=False, command_compensation=options)
     try:
         model = session.pipeline.session
@@ -115,7 +122,7 @@ def test_sdk_solver_keeps_raw_pose_across_live_slot_edits(tmp_path, monkeypatch)
         disabled = session.process(request)
         assert disabled['tracking'] and disabled['pose'] == disabled['retarget_joint_angles_rad']
         app.a32_command(dict(session=created['session'], action='tracking_start',
-                             command_compensation={'gains': {'index_PIP_joint': .5}}))
+                             command_compensation={'enabled': True, 'gains': {'index_PIP_joint': .5}}))
         session.reset_metric_source()
         updated = session.process(request)
         assert updated['tracking'] and updated['retarget_joint_angles_rad'][name] > .1
@@ -154,7 +161,7 @@ def test_live_compensation_preserves_frame_order_and_rejects_stale_edits(tmp_pat
         raw = {**model.pose, name: .5}
         monkeypatch.setattr(model, "retarget", lambda *a, **kw: dict(raw))
         assert session.process(packet(world, "right"))["pose"][name] == pytest.approx(.5)
-        edit = {"gains": {"index_MCP_joint": .8}}
+        edit = {"enabled": True, "gains": {"index_MCP_joint": .8}}
         response = session.update_compensation(edit, 2)
         assert session.update_compensation(edit, 2) == response
         for options, revision in [({"enabled": False}, 1), ({"enabled": False}, 2),
@@ -176,13 +183,14 @@ def test_live_compensation_preserves_frame_order_and_rejects_stale_edits(tmp_pat
 @pytest.mark.parametrize('side', ['left', 'right'])
 @pytest.mark.parametrize('direct', [False, True])
 def test_a3_collision_and_direct_modes_receive_unscaled_angles(model, side, direct, monkeypatch):
-    session = WebSession(side, recording=False, model_id=model, collision_mode='off')
+    session = WebSession(side, recording=False, model_id=model, collision_mode='off',
+                         command_compensation={'enabled': True})
     try:
         session.direct_mode = direct
         session.pipeline.collision_bypass = direct
         pipeline = session.pipeline
         name = f'{side}_hand_index_PIP_joint'
-        expected = active_gains(compensation_settings(), side)
+        expected = active_gains(session.pipeline.command_compensation, side)
         raw = {**pipeline.session.pose, **dict.fromkeys(expected, .5)}
         monkeypatch.setattr(pipeline.session, 'retarget', lambda *a, **kw: dict(raw))
         seen = []

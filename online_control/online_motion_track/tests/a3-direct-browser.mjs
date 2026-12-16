@@ -12,7 +12,7 @@ let available=true, minkAvailable=true, sequence=0;
 const pose=q=>({[joint]:q});
 function hardware(s){return {model_id:s.model_id,hand_side:'left',direct_mode:s.direct_mode,
   ruckig_enabled:!s.direct_mode,collision_protection_enabled:!s.direct_mode&&s.collision_mode!=='off',
-  collision_mode:s.collision_mode,armed:!!s.armed,connected:!!s.connected,
+  collision_mode:s.collision_mode,armed:!!s.armed,connected:!!s.connected,load_state:s.load_state,
   command_joint_angles_rad:pose(0),ruckig_joint_angles_rad:pose(0),
   linear_strokes_mm:{},rotary_positions_deg:{},target_ready:true,sample_ticks:0,
   local_send_hz:0,server_time:performance.now()/1000,browser_epoch:1,tracking_transition:{phase:'tracking'}};}
@@ -29,7 +29,7 @@ const server=createServer(async(req,res)=>{
       const body=text?JSON.parse(text):{};calls.push({path:pathname,...body});
       const s=sessions.get(body.session);let result;
       if(pathname==='/api/health')result={models,a30_control_available:available,a32_control_available:available,
-        command_compensation:{max_gain:2,defaults:{enabled:true,
+        command_compensation:{max_gain:2,defaults:{enabled:false,
           fingers:{thumb:true,index:true,mid:true,ring:true,pinky:true},gains:{index_PIP_joint:1.1,pinky_DIP_joint:.8}}},
         a32_collision_modes:Object.fromEntries(models.map(m=>[m,minkAvailable ? ['off','mink'] : ['off']]))};
       else if(pathname==='/api/session'){
@@ -46,6 +46,8 @@ const server=createServer(async(req,res)=>{
             command_joint_angles_rad:pose(0),hardware:available?hardware(s):null}};
       }else if(pathname.endsWith('/control')){
         if(body.action==='disconnect'){s.connected=false;s.armed=false;}
+        if(body.action==='soft_off'){s.armed=false;s.load_state='off';}
+        if(body.action==='restore_load')s.load_state='on';
         if(body.action==='arm')s.armed=!!body.enabled;
         result=hardware(s);
       }else if(pathname==='/api/stop'){s.stopped=true;s.armed=false;result={ok:true};}
@@ -72,6 +74,8 @@ try{
   for(const hasControl of [true,false])for(const model of models){
     available=hasControl;
     const page=await browser.newPage();latestPage=page;page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
+    if(hasControl) await page.addInitScript(()=>localStorage.setItem('command-compensation-v1:A3.2_v1.2:left',
+      JSON.stringify({enabled:true,gains:{index_PIP_joint:1.23}})));
     await page.goto(`http://127.0.0.1:${server.address().port}/?model=${model}&source=webxr`);
     await page.waitForFunction(()=>window.directTest&&!document.querySelector('#direct-preview').disabled);
     assert.deepEqual(await page.locator('#hand-model option').evaluateAll(options => options.map(option => option.value)), ['A3.2_v1.2']);
@@ -80,7 +84,10 @@ try{
     assert.match(await page.locator('#direct-preview-note').textContent(),hasControl?/Ruckig 限速/:/预览模式/);
     await page.locator('#gain-edit').click();
     const indexGain=page.locator('#gain-index_PIP_joint');
-    assert.equal(await indexGain.inputValue(),'1.1');
+    assert.equal(await indexGain.inputValue(),hasControl?'1.23':'1.1');
+    assert(!await page.locator('#gain-enabled').isChecked());
+    assert(await indexGain.isDisabled());
+    await page.locator('label:has(#gain-enabled)').click();
     await indexGain.fill('1.35');
     await page.locator('#gain-pinky').uncheck();
     assert(await page.locator('#gain-pinky_DIP_joint').isDisabled());
@@ -137,6 +144,18 @@ try{
     assert.equal(await page.evaluate(()=>directTest.session.session),id);
     assert.equal(!!sessions.get(id).armed,hasControl);
     assert(!calls.slice(liveStart).some(c=>c.path==='/api/stop'||c.action==='tracking_start'||c.action==='arm'));
+    if(hasControl){
+      assert(await page.locator('#a32-restore-load').isDisabled());
+      page.once('dialog',dialog=>dialog.accept());
+      await page.locator('#a32-soft-off').click();
+      await page.waitForFunction(()=>directTest.sdk.state.load_state==='off');
+      assert(await page.locator('#a32-arm').isDisabled());
+      assert(await page.locator('#a32-home').isDisabled());
+      await page.locator('#a32-restore-load').click();
+      await page.waitForFunction(()=>directTest.sdk.state.load_state==='on');
+      assert(!sessions.get(id).armed);
+      assert(await page.locator('#a32-arm').isEnabled());
+    }
     const before=calls.length;
     await page.locator('label:has(#direct-preview)').click();
     await page.waitForFunction(()=>!document.querySelector('#direct-preview').disabled&&directTest.session===null);
@@ -147,7 +166,7 @@ try{
     assert.equal(await page.locator('#collision-mode').isDisabled(),false);
     assert.equal(await page.locator('#collision-mode').inputValue(),'off');
     await page.locator('#collision-mode').selectOption('mink');
-    await page.locator('label:has(#gain-enabled)').click();
+    assert(!await page.locator('#gain-enabled').isChecked());
     assert(await indexGain.isDisabled());
     await page.locator('#start').click();
     await page.waitForFunction(()=>directTest.active&&directTest.session!==null);

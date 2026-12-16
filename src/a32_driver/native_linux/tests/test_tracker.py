@@ -208,6 +208,65 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(sample["pose"], [q[name] for name in client.names])
         client.stop()
 
+    def test_soft_power_requires_matching_reply_and_never_enables_motors(self):
+        profile = load_hand_profile()
+        for kind in ("tcp", "usb"):
+            with self.subTest(kind=kind):
+                device = A32Device("left", model_id=profile.model_id)
+                client = TrackerClient(device)
+                peer = Device(kind, reply=False)
+                try:
+                    peer.connect(client)
+                    self.assertEqual(peer.next(), HOST_QUERY)
+                    self.assertEqual(client.get_state()["load_state"], "unknown")
+
+                    def request(op, cmd):
+                        client.command(f"{op} {client.epoch}")
+                        self.assertEqual(peer.next(), frame(0x2D, bytes([cmd])))
+                        state = client.get_state()
+                        self.assertEqual(state["pending_load"], "off" if cmd == 1 else "on")
+                        self.assertEqual(state["load_state"], "unconfirmed")
+
+                    def confirmed():
+                        state = client.get_state()
+                        return state if not state["pending_load"] else None
+
+                    request("SOFT_OFF", 1)
+                    peer.send(frame(0x2D, bytes([0])))
+                    client.stop()
+                    if kind == "tcp":
+                        # The firmware may reply after the former 800 ms deadline.
+                        time.sleep(.95)
+                        state = client.get_state()
+                        self.assertEqual(state["pending_load"], "off")
+                        self.assertFalse(state["last_error"])
+                    peer.send(frame(0x2D, bytes([0, 1])), fragmented=True)
+                    self.assertEqual(wait_for(confirmed)["load_state"], "off")
+                    with self.assertRaises(A32DriverError):
+                        client.command(f"ENABLE_HOME {client.epoch}")
+                    request("RESTORE_LOAD", 2)
+                    peer.send(frame(0x2D, bytes([3, 1])))
+                    self.assertIn("尚未完成", wait_for(confirmed)["last_error"])
+                    self.assertEqual(client.get_state()["load_state"], "unconfirmed")
+                    request("RESTORE_LOAD", 2)
+                    peer.send(frame(0x2D, bytes([0, 1])))
+                    wait_for(lambda: "不符" in client.get_state()["last_error"])
+                    self.assertEqual(client.get_state()["load_state"], "off")
+                    peer.send(frame(0x2D, bytes([0, 0])))
+                    restored = wait_for(confirmed)
+                    self.assertEqual(restored["load_state"], "on")
+                    self.assertTrue(restored["connected"])
+                    self.assertFalse(restored["last_error"])
+                    self.assertFalse(client.status()["armed"])
+                    request("SOFT_OFF", 1)
+                    client.disconnect()
+                    self.assertFalse(client.get_state()["pending_load"])
+                    with self.assertRaises(queue.Empty):
+                        peer.frames.get(timeout=.05)
+                finally:
+                    client.close()
+                    peer.close()
+
     def test_right_direct(self):
         self.exercise("right", True)
 

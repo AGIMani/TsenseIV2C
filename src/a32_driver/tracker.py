@@ -254,6 +254,13 @@ class TrackingDevice(A32Device):
         # book-keeping to the next SDK snapshot if telemetry holds its lock.
         self._tracking_revoked.set()
 
+    def soft_power(self, *, restore, epoch):
+        with self._lock:
+            self._stop_commands()
+            self._home_reset_pending = False
+            self.tracker.command(f"{'RESTORE_LOAD' if restore else 'SOFT_OFF'} {epoch}")
+            self._last_error = ""
+
     def stop_tracking(self):
         self.tracker.stop()
         self.revoke_tracking()
@@ -263,7 +270,10 @@ class TrackingDevice(A32Device):
             if self._tracking_revoked.is_set():
                 self._stop_commands()
                 self._tracking_revoked.clear()
-            return super().get_state()
+            state = super().get_state()
+            if state.get("load_state") in ("off", "unconfirmed"):
+                state.update(ready=False, command_ready=False, feedback_valid=False)
+            return state
 
     status = get_state
 

@@ -405,6 +405,12 @@ class Service {
             end(in); revoke();
             if (op=="CLOSE") done=true;
             if (op=="DISCONNECT") check(a32_disconnect(device.get()));
+        } else if (op=="SOFT_OFF" || op=="RESTORE_LOAD") {
+            if (read<int64_t>(in)!=epoch) throw std::runtime_error("obsolete load request");
+            end(in);
+            if (armed) throw std::runtime_error("stop tracking before switching load");
+            revoke();
+            check(a32_soft_power(device.get(),op=="RESTORE_LOAD"));
         } else if (op=="RESET_SOURCE") {
             end(in);
             sourceStartNs=nowNs();

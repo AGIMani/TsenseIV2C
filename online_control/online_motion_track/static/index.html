@@ -142,7 +142,7 @@
           <div id="gain-editor" hidden>
             <div id="gain-groups"></div>
             <div class="gain-toolbar">
-              <span id="gain-help">倍率作用于 SDK 槽位（直线 mm、旋转 °），范围 0–2，1 为原值。开启 Mink 后，调整从下一条有效轨迹生效。左右手设置分别保存在本机浏览器。</span>
+              <span id="gain-help">补偿默认关闭。倍率作用于 SDK 槽位（直线 mm、旋转 °），范围 0–2，1 为原值。开启 Mink 后，调整从下一条有效轨迹生效。左右手设置分别保存在本机浏览器。</span>
               <button type="button" class="secondary" id="gain-reset">恢复默认系数</button>
             </div>
           </div>
@@ -161,6 +161,12 @@
             <button id="a32-arm" class="secondary" disabled>开启实时下发</button>
             <button id="a32-stop" class="danger" disabled>停止下发</button>
           </div>
+          <div class="hardware-controls">
+            <button type="button" id="a32-soft-off" class="danger" disabled>软关机</button>
+            <button type="button" id="a32-restore-load" class="secondary" disabled>恢复负载</button>
+            <span id="a32-load-state" role="status">12V 负载 · 未连接</span>
+          </div>
+          <p class="hardware-note">软关机会卸力并切断关节和手指的 12V 供电，SDK 保持连接。恢复负载后需手动开启下发。</p>
           <p id="a32-sdk-detail" class="hardware-note"></p>
           <p class="hardware-note">A3.2 停止操作只停止后续下发，不发送失能；设备可能继续执行已接收的命令或找零。</p>
         </section>

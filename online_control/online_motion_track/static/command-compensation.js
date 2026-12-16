@@ -73,9 +73,17 @@ export class CommandCompensation {
   }
 
   load(model, side) {
-    this.key = "command-compensation-v1:" + model + ":" + side;
+    const suffix = model + ":" + side;
+    this.key = "command-compensation-v2:" + suffix;
     let saved;
-    try { saved = JSON.parse(localStorage.getItem(this.key)); } catch { /* Storage may be unavailable. */ }
+    try {
+      saved = JSON.parse(localStorage.getItem(this.key));
+      if (!saved) {
+        // Keep calibrated gains, but do not inherit the former opt-out switch.
+        const old = JSON.parse(localStorage.getItem("command-compensation-v1:" + suffix));
+        if (old) saved = {...old, enabled: false};
+      }
+    } catch { /* Storage may be unavailable. */ }
     this.fill(saved || this.defaults);
   }
 

@@ -143,6 +143,8 @@ class A32WebSession(WebSession):
         elif action == "arm":
             self.control.arm(data.get("enabled"), prepare_seed=self._prepare_seed,
                              expected_generation=expected_generation)
+        elif action in ("soft_off", "restore_load"):
+            self.control.soft_power(restore=action == "restore_load", expected_generation=expected_generation)
         elif action in ("home", "reset_home"):
             self.control.home(reset=action == "reset_home", slot=data.get("slot"),
                               iq_counts=data.get("iq_counts", 80), expected_generation=expected_generation)

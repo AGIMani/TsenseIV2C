@@ -21,7 +21,7 @@ def compensation_settings(options=None, *, current=None):
         options = {}
     if not isinstance(options, dict) or options.keys() - {"enabled", "fingers", "gains"}:
         raise ValueError("下发补偿参数无效")
-    enabled = options.get("enabled", current["enabled"] if current else True)
+    enabled = options.get("enabled", current["enabled"] if current else False)
     fingers = options.get("fingers", {})
     gains = options.get("gains", {})
     if (not isinstance(enabled, bool) or not isinstance(fingers, dict)

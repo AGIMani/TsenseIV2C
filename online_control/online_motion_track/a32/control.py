@@ -340,6 +340,8 @@ class A32Control(SafeTrajectoryMixin):
         return ""
 
     def arm_issue(self, state):
+        if state.get("load_state") in ("off", "unconfirmed"):
+            return "请先恢复 12V 负载"
         if not self.tracking_started:
             return "请先开始识别"
         if not self.native and not self.direct_mode and self.mode == "mink" and self.guard is None:
@@ -420,7 +422,32 @@ class A32Control(SafeTrajectoryMixin):
             if not self.last_error and not self.finger_holds:
                 self.phase = "holding"
 
+    def soft_power(self, *, restore, expected_generation):
+        if not self.native:
+            raise ValueError("负载控制需要本机 Track 原生 SDK")
+        state = self.device.get_state()
+        with self.lock:
+            if expected_generation != self.generation:
+                raise ValueError("负载请求已过期")
+            if not state.get("connected"):
+                raise ValueError("请先连接 SDK")
+            if state.get("homing_active"):
+                raise ValueError("请等待找零结束后再切换负载")
+            if restore and self.armed:
+                raise ValueError("请先停止下发再恢复负载")
+            # Retire the previous path and stop the writer before switching rails.
+            self.stop()
+            epoch = self.native.epoch
+            self.telemetry_seen = False
+        try:
+            self.device.soft_power(restore=restore, epoch=epoch)
+        finally:
+            self._read_state()
+        self.last_error = ""
+
     def home(self, *, reset=False, slot=None, iq_counts=80., expected_generation=None):
+        if self.native and self.device.get_state().get("load_state") in ("off", "unconfirmed"):
+            raise ValueError("请先恢复 12V 负载")
         with self.lock:
             if expected_generation is not None and self.generation != expected_generation:
                 raise ValueError("A3.2 homing request belongs to a retired generation")
