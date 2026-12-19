@@ -39,10 +39,11 @@ def _camera_age_at_receive(packet, received_unix_ms):
 
 class A32WebSession(WebSession):
     def __init__(self, side="left", recording=False, log_dir=None, collision_mode="off", *, model_id="A3.2_v1.2",
-                 input_source="mediapipe", command_compensation=None):
+                 input_source="mediapipe", command_compensation=None, pinch_enabled=None):
         angle_log_dir = log_dir if log_dir is not None else control_log_directory({"model_id": model_id})
         super().__init__(side, recording, angle_log_dir, collision_mode, model_id=model_id,
-                         input_source=input_source, command_compensation=command_compensation)
+                         input_source=input_source, command_compensation=command_compensation,
+                         pinch_enabled=pinch_enabled)
         self.lock = threading.RLock()
         self._pending_solve = None
         self.solver = None
@@ -53,7 +54,8 @@ class A32WebSession(WebSession):
             if self.control.thread.is_alive() and (self.control.native is not None or not recording):
                 from .solver_process import SolverProcess
                 self.solver = SolverProcess(side=side, collision_mode=collision_mode,
-                    model_id=model_id, input_source=input_source, return_angle_frame=recording)
+                    model_id=model_id, input_source=input_source, pinch_enabled=self.pinch_enabled,
+                    return_angle_frame=recording)
         except Exception:
             if hasattr(self, 'control'):
                 self.control.close()
@@ -63,6 +65,7 @@ class A32WebSession(WebSession):
     def description(self):
         return {"model_id": self.model_id, "pose": self.pipeline.session.pose,
                 "camera_freshness_limit_ms": self.control.INPUT_TIMEOUT * 1000,
+                "pinch_enabled": self.pinch_enabled,
                 "input_source": self.input_source,
                 "command_compensation": self.pipeline.command_compensation,
                 "init_pose": self.pipeline.session.profile.init_pose(self.pipeline.session.hand_side),
@@ -102,6 +105,7 @@ class A32WebSession(WebSession):
             if action == "connect" and not device.is_connected:
                 self.control.start_recording(transport=data.get("transport", "usb"),
                     command_compensation=self.pipeline.command_compensation,
+                    pinch_enabled=self.pinch_enabled,
                     input_source=self.input_source,
                     camera_source=self.camera_source if getattr(self, "camera_source", None) in CAMERA_SOURCES else
                     {"webxr": "quest3-webxr", "wuji_glove": "wuji-glove", "manus_glove": "manus-glove", "leapmotion": "leap-motion-2", "realsense_rgbd": "realsense-rgbd"}.get(self.input_source, "browser-webcam"))
@@ -167,6 +171,12 @@ class A32WebSession(WebSession):
         else:
             raise ValueError("未知 A3.2 操作")
 
+    def _apply_pinch(self, enabled):
+        if self.solver:
+            self.solver.call("set_pinch", enabled)
+        super()._apply_pinch(enabled)
+        self.control.record_event("pinch", pinch_enabled=enabled)
+
     def _apply_compensation(self, settings, revision):
         super()._apply_compensation(settings, revision)
         self.control.record_event("command_compensation", revision=revision, command_compensation=settings)
@@ -216,6 +226,7 @@ class A32WebSession(WebSession):
                    "capture_unix_ms": packet["capture_unix_ms"],
                    "tracking_session_id": packet.get("session"), "input_source": self.input_source,
                    "direct_mode": self.control.direct_mode,
+                   "pinch_enabled": result["pinch_enabled"],
                    "mediapipe_filter_enabled": result.get("mediapipe_filter_enabled")}
         if self.input_source in ("webxr", "wuji_glove", "manus_glove", "leapmotion", "realsense_rgbd"):
             self.control.record_event(f"{self.input_source}_raw", **details, raw_webxr=packet.get("raw_webxr"), raw_wuji=packet.get("raw_wuji"), raw_manus=packet.get("raw_manus"), raw_leapmotion=packet.get("raw_leapmotion"),

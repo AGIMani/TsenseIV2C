@@ -8,7 +8,7 @@
    按提示自行安装缺失系统依赖后，选择一个或全部环境：
    bash migration/ubuntu/install.sh all
    # 也可以选择 track 或 play
-   track/all 会安装固定版本 TsenseIRetarget 1.1.0 Linux x86_64 动态库。
+   track/all 会安装固定版本 TsenseIRetarget 1.2.0（codex/sdk-binary，335de1b） Linux x86_64 动态库。
    已有 track 环境可执行 bash migration/ubuntu/install-retarget-sdk.sh 后重启。
    离线时在命令后附上同一版本的完整上游 SDK 目录。
 

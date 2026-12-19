@@ -123,7 +123,7 @@ class StaleFrameError(ValueError):
 class WebSession:
     model_id = MODEL_ID
     def __init__(self, side="left", recording=True, log_dir=None, collision_mode="off", *, model_id=MODEL_ID,
-                 input_source="mediapipe", command_compensation=None):
+                 input_source="mediapipe", command_compensation=None, pinch_enabled=None):
         if input_source not in INPUT_SOURCES:
             raise ValueError("关键点来源必须为 mediapipe、webxr、wuji_glove、manus_glove、leapmotion 或 realsense_rgbd")
         self.input_source = input_source
@@ -139,6 +139,7 @@ class WebSession:
         if collision_mode == "mink" and not mink_available(model_id):
             raise ValueError("缺少 C++ Mink 求解库、MuJoCo 或模型，请重建 track 原生组件")
         self.pipeline = MediaPipeHandPipeline(side, collision_mode, model_id=model_id,
+                                              retarget_options=None if pinch_enabled is None else {"pinch_enabled": pinch_enabled},
                                               command_compensation=command_compensation)
         self.compensation_revision = 0
         self.lock = threading.Lock()
@@ -152,6 +153,25 @@ class WebSession:
         self.recorder = SessionRecorder(log_dir or HERE / "logs", self.pipeline,
             camera_source=RECORDING_SOURCES.get(input_source, "browser-webcam"),
             smoothing=input_source == "mediapipe", input_source=input_source) if recording else None
+
+    @property
+    def pinch_enabled(self):
+        return self.pipeline.session.retargeter.config.pinch_enabled
+
+    def update_pinch(self, enabled):
+        if not isinstance(enabled, bool):
+            raise ValueError("pinch_enabled 必须为布尔值")
+        with self.lock:
+            if self.closed:
+                raise ValueError("会话已停止，请重新开始")
+            if enabled != self.pinch_enabled:
+                self._apply_pinch(enabled)
+                if self.recorder:
+                    self.recorder.record_pinch(enabled)
+            return {"pinch_enabled": self.pinch_enabled}
+
+    def _apply_pinch(self, enabled):
+        self.pipeline.session.retargeter.set_pinch_enabled(enabled)
 
     def update_compensation(self, options, revision):
         """Apply between solves. An older request must never replace a newer edit."""
@@ -251,6 +271,7 @@ class WebSession:
             if touch_client:
                 self.last_seen = time.monotonic()
             return json_safe({"sequence": sequence, "tracking": result.tracking,
+                              "pinch_enabled": self.pinch_enabled,
                               "direct_mode": self.direct_mode,
                               "mediapipe_filter_enabled": input_source == "mediapipe" and filter_enabled,
                               "source": input_source, "depth_source": result.depth_source,
@@ -379,6 +400,8 @@ class Application:
         if input_source not in INPUT_SOURCES:
             raise ValueError("输入源必须为 mediapipe、webxr、wuji_glove、manus_glove、leapmotion 或 realsense_rgbd")
         direct_mode = data.get("direct_mode", False)
+        if "pinch_enabled" in data and not isinstance(data["pinch_enabled"], bool):
+            raise ValueError("pinch_enabled 必须为布尔值")
         if not isinstance(direct_mode, bool):
             raise ValueError("direct_mode 必须为布尔值")
         model_id = data.get("model_id", MODEL_ID)
@@ -402,11 +425,13 @@ class Application:
                 from online_control.online_motion_track.a32.session import A32WebSession
                 session = A32WebSession(data.get("side", "left"),
                     bool(data.get("recording", True)), self.log_dir,
+                    pinch_enabled=data.get("pinch_enabled"),
                     collision_mode=data.get("collision_mode", self.collision_mode), model_id=model_id,
                     input_source=input_source, command_compensation=data.get("command_compensation"))
             else:
                 session = WebSession(data.get("side", "left"),
                                      False if self.public else bool(data.get("recording", True)), self.log_dir,
+                                     pinch_enabled=data.get("pinch_enabled"),
                                      collision_mode=data.get("collision_mode", self.collision_mode),
                                      model_id=model_id, input_source=input_source,
                                      command_compensation=data.get("command_compensation"))
@@ -431,6 +456,7 @@ class Application:
         if hasattr(session, "control"):
             return {"session": token, **session.description()}
         return {"session": token, "model_id": model_id, "pose": session.pipeline.session.pose,
+                "pinch_enabled": session.pinch_enabled,
                 "command_compensation": session.pipeline.command_compensation,
                 "direct_mode": session.direct_mode,
                 "actuation": session.pipeline.stroke_mapper.description(),
@@ -1114,6 +1140,7 @@ class Handler(BaseHTTPRequestHandler):
                             "wuji_transport": self.application.wuji.source,
                             "manus_transport": "manus_sdk", "manus_mode": self.application.manus.client.mode,
                             "control_chain_revision": "a32-v12",
+                            "pinch_enabled": load_hand_profile(MODEL_ID).retarget_options.get("pinch_enabled", True),
                             "command_compensation": {"defaults": compensation_settings(), "max_gain": MAX_GAIN},
                             "downlink_sha256": downlink_version(),
                             "a32_control_available": a32_control_available() and not self.application.public,
@@ -1230,15 +1257,18 @@ class Handler(BaseHTTPRequestHandler):
                 if self.application.public and owner == "127.0.0.1":
                     owner = str(ipaddress.ip_address(self.headers.get("X-Real-IP", owner)))
                 response = self.application.create(data, owner)
-            elif self.path == "/api/command-compensation":
+            elif self.path in ("/api/command-compensation", "/api/pinch"):
                 session = self.application.get(data["session"])
                 if isinstance(session, CalibrationSession):
-                    raise ValueError("下发补偿需要手势跟踪会话")
+                    raise ValueError("该设置需要手势跟踪会话")
                 if hasattr(session, "control") and (
                         not origin_header or not ipaddress.ip_address(self.client_address[0]).is_loopback):
                     self.send_json({"error": "SDK 控制接口仅接受本机同源页面"}, 403)
                     return
-                response = session.update_compensation(data["command_compensation"], data["revision"])
+                if self.path == "/api/pinch":
+                    response = session.update_pinch(data.get("pinch_enabled"))
+                else:
+                    response = session.update_compensation(data["command_compensation"], data["revision"])
             elif self.path == "/api/frame":
                 response = self.application.frame(data)
             elif self.path in ("/api/leap-camera/frame", "/api/realsense/frame"):

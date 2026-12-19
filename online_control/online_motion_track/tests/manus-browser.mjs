@@ -60,6 +60,19 @@ try {
   await page.locator('#start').click();await running();
   assert.match(await page.locator('#skeleton-status').textContent(),/Manus.*21 点/);
   assert(results.some(s=>s.update.source==='manus_glove'&&s.update.tracking));
+  const pinch = page.locator('#pinch-enabled');
+  const initialPinch = await pinch.isChecked();
+  for (const enabled of [!initialPinch, initialPinch]) {
+    const next = page.waitForResponse(async response => {
+      if (!response.url().endsWith('/api/manus/frame') || !response.ok()) return false;
+      const {update} = await response.json();
+      return update?.tracking && update.pinch_enabled === enabled;
+    });
+    await page.locator('label:has(#pinch-enabled)').click();
+    const frame = await (await next).json();
+    assert.deepEqual(frame.hand.world, results.find(s=>s.update.tracking).hand.world);
+    assert.equal(await pinch.isChecked(), enabled);
+  }
   assert.equal(await page.evaluate(()=>window.cameraRequests),0);
   await mkdir(root+'.work/manus',{recursive:true});
   await page.screenshot({path:root+'.work/manus/left.png',fullPage:true});

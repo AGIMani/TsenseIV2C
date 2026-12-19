@@ -42,6 +42,10 @@ try {
   await page.goto((process.env.WEB_URL||'http://127.0.0.1:18866')+`/?source=${adb?'quest_adb':'webxr'}`);
   await page.waitForFunction(()=>!document.querySelector('#start').disabled);
   assert.equal(await page.locator('#input-source').inputValue(),adb?'quest_adb':'webxr');
+  const pinch = page.locator('#pinch-enabled');
+  const initialPinch = await pinch.isChecked();
+  assert.equal(initialPinch, true);
+  await page.locator('label:has(#pinch-enabled)').click();
   await page.locator('label').filter({has:page.locator('#recording')}).click();
   await page.locator('#start').click();
   await page.locator('#quest-pairing').waitFor({state:'visible'});
@@ -74,6 +78,15 @@ try {
   await page.waitForFunction(()=>Number(document.querySelector('#fps').textContent)>=1);
   assert.equal(await page.evaluate(()=>window.cameraRequests),0);
   assert(responses.some(r=>r.tracking&&r.source==='webxr'&&r.depth_source==='webxr_metric'));
+  assert(responses.some(r=>r.tracking && r.pinch_enabled===!initialPinch));
+  const changedFrame = page.waitForResponse(async r => {
+    if (!r.url().endsWith('/api/webxr/latest') || !r.ok()) return false;
+    const {update} = await r.json();
+    return update?.tracking && update.pinch_enabled === initialPinch;
+  });
+  await page.locator('label:has(#pinch-enabled)').click();
+  await changedFrame;
+  assert.equal(await pinch.isChecked(),initialPinch);
   if(adb){
     assert(responses.some(r=>r.tracking&&r.source_metadata?.transport==='adb'&&r.source_metadata?.source_joint_count===21));
     assert.match(await page.locator('#skeleton-status').innerText(),/USB ADB · 21 点/);
@@ -113,8 +126,9 @@ try {
   await page.waitForFunction(()=>!document.querySelector('#tracking-dot').classList.contains('online'));
   assert(responses.some(r=>!r.tracking&&r.source==='webxr'));
   await page.locator('#start').click();
-  await page.waitForFunction(()=>document.querySelector('#camera-state').textContent==='已停止');
-  assert.equal(await page.locator('#input-source').isEnabled(),true);
+  // The camera stops before the server finishes closing the solver session.
+  await page.waitForFunction(()=>document.querySelector('#camera-state').textContent==='已停止'
+    && !document.querySelector('#input-source').disabled);
   assert.equal(await page.locator('#quest-pairing').isVisible(),false);
   const expired=await page.evaluate(async()=>{const r=await window.questTestSend('session_ended');return r.status;});
   assert.equal(expired,400);

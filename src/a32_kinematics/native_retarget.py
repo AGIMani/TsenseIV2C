@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 import ctypes as ct
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 import os
 from pathlib import Path
@@ -157,6 +157,15 @@ class NativeRetargeter:
         if not np.isfinite(angles).all():
             raise RuntimeError("TsenseIRetarget 返回了无效关节角")
         return JointSolution(dict(zip(self.joint_names, angles.tolist(), strict=True)))
+
+    def set_pinch_enabled(self, enabled):
+        if not isinstance(enabled, bool):
+            raise ValueError("pinch_enabled 必须为布尔值")
+        with self._lock:
+            self._require_open()
+            if enabled != self.config.pinch_enabled:
+                _check(self._lib, self._lib.tsr_set_pinch_enabled(self._handle, int(enabled)))
+                self.config = replace(self.config, pinch_enabled=enabled)
 
     def reset(self):
         with self._lock:

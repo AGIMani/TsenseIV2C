@@ -100,6 +100,9 @@ class SessionRecorder:
     def record_compensation(self, settings, revision):
         self._write({"type": "command_compensation", "revision": revision, "command_compensation": settings})
 
+    def record_pinch(self, enabled):
+        self._write({"type": "pinch", "pinch_enabled": enabled})
+
     def record_frame(self, frame_id, observation, result, *, capture_timestamp_ns, camera_size,
                      input_source=None, source_metadata=None, raw_webxr=None, mediapipe_filter_enabled=None):
         def attr(name):

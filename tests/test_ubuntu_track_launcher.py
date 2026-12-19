@@ -14,11 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 @pytest.fixture
 def launcher(tmp_path):
     root = tmp_path / 'project with spaces'
-    sdk_lib = root / 'vendor/tsensei-retarget/lib'
-    sdk_lib.mkdir(parents=True)
-    (sdk_lib / 'libtsensei_retarget.so.1.2.0').touch()
     scripts = root / 'migration/ubuntu'
     scripts.mkdir(parents=True)
+    (scripts / 'install-retarget-sdk.sh').write_text('echo "$@" > sdk-args\n')
     for name in ('common.sh', 'start-track.sh', 'start-quest.sh', 'start-wuji.sh'):
         shutil.copy2(ROOT / 'migration/ubuntu' / name, scripts / name)
     python = root / '.venvs/track/bin/python'
@@ -44,6 +42,7 @@ def launcher(tmp_path):
 @pytest.mark.parametrize('name', ['start-track.sh', 'start-quest.sh', 'start-wuji.sh'])
 def test_all_entrypoints_share_lan_https_and_local_sdk(launcher, name):
     root, result = launcher(name, WUJI_DEVICE_ADDRESS='192.168.20.2:50001')
+    assert (root / 'sdk-args').read_text().strip() == ''
     args = result['args']
     assert args[0] == 'track'
     assert args[args.index('--host') + 1] == '0.0.0.0'
@@ -55,7 +54,8 @@ def test_all_entrypoints_share_lan_https_and_local_sdk(launcher, name):
 
 
 def test_no_lan_still_starts_local_https_for_other_inputs(launcher):
-    _, result = launcher(TEST_LAN_ADDRESS='')
+    root, result = launcher(TEST_LAN_ADDRESS='')
+    assert (root / 'sdk-args').read_text().strip() == ''
     args = result['args']
     assert args[args.index('--host') + 1] == '127.0.0.1'
     assert '--tls-cert' in args
@@ -66,6 +66,10 @@ def test_no_lan_still_starts_local_https_for_other_inputs(launcher):
                                  ('--public', '--allowed-host', 'example.test')])
 def test_diagnostics_and_explicit_deployments_skip_auto_network_setup(launcher, args):
     root, result = launcher(args=args)
+    if '--check' in args:
+        assert (root / 'sdk-args').read_text().strip() == '--check'
+    elif '--help' in args:
+        assert not (root / 'sdk-args').exists()
     assert not (root / 'prepared').exists()
     assert '--tls-cert' not in result['args']
     assert result['args'][-len(args):] == list(args)

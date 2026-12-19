@@ -120,6 +120,8 @@ def _worker(connection, options):
                     if scales is not None and session.pipeline.checked_path is not None:
                         result['_checked_path'] = session.pipeline.checked_path
                     result['direct_mode'] = bool(getattr(session.pipeline, 'collision_bypass', False))
+                elif action == 'set_pinch':
+                    result = session.update_pinch(value)
                 elif action == 'set_direct_mode':
                     if not isinstance(value, bool):
                         raise ValueError('enabled 必须为布尔值')

@@ -15,6 +15,7 @@ def test_profile_retarget_and_hardware_placeholder(side):
     solver = session.ensure_retargeter()
     assert len(solver.joint_names) == 20
     assert solver.config.backend == "tsensei-retarget"
+    assert solver.config.pinch_enabled is True
     assert solver.display_kinematics is not None
     points = solver.fk.compute()
     assert points.shape == (21, 3)

@@ -94,11 +94,9 @@ def test_adb_errors_and_timeouts_are_reported(monkeypatch):
 @pytest.fixture
 def shell_launcher(tmp_path):
     root = tmp_path / 'project with spaces'
-    sdk_lib = root / 'vendor/tsensei-retarget/lib'
-    sdk_lib.mkdir(parents=True)
-    (sdk_lib / 'libtsensei_retarget.so.1.2.0').touch()
     scripts = root / 'migration/ubuntu'
     scripts.mkdir(parents=True)
+    (scripts / 'install-retarget-sdk.sh').write_text('echo "$@" > sdk-args\n')
     for name in ('common.sh', 'start-track.sh', 'start-quest-adb.sh'):
         shutil.copy2(ROOT / 'migration/ubuntu' / name, scripts / name)
     python = root / '.venvs/track/bin/python'

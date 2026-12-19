@@ -51,7 +51,9 @@ play 已移除 PySide6/shiboken6；当前动作编辑器仅接受对应手别的
 不再提供桌面 GUI 启动器或 GUI 环境清单。重构范围与测试详见 migration/ubuntu/VALIDATION.txt。
 
 手势工作台的 A3.2 v1.2 重定向使用 AGIMani/TsenseIRetarget 1.2.0
-Linux x86_64 动态库，固定提交 fedc22caad5c7ce025450daea4e0aa0e2a754047。
+Linux x86_64 动态库，固定到 codex/sdk-binary 分支的提交 335de1b925210b9859addf6f392eab6174a2ac79。
+该版本按传入的米制尺寸求解，取消了输入掌宽归一化。动态标定页仍会先按
+参考掌宽对齐输入。启用自动指腹对指时，SDK 会修正末节交叉引起的误张开。
 track/all 安装将 SDK 和配套数值库下载到 vendor/tsensei-retarget，并校验上游文件。
 已有 track 环境只需在项目根目录执行以下命令，再重启手势工作台：
   bash migration/ubuntu/install-retarget-sdk.sh
@@ -60,10 +62,12 @@ track/all 安装将 SDK 和配套数值库下载到 vendor/tsensei-retarget，�
   bash migration/ubuntu/start-track.sh --check
 网页跟踪、实机跟踪子进程与标定预览都使用此库。每个会话单独加载所选手的
 URDF 和 21 点标定；编辑器保存后，新建跟踪会话即可使用。角度录制的 session_start
-包含 retarget_config.backend 和 sdk_version。SDK 默认开启对指吸引，可在
-hand_profile.yaml 的 retarget.pinch_enabled 切换。连续帧复用同一 SDK 句柄；
-启用 Mink 时，每帧求解结果都经过避碰检查，再交给后续控制。
-上游版本：https://github.com/AGIMani/TsenseIRetarget/tree/fedc22caad5c7ce025450daea4e0aa0e2a754047
+包含 retarget_config.backend 和 sdk_version。手势工作台的「动态对指」开关
+默认开启，识别前或识别中都可切换，下一帧求解生效。切换会重置求解历史，
+刷新页面恢复 hand_profile.yaml 中 retarget.pinch_enabled 的默认值。开启后，
+SDK 使用左右手各自的标定和末节凸网格自动估算拇指与其余四指的指腹姿态。
+连续帧复用同一 SDK 句柄。启用 Mink 时，每帧求解结果都经过避碰检查，再交给后续控制。
+上游版本：https://github.com/AGIMani/TsenseIRetarget/tree/335de1b925210b9859addf6f392eab6174a2ac79
 
 A3.2 动作播放和手势跟踪共用 SDK 2.0.0（2026-12-11）。
 源码固定到 AGIMani/a3.2_cpp_sdk_v2 的提交 75068daa34c80b8692ea09bee6e94f0da377564b。

@@ -63,10 +63,12 @@ def test_unobservable_angles_are_null():
     assert skeleton_joint_angles(np.full((21, 3), np.nan)) is None
 
 
-def test_log_distinguishes_retarget_collision_output_and_held_frames(tmp_path, monkeypatch):
+@pytest.mark.parametrize("pinch_enabled", [False, True])
+def test_log_distinguishes_retarget_collision_output_and_held_frames(tmp_path, monkeypatch, pinch_enabled):
     guard = SimpleNamespace(diagnostics={"mode": "mink"},
                             project=lambda q: {n: v / 2 for n, v in q.items()})
-    pipeline = MediaPipeHandPipeline("left", "mink", collision_guard=guard)
+    pipeline = MediaPipeHandPipeline("left", "mink", collision_guard=guard,
+                                     retarget_options={"pinch_enabled": pinch_enabled})
     points = pipeline.session.retargeter.fk.compute()
     raw = {n: .2 for n in pipeline.session.limits}
     monkeypatch.setattr(pipeline.session, "retarget", lambda *args, **kwargs: dict(raw))
@@ -85,7 +87,7 @@ def test_log_distinguishes_retarget_collision_output_and_held_frames(tmp_path, m
     recorder.close()  # Idempotent cleanup.
     records = [json.loads(line) for line in recorder.path.read_text(encoding="utf-8").splitlines()]
     assert records[0]["calibration_yaml"]
-    assert records[0]["retarget_config"]["pinch_enabled"] is True
+    assert records[0]["retarget_config"]["pinch_enabled"] is pinch_enabled
     assert records[0]["retarget_config"]["backend"] == "tsensei-retarget"
     assert records[0]["retarget_config"]["urdf_path"] == str(pipeline.session.retargeter.config.urdf_path)
     assert records[-1]["frame_count"] == 3

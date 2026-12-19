@@ -58,7 +58,7 @@ def prepare_points(points, hand_side: str) -> np.ndarray:
 
     MANO wrist alignment is a proper rotation. V3.2 has separate left/right
     solvers, so the shared-left V2 pipeline's extra reflection is NOT applied.
-    The SDK consumes these wrist-frame metres and normalizes palm width.
+    The SDK preserves the metric scale of these wrist-frame points.
     """
     arr = np.asarray(points, dtype=np.float64)
     if arr.shape != (21, 3) or not np.isfinite(arr).all():

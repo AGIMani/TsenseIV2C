@@ -111,7 +111,9 @@ def test_http_lifecycle_static_boundary_and_same_origin(tmp_path):
         with urllib.request.urlopen(req, timeout=10) as response:
             return response.read()
     try:
-        assert json.loads(request("/api/health"))["ok"]
+        health = json.loads(request("/api/health"))
+        assert health["ok"]
+        assert health["pinch_enabled"] is True
         assert "手势映射工作台" in request("/").decode()
         assert b"HandLandmarker" in request("/detector.worker.js")
         with pytest.raises(urllib.error.HTTPError) as error:
@@ -122,6 +124,16 @@ def test_http_lifecycle_static_boundary_and_same_origin(tmp_path):
         assert error.value.code == 404
         created = json.loads(request("/api/session", {"side": "right", "recording": False}))
         assert len(created["pose"]) == 20
+        assert created["pinch_enabled"] is True
+        session = server.application.get(created["session"])
+        world = session.pipeline.session.retargeter.fk.compute()
+        assert session.process(packet(world, "right"))["pinch_enabled"] is True
+        change = {"session": created["session"], "pinch_enabled": False}
+        with pytest.raises(urllib.error.HTTPError) as error:
+            request("/api/pinch", {**change, "pinch_enabled": "false"}, {"Origin": base})
+        assert error.value.code == 400 and session.pinch_enabled
+        assert json.loads(request("/api/pinch", change, {"Origin": base})) == {"pinch_enabled": False}
+        assert session.process(packet(world, "right", 1))["pinch_enabled"] is False
         request("/api/stop", {"session": created["session"]})
         assert not server.application.sessions
     finally:
@@ -142,6 +154,8 @@ def test_public_sessions_are_isolated_bounded_and_never_record(tmp_path):
             app.create({}, "192.0.2.3")
         a, b = app.get(first["session"]), app.get(second["session"])
         assert a.pipeline.session.retargeter is not b.pipeline.session.retargeter
+        a.update_pinch(not b.pinch_enabled)
+        assert a.pinch_enabled != b.pinch_enabled
         a.process(packet(a.pipeline.session.retargeter.fk.compute()))
         assert b.last_sequence == -1
         a.created_at -= 901

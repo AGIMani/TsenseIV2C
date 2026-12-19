@@ -30,6 +30,7 @@ const recorder = new WorkerRecorder(error => {
 });
 let directControl = false;
 let compensation;
+let pinchPending = false;
 const directMode = () => directControl;
 const modelLabel = () => $("hand-model").selectedOptions[0].textContent;
 let viewer, feedbackViewer, feedbackTimer, skeleton, client, session, framePipeline;
@@ -158,6 +159,7 @@ function refreshControls() {
   $("recording").disabled = busy || !!session || recorder.active || !recordingAllowed;
   $("overlay-smoothing").disabled = starting || stopping;
   $("mediapipe-filter").disabled = starting || stopping;
+  $("pinch-enabled").disabled = !modelReady || starting || stopping || !!sessionPromise || pinchPending;
   $("direct-preview").disabled = !modelReady || starting || stopping || controlBusy || a32Panel.busy || !!hardware.homing_active || !!hardware.power_busy || !!a32Panel.state.homing_active;
   $("direct-preview-note").textContent = directMode()
     ? "直控 · 关节限位后直接映射 · Ruckig、碰撞处理和额外关节平滑已关闭"
@@ -203,6 +205,7 @@ async function ensureControlSession() {
     if (compensation && !compensation.validate()) throw new Error("请检查下发补偿系数");
     sessionPromise = api("/api/session", {model_id: $("hand-model").value, side: $("side").value,
       command_compensation: compensation?.settings(),
+      pinch_enabled: $("pinch-enabled").checked,
       input_source: inputSource(),
       camera_source: isBackendCamera() ? $("input-source").value : isLeapCamera() ? 'leapmotion_camera' : $('input-source').value === 'realsense_rgbd' ? 'realsense_rgbd' : 'browser',
       recording: false, collision_mode: $("collision-mode").value, direct_mode:directMode()}).then(async created => {
@@ -223,6 +226,7 @@ async function ensureLocalRecording() {
   if (!$("recording").checked || recorder.active) return;
   await recorder.start({model_id: $("hand-model").value, hand_side: $("side").value,
     command_compensation: compensation?.settings(),
+    pinch_enabled: $("pinch-enabled").checked,
     hand_name:$("recording-hand-name").value.trim(),
     direct_mode:directMode(),
     transport:"a32_native_sdk", hardware_location:"local Python service / native A3 SDK",
@@ -555,6 +559,7 @@ function applyFrameUpdate(frame, update) {
     const hasRetarget=rawPose&&typeof rawPose==='object'&&Object.keys(rawPose).length>0&&Object.values(rawPose).every(Number.isFinite);
     if (hasRetarget) {
       recorder.record("retarget", {joints: rawPose, frame_id: frameId, tracking_session_id:frame.packet?.session, hand_side: $("side").value,
+        pinch_enabled: update.pinch_enabled,
         solve_ms: update.solve_ms, landmark_repairs: [],tracking:!!update.tracking,control_accepted:controlAccepted,
         source_age_at_solve_ms:update.source_age_at_solve_ms??null,
         server_session_timing:update.server_session_timing,solver_process_roundtrip_ms:update.solver_process_roundtrip_ms,
@@ -1025,6 +1030,29 @@ $("overlay-smoothing").addEventListener("change", () => {
 $("mediapipe-filter").addEventListener("change", () => {
   recorder.record("mediapipe_filter", {enabled: $("mediapipe-filter").checked});
 });
+$("pinch-enabled").addEventListener("change", async event => {
+  const input = event.currentTarget;
+  const current = session;
+  if (!current) return;
+  const enabled = input.checked;
+  pinchPending = true;
+  refreshControls();
+  try {
+    const result = await api("/api/pinch", {session: current.session, pinch_enabled: enabled});
+    if (current !== session) return;
+    if (result.pinch_enabled !== enabled) throw new Error("动态对指状态不一致");
+    current.pinch_enabled = enabled;
+    recorder.record("pinch", {pinch_enabled: enabled});
+  } catch (error) {
+    if (current === session) {
+      input.checked = current.pinch_enabled ?? !enabled;
+      notice(`动态对指切换失败 · ${error.message}`);
+    }
+  } finally {
+    pinchPending = false;
+    refreshControls();
+  }
+});
 $("quest-copy").addEventListener("click", async () => {
   try {await navigator.clipboard.writeText($("quest-link").value);notice("Quest 连接地址已复制");}
   catch (_) {$("quest-link").select();notice("请手动复制已选中的连接地址");}
@@ -1162,6 +1190,7 @@ try {
   if (!health.ok) throw new Error("服务未连接");
   const service = await health.json();
   capabilities = service;
+  $("pinch-enabled").checked = service.pinch_enabled === true;
   const localCameras = service.native_cameras || [];
   const engines = service.camera_sources || ["native_mediapipe"];
   const localOption = $("input-source").querySelector('[value="native_mediapipe"]');

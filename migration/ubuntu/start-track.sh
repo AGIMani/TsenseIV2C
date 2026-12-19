@@ -3,13 +3,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
 source "$SCRIPT_DIR/common.sh"
 hand_require_venv track
-if [[ ! -e "$HAND_PROJECT_ROOT/vendor/tsensei-retarget/lib/libtsensei_retarget.so.1.2.0" ]]; then
-  case " $* " in
-    *" --help "*|*" -h "*) ;;
-    *" --check "*) echo 'Missing TsenseIRetarget SDK. Run bash migration/ubuntu/install-retarget-sdk.sh' >&2; exit 1 ;;
-    *) bash "$SCRIPT_DIR/install-retarget-sdk.sh" ;;
-  esac
-fi
+# Several upstream builds share the same library name. Check the pinned manifest.
+case " $* " in
+  *" --help "*|*" -h "*) ;;
+  *" --check "*) bash "$SCRIPT_DIR/install-retarget-sdk.sh" --check ;;
+  *) bash "$SCRIPT_DIR/install-retarget-sdk.sh" >&2 ;;
+esac
 hand_prepare_serial_permissions "$@"
 if [[ -d /usr/lib/ultraleap-hand-tracking-service ]]; then
   export LD_LIBRARY_PATH="/usr/lib/ultraleap-hand-tracking-service${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

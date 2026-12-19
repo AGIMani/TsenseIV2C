@@ -1,11 +1,10 @@
-"""Exercise the web adapter against the publisher's independent C example."""
+"""Exercise the web adapter against the binary SDK's C API."""
 from contextlib import closing
 from copy import deepcopy
-import csv
+import ctypes as ct
 from dataclasses import replace
-import io
+import os
 from pathlib import Path
-import subprocess
 import sys
 
 import numpy as np
@@ -14,36 +13,66 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
 from a32_kinematics import native_retarget
-from a32_kinematics.native_retarget import NativeRetargeter, SDK_ROOT
+from a32_kinematics.native_retarget import NativeRetargeter
+
+# Input poses from upstream 370ad3f. The binary SDK does not ship examples.
+POSES = ROOT / "tests/fixtures/retarget"
 from hand_profiles import HandModelSession, load_hand_profile
 
 
 @pytest.mark.parametrize(('side', 'pose', 'pinch'), [
     ('left', 'fist', True), ('right', 'fist', True), ('right', 'pinch', False),
 ])
-def test_native_joint_angles_match_the_sdk_example(side, pose, pinch, tmp_path):
+def test_native_joint_angles_match_the_sdk_c_api(side, pose, pinch):
     profile = load_hand_profile()
     profile = replace(profile, retarget_options={**profile.retarget_options, 'pinch_enabled': pinch})
-    points_path = SDK_ROOT / 'examples' / f'{side}_{pose}.xyz'
+    points = np.loadtxt(POSES / f"{side}_{pose}.xyz")
+    # Independent handle and explicit TSR_WRIST input as defined by the public header.
+    lib = native_retarget._library()
+    handle = ct.c_void_p()
+    assert lib.tsr_create_urdf(int(side == "right"), os.fsencode(profile.path("urdf", side)),
+                               os.fsencode(profile.path("keypoints", side)), ct.byref(handle)) == 0
+    try:
+        assert lib.tsr_set_pinch_enabled(handle, int(pinch)) == 0
+        angles = np.empty(lib.tsr_joint_count(handle), dtype=np.float64)
+        assert lib.tsr_solve(handle, 0, points, 63, angles, angles.size) == 0
+        expected = {lib.tsr_joint_name(handle, i).decode(): a for i, a in enumerate(angles)}
+    finally:
+        lib.tsr_destroy(handle)
     with closing(NativeRetargeter(profile, side)) as solver:
-        calibration = profile.path("keypoints", side)
-        example = subprocess.run([
-            SDK_ROOT / 'bin' / 'retarget_example', side, profile.path('urdf', side), calibration, 'wrist', points_path,
-            'default' if pinch else 'off',
-        ], capture_output=True, text=True, check=True)
-        rows = list(csv.DictReader(io.StringIO(example.stdout)))
-        actual = solver.retarget(np.loadtxt(points_path)).joint_values
-    expected = {row['joint_name']: float(row['angle_rad']) for row in rows}
+        actual = solver.retarget(points).joint_values
     assert len(expected) == 20
     assert expected.keys() == actual.keys() == profile.joint_limits(side).keys()
-    # The C example prints each result to 12 significant digits.
     for name, angle in expected.items():
         assert actual[name] == pytest.approx(angle, rel=1e-10, abs=1e-12), name
 
 
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_retarget_preserves_metric_input_scale(side):
+    # Older 1.2.0 builds normalized palm width and returned identical angles.
+    points = np.loadtxt(POSES / f"{side}_fist.xyz")
+    with closing(NativeRetargeter(load_hand_profile(), side)) as solver:
+        reference = solver.retarget(points).joint_values
+        solver.reset()
+        smaller = solver.retarget(points * .8).joint_values
+    assert max(abs(smaller[name] - angle) for name, angle in reference.items()) > .001
+
+
+def test_live_pinch_switch_changes_native_solve_and_resets_history():
+    profile = replace(load_hand_profile(), retarget_options={"pinch_enabled": False})
+    points = np.loadtxt(POSES / "right_pinch.xyz")
+    with closing(NativeRetargeter(profile, "right")) as solver:
+        off = solver.retarget(points).joint_values
+        solver.set_pinch_enabled(True)
+        on = solver.retarget(points).joint_values
+        assert max(abs(on[k] - off[k]) for k in on) > .01
+        solver.set_pinch_enabled(False)
+        assert solver.retarget(points).joint_values == pytest.approx(off)
+
+
 def test_failed_calibration_preserves_history_and_handles_reset_independently():
     profile = load_hand_profile()
-    points = np.loadtxt(SDK_ROOT / 'examples' / 'left_fist.xyz')
+    points = np.loadtxt(POSES / 'left_fist.xyz')
     with closing(NativeRetargeter(profile, 'left')) as first, closing(NativeRetargeter(profile, 'left')) as second:
         cold = first.retarget(points).joint_values
         warm = first.retarget(points).joint_values

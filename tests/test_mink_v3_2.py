@@ -10,7 +10,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 pytest.importorskip("mink")
-from a32_kinematics.native_retarget import SDK_ROOT
 from hand_profiles import load_hand_profile
 from online_control.online_motion_track.mink_guard import MinkCollisionGuard
 from online_control.online_motion_track.main import WebSession, Application
@@ -99,7 +98,7 @@ def test_failed_qp_holds_safe_pose_and_nonfinite_input_is_rejected():
 
 
 def test_web_records_guarded_angles_while_unblocked_fingers_keep_tracking(tmp_path, monkeypatch):
-    world = np.loadtxt(SDK_ROOT / "examples/left_fist.xyz").tolist()
+    world = np.loadtxt(ROOT / "tests/fixtures/retarget/left_fist.xyz").tolist()
     blocked = "left_hand_index_MCP_joint"
     free = "left_hand_mid_PIP_joint"
     free_outputs = []
