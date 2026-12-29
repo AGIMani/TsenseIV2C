@@ -7,7 +7,8 @@
 namespace a32m {
 namespace {
 using Vec = std::array<double,3>;
-constexpr double margin = .0005, pad = 1e-6;
+// Keep broad-phase refinement independent of the permitted clearance.
+constexpr double refine_range = .0005, pad = 1e-6;
 Vec subtract(const double* a, const double* b) { return {a[0]-b[0], a[1]-b[1], a[2]-b[2]}; }
 double dot(const Vec& a, const Vec& b) { return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]; }
 double length(const Vec& v) { return std::sqrt(dot(v,v)); }
@@ -112,7 +113,7 @@ double Clearance::lower(int a, int b, const mjData& data) const {
     for (int k = 0; k < 3; ++k)
         gap[k] = std::max(0.,std::abs(centers[k])-s.world_extent[k]-t.world_extent[k]);
     if (const double box = length(gap); box > 0) bound = std::max(bound, box);
-    if (bound >= margin) return bound;
+    if (bound >= refine_range) return bound;
     for (int owner : {a,b}) {
         const int other = owner == a ? b : a;
         const auto* r = data.geom_xmat + 9*owner;

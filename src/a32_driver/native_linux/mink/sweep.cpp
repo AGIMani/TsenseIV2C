@@ -1,7 +1,9 @@
 #include "solver.hpp"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
+#include <string_view>
 
 namespace a32m {
 namespace {
@@ -26,6 +28,12 @@ Solver::Solver(const char* xml):
     for (int j=0;j<axes;++j)
         if (m.jnt_type[j]!=mjJNT_HINGE || m.jnt_qposadr[j]!=j || m.jnt_dofadr[j]!=j)
             throw std::invalid_argument("unsupported A3.2 joint layout");
+    // The global arm lengths below bound every posture for centred, single
+    // hinges: sum of rigid offsets to the geom plus its enclosing radius.
+    fixedAxisSweep=std::string_view(m.names).rfind("A3.2_",0)==0;
+    for (int i=0;i<3*m.njnt;++i) if (m.jnt_pos[i]!=0.) fixedAxisSweep=false;
+    for (int i=0;i<m.nbody;++i)
+        if (m.body_jntnum[i]>1 || m.body_mocapid[i]>=0) fixedAxisSweep=false;
     for (int i=0;i<m.ngeom;++i) {
         double radius=mju_norm3(m.geom_pos+3*i)+geometry.shapes[i].radius;
         for (int b=m.geom_bodyid[i];b;b=m.body_parentid[b]) {
@@ -139,6 +147,39 @@ std::vector<Pose> Solver::localRadii(const Pose& q,const Pose& delta) {
     return result;
 }
 
+bool Solver::separatedOnAxis(int index,const Pose& start,const Pose& end,const Pose& delta) {
+    const auto [a,b]=pairs()[index];
+    // On the joint chord, a point's second derivative is bounded by twice
+    // the angular speed sum times the sum of speed * global lever arm.
+    // Linear interpolation of each world projection then errs by <= A/8.
+    double bound=pad+2e-6;
+    for (int g:{a,b}) {
+        if (geometry.shapes[g].vertices.empty()) return false;
+        double rate=0.;
+        for (int j=0;j<axes;++j) if (arms[g][j]>0.) rate+=std::abs(delta[j]);
+        bound+=rate*distanceBound(arms[g],delta)/4.;
+    }
+    update(start);
+    double points[6]{},axis[3];
+    mj_geomDistance(model.get(),data.get(),a,b,.05,points);
+    mju_sub3(axis,points+3,points);
+    if (!(mju_normalize3(axis)>1e-12)) return false;
+    // The witness is only a direction hint. Project all vertices onto the
+    // same signed world axis at both ends; their order must not reverse.
+    auto support=[&](int g,double sign) {
+        double local[3];
+        mju_mulMatTVec3(local,data->geom_xmat+9*g,axis);
+        double peak=-std::numeric_limits<double>::infinity();
+        for (const auto& v:geometry.shapes[g].vertices)
+            peak=std::max(peak,sign*mju_dot3(v.data(),local));
+        return sign*mju_dot3(data->geom_xpos+3*g,axis)+peak;
+    };
+    auto separated=[&]() { return -support(b,-1.)-support(a,1.)>bound; };
+    if (!separated()) return false;
+    update(end);
+    return separated();
+}
+
 Indices Solver::sweep(const Pose& start,const Pose& end,int depth,const std::vector<Pose>* radii) {
     const auto& first=evaluate(start).distances;
     const auto& second=evaluate(end).distances;
@@ -163,6 +204,11 @@ Indices Solver::sweep(const Pose& start,const Pose& end,int depth,const std::vec
         radii=&local;
         bad=uncertain(local);
     }
+    // Only pay for full mesh support in the sub-0.5 mm contact band.
+    if (fixedAxisSweep)
+        bad.erase(std::remove_if(bad.begin(),bad.end(),[&](int i) {
+            return std::min(first[i],second[i])<5e-4 && separatedOnAxis(i,start,end,delta);
+        }),bad.end());
     if (bad.empty() || depth>=10) return bad;
     Pose mid;
     for (int j=0;j<axes;++j) mid[j]=.5*(start[j]+end[j]);

@@ -32,6 +32,8 @@ def _load(path):
     lib = ct.CDLL(str(path))
     ptr = ct.c_void_p
     vector = np.ctypeslib.ndpointer(dtype=np.float64, flags="C_CONTIGUOUS")
+    lib.a32m_margin.argtypes = []
+    lib.a32m_margin.restype = ct.c_double
     lib.a32m_create.argtypes = [ct.c_char_p, ct.c_int]
     lib.a32m_create.restype = ptr
     lib.a32m_destroy.argtypes = [ptr]
@@ -68,11 +70,11 @@ class NativeMinkGuard:
         self.lib.a32m_pairs(self.handle, self.pair_ids.ctypes.data)
         self.pairs = [tuple(row) for row in self.pair_ids.tolist()]
         self.labels = [[self.model.geom(i).name for i in pair] for pair in self.pairs]
-        self.margins = np.full(len(self.pairs), .0005)
+        self.margins = np.full(len(self.pairs), self.lib.a32m_margin())
         self.q = self._vector(profile.init_pose(side))
         if not self._feasible(self.q):
             raise ValueError("Mink 初始姿态不满足最小间距")
-        self.diagnostics = {"mode": "mink", "backend": "cpp", "pair_count": len(self.pairs)}
+        self.diagnostics = {"mode": "mink", "backend": "cpp", "margin_mm": float(self.margins[0]*1000), "pair_count": len(self.pairs)}
 
     def _vector(self, pose):
         q = np.array([pose[n] for n in self.names], dtype=float)
@@ -116,7 +118,7 @@ class NativeMinkGuard:
         for finger, change in zip(self.fingers, correction):
             per_finger[finger] = max(per_finger.get(finger, 0.), float(change))
         self.diagnostics = {
-            "mode": "mink", "backend": "cpp", "pair_count": len(self.pairs),
+            "mode": "mink", "backend": "cpp", "margin_mm": float(self.margins[0]*1000), "pair_count": len(self.pairs),
             "status": ("clear", "limited", "held_solver_failure", "held_distance_check")[stats.status],
             "iterations": stats.iterations, "raw_min_distance_mm": stats.raw*1000,
             "min_distance_mm": stats.final*1000, "correction_deg": float(correction.max()),

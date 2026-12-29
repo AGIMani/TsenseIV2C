@@ -7,6 +7,9 @@
 
 namespace a32m {
 
+// A3.2 inter-finger clearance in metres (0.01 mm).
+constexpr double margin = 1e-5;
+
 // Use Mink's eligible geom pairs and the same full-shape separation
 // certificates as conservative_clearance in the target solver.
 class Clearance {

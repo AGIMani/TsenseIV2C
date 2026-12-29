@@ -19,6 +19,7 @@ Pose readPose(const double* data) {
     return q;
 }
 }
+ENTRY double a32m_margin() { return margin; }
 ENTRY const char* a32m_error() { return message.c_str(); }
 ENTRY Solver* a32m_create(const char* file,int version) {
     try {

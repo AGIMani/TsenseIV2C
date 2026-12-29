@@ -13,7 +13,7 @@ using tracker::Motion;
 using Indices = std::vector<int>;
 using Path = std::vector<Motion>;
 constexpr int axes = 20;
-constexpr double margin = .0005, step = .12, period = .002;
+constexpr double step = .12, period = .002;
 using Mask = uint32_t;
 struct Stats {
     int iterations{}, status{}, queries{}, skipped{}, hits{}, witnesses{}, checks{}, refinements{};
@@ -45,7 +45,7 @@ class Solver {
     std::map<std::pair<Pose,Pose>,Indices> paths;
     std::optional<Pose> current;
     Pose lo{}, hi{}, origin{};
-    bool checkCurve{};
+    bool checkCurve{}, fixedAxisSweep{};
     double pad;
     void update(const Pose&);
     double query(int);
@@ -53,6 +53,7 @@ class Solver {
     Indices violations(const Pose&);
     void refine(const Pose&,const Indices&);
     std::vector<Pose> localRadii(const Pose&,const Pose&);
+    bool separatedOnAxis(int pair,const Pose& start,const Pose& end,const Pose& delta);
     Indices sweep(const Pose&,const Pose&,int depth=0,const std::vector<Pose>* radii=nullptr);
     Indices checkPath(const Pose&,const Pose&);
     const Indices& blockers(const Pose&,const Pose&);

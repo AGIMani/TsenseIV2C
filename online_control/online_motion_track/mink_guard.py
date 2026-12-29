@@ -54,6 +54,10 @@ class MinkCollisionGuard:
         self.solve_qp = solve_qp
         self.model = mujoco.MjModel.from_xml_path(str(profile.path("mjcf", side)))
         self.configuration = mink.Configuration(self.model)
+        self._fixed_axis_sweep = (profile.model_id in A32_MODEL_IDS
+                                  and not np.any(self.model.jnt_pos)
+                                  and np.all(self.model.body_jntnum <= 1)
+                                  and np.all(self.model.body_mocapid < 0))
         self.names = [self.model.joint(i).name for i in range(self.model.njnt)]
         joint_limits = profile.joint_limits(side)
         if (self.model.nq != self.model.nv or self.model.nv != len(self.names)
@@ -69,16 +73,17 @@ class MinkCollisionGuard:
         thumb_tip = f"{side}_hand_thumb_PIP_link"
         for a, b in sorted(all_pairs):
             names = tuple(self.model.body(self.model.geom_bodyid[g]).name for g in (a, b))
-            # Use a uniform 0.5 mm margin for all A3.2 finger pairs.
+            # All A3.2 finger pairs share one minimum clearance.
             is_pinch = (profile.model_id not in A32_MODEL_IDS and thumb_tip in names
                         and any(n.endswith("_DIP_link") for n in names))
             (tips if is_pinch else normal).append(([a], [b]))
-        # Small margins fit a hand better than Mink's general-purpose 5 mm default.
-        # Only thumb/distal-finger pairs may approach contact; no pair is disabled.
+        # Match the A3.2 native solver's 0.01 mm minimum. The 15 mm
+        # detection distance and other models' margins stay independent.
+        normal_margin = 1e-5 if profile.model_id in A32_MODEL_IDS else .0005
         self.limits = [EnvelopeCollisionLimit(
             self.model, pairs, gain=1.0, minimum_distance_from_collisions=margin,
             collision_detection_distance=.015, bound_relaxation=0.0)
-            for pairs, margin in ((normal, .0005), (tips, .00005)) if pairs]
+            for pairs, margin in ((normal, normal_margin), (tips, .00005)) if pairs]
         self.pairs = [p for limit in self.limits for p in limit.geom_id_pairs]
         self.margins = np.array([limit.minimum_distance_from_collisions
                                 for limit in self.limits for _ in limit.geom_id_pairs])
@@ -100,7 +105,7 @@ class MinkCollisionGuard:
         self.q = self._vector(profile.init_pose(side))
         if not self._feasible(self.q):
             raise ValueError("Mink 初始姿态碰撞，请先检查碰撞代理几何")
-        self.diagnostics = {"mode": "mink", "pair_count": len(self.pairs)}
+        self.diagnostics = {"mode": "mink", "margin_mm": float(self.margins.min()*1000), "pair_count": len(self.pairs)}
 
     def _build_finger_groups(self):
         # Report contacts by finger, but restrict motion by joint ancestry.
@@ -310,6 +315,38 @@ class MinkCollisionGuard:
                 return blockers
         return ()
 
+    def _separated_on_axis(self, index, start, end, delta):
+        a, b = self.pairs[index]
+        vertices = self.bounds._vertices
+        if a not in vertices or b not in vertices:
+            return False
+        # For centred hinges the sum of rigid offsets bounds the arm in all
+        # postures. Acceleration <= 2 * sum(speed) * sum(speed * arm) on
+        # the joint chord; linear interpolation of a projection errs by A/8.
+        speed = np.abs(delta)
+        bound = self._sweep_numeric_pad + 2e-6
+        for g in (a, b):
+            arms = self.bounds._motion_radii[g]
+            bound += speed[arms > 0].sum() * (speed @ arms) / 4
+        self._update(start)
+        data = self.configuration.data
+        self.mj.mj_geomDistance(self.model, data, a, b, .05, self._fromto)
+        axis = self._fromto[3:] - self._fromto[:3]
+        length = np.linalg.norm(axis)
+        if not length > 1e-12:
+            return False
+        axis /= length
+        # A witness suggests the axis only. Use complete mesh supports, in
+        # the same signed order, at both ends of the chord.
+        for q in (start, end):
+            self._update(q)
+            rot = data.geom_xmat.reshape(-1, 3, 3)
+            low = np.min(vertices[b] @ (rot[b].T @ axis))
+            high = np.max(vertices[a] @ (rot[a].T @ axis))
+            if not ((data.geom_xpos[b] - data.geom_xpos[a]) @ axis + low - high > bound):
+                return False
+        return True
+
     def _segment_blockers(self, start, end, depth, radii=None):
         self._check_deadline()
         first, second = self._distances(start), self._distances(end)
@@ -333,6 +370,13 @@ class MinkCollisionGuard:
             first + second <= radii @ np.abs(delta) + self._sweep_numeric_pad))
         if not uncertain:
             return ()
+        if self._fixed_axis_sweep:
+            # Only pay for full mesh support in the sub-0.5 mm contact band.
+            uncertain = tuple(i for i in uncertain
+                              if min(first[i], second[i]) >= 5e-4
+                              or not self._separated_on_axis(i, start, end, delta))
+            if not uncertain:
+                return ()
         if depth >= 10:
             return uncertain
         midpoint = (start + end) * .5
@@ -530,6 +574,7 @@ class MinkCollisionGuard:
         index = int(np.argmin(final_distances))
         self.diagnostics = {
             "mode": "mink", "status": status, "pair_count": len(self.pairs),
+            "margin_mm": float(self.margins.min()*1000),
             "iterations": iterations, "raw_min_distance_mm": float(raw_distances.min() * 1000),
             "min_distance_mm": float(final_distances.min() * 1000),
             "correction_deg": float(np.rad2deg(np.max(np.abs(q - target)))),
