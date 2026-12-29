@@ -6,7 +6,7 @@ export class A32SdkPanel {
     Object.assign(this, {api, ensureSession, currentSession, isRunning, notice, record, display});
     this.state = {}; this.busy = false; this.timer = null; this.serial = 0; this.lastTick = 0;
     this.$ = id => document.getElementById(id);
-    for (const [id, action] of [['a32-connect', 'connect'], ['a32-home', 'home'], ['a32-reset-home', 'reset_home'],
+    for (const [id, action] of [['a32-connect', 'connect'],
       ['a32-soft-off', 'soft_off'], ['a32-restore-load', 'restore_load'],
       ['a32-arm', 'arm'], ['a32-stop', 'emergency_stop']]) {
       this.$(id).addEventListener('click', () => this.command(action));
@@ -59,16 +59,15 @@ export class A32SdkPanel {
     const armIssue = !allowed ? '本机 SDK 或手侧不可用' : !connected ? '请先连接 SDK'
       : waiting || (loadBlocked ? '请先恢复 12V 负载' : !this.isRunning() ? '请先开始识别' : homing ? '自研电机找零中'
       : s.arm_issue || s.control_telemetry_issue || '');
-    this.$('a32-sdk-state').textContent = !this.available ? '预览可用 · 实物控制需本机原生 SDK 服务'
+    const status = this.$('a32-sdk-state');
+    status.className = s.last_error ? 'chip error' : connected ? 'chip ready' : 'chip';
+    status.textContent = !this.available ? '预览可用 · 实物控制需本机原生 SDK 服务'
       : s.last_error || (homing ? '自研电机找零中' : connected ? s.armed ? 'SDK 实时下发中' : armIssue || '已连接 · 实时下发关闭' : '未连接');
     this.$('a32-connect').textContent = connected ? '断开 SDK' : '连接 SDK';
     this.$('a32-connect').disabled = !allowed || busy;
     this.$('a32-transport').disabled = connected || busy;
     this.$('a32-address').disabled = connected || busy;
     this.$('a32-address').placeholder = this.$('a32-transport').value === 'eth' ? '192.168.1.100' : 'auto 或 /dev/ttyACM0';
-    this.$('a32-home').disabled = !connected || busy || homing || loadBlocked;
-    this.$('a32-reset-home').disabled = !connected || busy || loadBlocked;
-    this.$('a32-iq').disabled = busy || homing;
     this.$('a32-arm').disabled = busy || (!s.armed && !!armIssue);
     this.$('a32-arm').title = s.armed ? '' : armIssue;
     this.$('a32-arm').textContent = s.armed ? '关闭实时下发' : '开启实时下发';
@@ -77,7 +76,7 @@ export class A32SdkPanel {
       ? `18 路 self + 2 路 MIT · 已写入 ${s.sample_ticks || 0} 帧 · 遥测 ${s.telemetry_age_ms ?? '—'} ms · ${s.control_telemetry_issue || (!s.telemetry_seen ? '尚无遥测，使用软件姿态' : s.feedback_valid ? '反馈就绪' : '反馈过期或不完整，缺失关节使用软件姿态')}${s.seed_missing?.length ? ` · ${s.seed_missing.length} 路反馈无法用于起步` : ''}`
       : '由本机服务连接机械手，USB 自动选择 H7 CDC，ETH 使用 TCP 5001。';
     if (s.collision_mode) this.$('a32-sdk-detail').textContent += ` · ${collisionProtectionLabel(s.collision_mode)}`;
-    if (s.telemetry_units?.self_current === 'A') this.$('a32-sdk-detail').textContent += ' · 电流反馈 A · 找零 Iq 仍为码值';
+    if (s.telemetry_units?.self_current === 'A') this.$('a32-sdk-detail').textContent += ' · 电流反馈 A';
     if (typeof s.direct_mode === 'boolean') this.$('a32-sdk-detail').textContent += s.direct_mode
       ? ' · 直控：Ruckig、碰撞处理及额外关节平滑关闭' : ' · Ruckig 限速';
     const recording = s.recording;
@@ -133,7 +132,6 @@ export class A32SdkPanel {
           else data.port = address || 'auto';
         }
       }
-      if (action === 'home') data.iq_counts = Number(this.$('a32-iq').value);
       if (action === 'arm') data.enabled = !this.state.armed;
       const state = await this.api('/api/a32/control', data);
       if (serial !== this.serial) return;

@@ -17,6 +17,7 @@ def launcher(tmp_path):
     scripts = root / 'migration/ubuntu'
     scripts.mkdir(parents=True)
     (scripts / 'install-retarget-sdk.sh').write_text('echo "$@" > sdk-args\n')
+    (scripts / 'setup-manus-permissions.sh').write_text('echo "$@" > manus-args\nexit "${MANUS_STATUS:-0}"\n')
     for name in ('common.sh', 'start-track.sh', 'start-quest.sh', 'start-wuji.sh'):
         shutil.copy2(ROOT / 'migration/ubuntu' / name, scripts / name)
     python = root / '.venvs/track/bin/python'
@@ -43,6 +44,7 @@ def launcher(tmp_path):
 def test_all_entrypoints_share_lan_https_and_local_sdk(launcher, name):
     root, result = launcher(name, WUJI_DEVICE_ADDRESS='192.168.20.2:50001')
     assert (root / 'sdk-args').read_text().strip() == ''
+    assert (root / 'manus-args').read_text().strip() == '--if-connected'
     args = result['args']
     assert args[0] == 'track'
     assert args[args.index('--host') + 1] == '0.0.0.0'
@@ -60,6 +62,19 @@ def test_no_lan_still_starts_local_https_for_other_inputs(launcher):
     assert args[args.index('--host') + 1] == '127.0.0.1'
     assert '--tls-cert' in args
     assert '--allowed-host' not in args
+
+
+@pytest.mark.parametrize('args', [('--check',), ('--help',), ('-h',), ('--public',),
+                                  ('--manus-mode', 'local'), ('--manus-mode=remote',)])
+def test_no_manus_permissions_for_diagnostics_or_non_usb_modes(launcher, args):
+    root, _ = launcher(args=args)
+    assert not (root / 'manus-args').exists()
+
+
+def test_no_sudo_still_starts_web_ui(launcher):
+    root, result = launcher(args=('--manus-mode', 'integrated'), MANUS_STATUS='1')
+    assert (root / 'manus-args').exists()
+    assert result['args'][0] == 'track'
 
 
 @pytest.mark.parametrize('args', [('--check',), ('--help',), ('--host', '127.0.0.1'),

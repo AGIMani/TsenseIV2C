@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+import gzip
 import json
 import os
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -88,7 +90,8 @@ def _tail_row(stream, size: int) -> dict[str, Any] | None:
 
 def _control_record(path: Path, model: str) -> dict[str, Any] | None:
     """Read only the header, first event and bounded tail of a large JSONL file."""
-    with path.open("rb") as stream:
+    compressed = path.suffix == ".gz"
+    with (gzip.open(path, "rb") if compressed else path.open("rb")) as stream:
         header = _row(stream.readline(MAX_LINE_BYTES + 1))
         if not header or header.get("type") != "session" or header.get("schema", "").startswith("hand-diagnostic"):
             return None
@@ -99,7 +102,21 @@ def _control_record(path: Path, model: str) -> dict[str, Any] | None:
         if side not in ("left", "right"):
             return None
         first = _row(stream.readline(MAX_LINE_BYTES + 1))
-        last = _tail_row(stream, path.stat().st_size)
+        if compressed:
+            index = path.with_suffix(".gz.idx")
+            last = None
+            if not index.is_symlink() and index.is_file() and index.stat().st_size <= 4096:
+                try:
+                    data = json.loads(index.read_bytes())
+                    if isinstance(data, dict) and data.get("size") == path.stat().st_size:
+                        last = data.get("tail")
+                except (OSError, ValueError):
+                    pass
+            if not isinstance(last, dict):
+                # Portable gzip files still work after copying without the index.
+                last = _tail_row(stream, stream.seek(0, 2))
+        else:
+            last = _tail_row(stream, path.stat().st_size)
     started_at = header.get("started_at")
     if not isinstance(started_at, str):
         return None
@@ -132,34 +149,51 @@ def _control_record(path: Path, model: str) -> dict[str, Any] | None:
                        "closed": last.get("type") == "session_end", "filename": path.name}]}
 
 
+def _folders(model: str):
+    parent = control_log_parent()
+    yield parent / _model_folder(model)
+    # Ubuntu's track launcher also writes directly to control_sessions.
+    if model == "A32":
+        yield parent
+
+
 def control_log_file(model: str, name: str) -> Path | None:
-    folder_name = _model_folder(model)
-    if not isinstance(name, str) or not name.startswith("hand_control_") or not name.endswith(".jsonl") or Path(name).name != name:
+    if (not isinstance(name, str) or not name.startswith("hand_control_")
+            or not name.endswith((".jsonl", ".jsonl.gz")) or Path(name).name != name):
         return None
-    folder = (control_log_parent() / folder_name).resolve()
-    path = (folder / name).resolve()
-    if not path.is_relative_to(folder) or not path.is_file():
-        return None
-    return path if _control_record(path, model) is not None else None
+    for folder in _folders(model):
+        path = folder / name
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            if _control_record(path, model) is not None:
+                return path
+        except (OSError, EOFError, ValueError, zlib.error):
+            continue
+    return None
 
 
 def control_log_catalog(model: str) -> dict[str, Any]:
-    folder_name = _model_folder(model)
-    parent = control_log_parent()
-    folder = parent / folder_name
-    records, files = [], []
-    if folder.is_dir():
-        for path in sorted(folder.glob("hand_control_*.jsonl"))[:10000]:
-            if not path.resolve().is_relative_to(folder.resolve()) or not path.is_file():
+    records, files, seen = [], [], set()
+    for folder in _folders(model):
+        for path in sorted(folder.glob("hand_control_*.jsonl*")):
+            if not path.name.endswith((".jsonl", ".jsonl.gz")) or path.is_symlink() or not path.is_file():
+                continue
+            key = path.name.removesuffix(".gz")
+            if len(seen) >= 10000:
+                break
+            if key in seen:
                 continue
             try:
                 record = _control_record(path, model)
                 if record:
+                    size = path.stat().st_size
+                    seen.add(key)
                     records.append(record)
-                    files.append({"name": path.name, "bytes": path.stat().st_size})
-            except OSError:
+                    files.append({"name": path.name, "bytes": size})
+            except (OSError, EOFError, ValueError, zlib.error):
                 continue
-    return {"parent": str(parent), "model": model, "records": records, "files": files}
+    return {"parent": str(control_log_parent()), "model": model, "records": records, "files": files}
 
 
 def a30_file(name: str) -> Path | None:

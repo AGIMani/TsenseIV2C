@@ -46,14 +46,21 @@ bash scripts/build_manus.sh
 在部署包的 `app/` 目录执行上述恢复命令，用部署服务的 Python 安装
 `requirements-manus.txt` 并作为参数传给 `scripts/build_manus.sh`，即可保持解释器一致。
 
-若普通用户没有接收器或授权设备访问权限，可安装项目提供的规则，再重新插拔设备：
+本机使用 Integrated 模式时，`start-track.sh` 检测到 MANUS 接收器或授权设备后，
+会检查系统中是否已安装 `70-manus-hid.rules`。即使当前设备已有临时 ACL，
+首次安装仍需要在终端输入一次 sudo 密码。启动器只给安装规则、重载 udev
+和刷新 MANUS 设备的命令提权，网页服务仍由普通用户运行。
+
+规则按 USB 设备标识匹配，设备编号变化、重新插拔或重启系统后仍然有效。
+可提前安装或单独检查规则，检查操作不会请求 sudo。
 
 ```bash
-sudo install -m 644 migration/ubuntu/70-manus-hid.rules /etc/udev/rules.d/70-manus-hid.rules
-sudo udevadm control --reload-rules
+bash migration/ubuntu/setup-manus-permissions.sh
+bash migration/ubuntu/setup-manus-permissions.sh --check
 ```
 
-规则使用 `uaccess` 和 `dialout` 组权限。安装/恢复脚本不改系统权限，不启动手套或机器人。
+规则使用 `uaccess` 和 `dialout` 组权限。已存在的同名自定义规则会保留。
+若授权失败，工作台仍可启动。请在本机终端单独运行上述安装命令。
 Integrated 模式仍需相应的 SDK Integrated 授权；版本和授权要求以所用设备及厂商许可为准。
 参见[官方 Linux 指南](https://docs.manus-meta.com/3.0.0/Plugins/SDK/Linux/)。
 

@@ -56,6 +56,8 @@ try{
   if(await page.locator('#recording').isChecked())await page.locator('label').filter({has:page.locator('#recording')}).click();
   await page.locator('#start').click();
   await page.waitForFunction(()=>document.querySelector('#tracking-text').textContent.includes('正在跟随'));
+  await page.locator('#raw-glove-stage canvas').waitFor({state:'visible'});
+  assert.equal(await page.locator('#camera-caption').textContent(), 'WUJI / RAW · 21 POINTS');
   console.log('UI_STAGE left_tracking');
   assert(results.some(r=>r.source==='wuji_glove'&&r.depth_source==='wuji_glove_metric'&&r.tracking));
   if(sdkFixture){
@@ -111,6 +113,8 @@ try{
   await page.locator('#start').click();
   await page.waitForFunction(()=>!document.querySelector('#input-source').disabled);
   await page.locator('#input-source').selectOption('native_mediapipe');
+  assert(await page.locator('#raw-glove-stage').isHidden());
+  assert(await page.locator('#camera-overlay').isVisible());
   assert(await page.locator('#native-camera-control').isVisible());
   assert(!(await page.locator('#wuji-input-panel').isVisible()));
   assert.deepEqual(errors,[]);

@@ -55,7 +55,7 @@ def test_id_import_retains_supplied_frames_inertias_and_metre_scale(side):
         joint = model.root.find("./joint[@name='" + aliases["joints"][name] + "']")
         for tag in ("origin", "axis", "limit"):
             assert joint.find(tag).attrib == attrs[tag]
-    assert len(model.root.findall('.//visual')) == 80
+    assert len(model.root.findall('.//visual')) == 47
     assert sum(float(n.get('value')) for n in model.root.findall('.//mass')) == pytest.approx(1.1357315075490328)
     np.testing.assert_array_equal(model.visual_meshes_by_link()["palm_link"][0].scale, [1.] * 3)
     for name, digest in metadata["installed_sha256"].items():

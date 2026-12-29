@@ -1,24 +1,48 @@
 # A3.2 手势跟踪与 motion_play 数据记录
 
-## 文件和查看方法
+## 网页运动记录
 
-两个平台共用 `src/a32_driver/recording.py` 的 `A32SessionRecorder`，
-`online_control/online_motion_play/a32_recording.py` 保留旧导入路径兼容。
-文件使用现有查看器的
-`hand-control-session/v2` JSONL 格式，可在
-`tools/hand_control_log_viewer.html` 中直接打开。
+在手势工作台勾选「记录运动数据」，开始识别后写入当前浏览器的 IndexedDB。
+停止识别只封存数据。点击「下载本次记录」或在「历史记录」中选择「下载 ZIP」。
+下载不会清空缓存。历史记录支持勾选单条或全选，点击「删除所选」后核对条数和总大小，再确认删除。清除网站数据、退出隐私模式或浏览器
+回收存储可能导致缓存丢失。历史记录按浏览器配置和网页来源隔离。
 
-默认目录为 **`E:\TsenseI_hand_logs\A32`**，两款模型共用此目录，通过
-`metadata.model_id` 区分裸手和 with ID，通过 `metadata.platform` 区分平台。
-父目录保存在 `configs/control_log_parent.txt`；查看器可修改父目录，下一次
-录制使用新目录，正在写入的文件保持原位置。代码或测试可显式指定 `output_dir`。
+- 所有会话合计最多 1024 MiB，按缓存原始记录的 UTF-8 字节计，预留结束事件空间。
+  达到 80% 和 95% 时提醒。空间不足时只停止记录，保留已存数据和异常说明。
+  浏览器实际配额可能更小。一个网页来源同一时间允许一个标签页录制或打包。
+- 浏览器在独立 Worker 中按原有采样方式写缓存。仅在手动下载时加载本地编码器，
+  分批转换为 Parquet，使用 Zstd 级别 3 压缩，逐行回读校验，再放进 ZIP。
+  识别和实时下发期间不可打包。压缩过程中无法启动下一次识别。
+- ZIP 包含 `metadata.json` 和按顺序编号的 `part-0001/` 等目录。
+  每批只生成有数据的表，包括关键点、关节角、指令、反馈、碰撞、性能、事件和原始输入。
+  每条事件的 `original_record` 保存原始 JSON 行，包括未知字段和嵌套值。
+  合并所有表后按全局 `row_index` 排序，每行补一个换行符即可还原缓存。
+  关节数值列用 DOUBLE，具体阶段取决于控制模式。列名使用 `joint.` 加完整关节名。
+- 数据查看器直接打开 ZIP，也可打开解包后的单个运动 Parquet、旧版 JSONL、
+  JSON 或后台的 JSONL.GZ。只看曲线可在打开 ZIP 前勾选「仅加载关节曲线」。
+  查看器按批解码，完整模式的图表仍需内存保存所选记录。离线使用请保留
+  `tools/` 和 `online_control/shared/` 的相对位置。
+- 浏览器只记录收到的数据。后台 SDK 控制日志和网页诊断日志独立运行。
+  本次格式升级不增加抽样，也不补造设备未返回的反馈或丢失的帧。
+
+## 后台 SDK 日志
+
+两个平台共用 `src/a32_driver/recording.py` 的 `A32SessionRecorder`。
+跟踪服务在写入期间使用 `hand-control-session/v2` JSONL。关闭文件后，
+单独的低优先级进程逐段生成 `.jsonl.gz`，解压后与原文件逐字节核对，
+通过才替换源文件。失败时保留 JSONL。`.gz.idx` 仅加速查看器读取时长，
+单独复制 gzip 文件也能打开。已存在的历史日志和动作播放录制格式保持不变。
+
+Ubuntu 启动脚本指定项目的 `logs/control_sessions/`。未显式指定输出目录时
+使用日志父目录下的 `A32/`。查看器会同时检查父目录和型号子目录。
+父目录配置保存在 `configs/control_log_parent.txt`，启动参数指定的目录优先。
 
 状态接口中的 `recording.path` 和 `recording.files` 给出实际绝对路径。
 motion_play 页面“下载记录”通过 `/api/a32-log` 下载，多段记录作为 ZIP 导出；
 `/control-log-viewer` 打开同一查看器。两个平台均支持查看器的
 `GET /api/viewer/logs`、`GET /api/viewer/log-file` 和 `POST /api/viewer/log-parent`，
 可从目录刷新、打开记录并查看时长汇总。这些本机日志接口限本机同源访问。
-手势平台原有浏览器记录和下载功能仍保留，服务器 SDK 日志独立保存。
+服务器 SDK 日志与浏览器缓存相互独立。
 文件名是 `hand_control_时间.jsonl`，超过 512 MiB 后分段。
 
 连接前开始记录，主动断开或关闭会话时结束。暂停实时关节控制、页面失去心跳、

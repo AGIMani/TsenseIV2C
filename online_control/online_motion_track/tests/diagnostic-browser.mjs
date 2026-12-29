@@ -1,9 +1,5 @@
 import {chromium} from "@playwright/test";
-import {readFile,mkdir} from "node:fs/promises";
-import {fileURLToPath} from "node:url";
 import assert from "node:assert/strict";
-const root=fileURLToPath(new URL("../../../",import.meta.url)),out=`${root}/logs/diagnostic_browser`;
-await mkdir(out,{recursive:true});
 const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),headless:true});
 const page=await browser.newPage({ignoreHTTPSErrors:process.env.TEST_IGNORE_TLS==="1",viewport:{width:1440,height:1000}}),errors=[];
 page.on("pageerror",e=>errors.push(e.message));
@@ -29,20 +25,29 @@ await page.route('**/api/a32/control', async route => {
   return route.continue();
 });
 const base=process.env.WEB_URL||"http://127.0.0.1:8773";
-async function download(button,name){
-  const [d]=await Promise.all([page.waitForEvent("download"),page.locator(button).click()]);
-  assert.match(d.suggestedFilename(),/^hand_diagnostic_/);await d.saveAs(`${out}/${name}`);
-  return (await readFile(`${out}/${name}`,"utf8")).trim().split(/\r?\n/).map(JSON.parse);
+// Inspect the logger only in the test copy. The workbench no longer exposes a diagnostic panel.
+await page.route('**/app.js', async route=>{
+  const response=await route.fetch();
+  await route.fulfill({response,body:await response.text()+'\nwindow.testLogger=diagnostics;'});
+});
+async function readLog(previous=false){
+  return page.evaluate(async previous=>{
+    const log=window.testLogger;
+    const id=previous?(await log.list()).find(item=>item.id!==log.storage.id)?.id:undefined;
+    const file=await log.export(id);
+    const text=await (await fetch(file.url)).text();
+    URL.revokeObjectURL(file.url);
+    return text.trim().split('\n').map(JSON.parse);
+  },previous);
 }
 try{
   await page.goto(base+"/?model=A3.2_v1.2");await page.waitForFunction(()=>!document.querySelector("#start").disabled);
   await page.locator("label:has(#recording)").click();assert.equal(await page.locator("#recording").isChecked(),false);
-  await page.locator("#diagnostic-panel summary").click();
-  await page.locator("#diagnostic-directory").click();
-  await page.waitForFunction(()=>document.querySelector("#diagnostic-status").textContent.includes("自动写入"));
+  assert.equal(await page.locator('#diagnostic-panel,#download-diagnostics').count(),0);
+  await page.evaluate(()=>window.testLogger.chooseDirectory());
   await page.locator("#a32-connect").click();
   await page.waitForFunction(()=>document.querySelector("#notice").textContent.includes("TEST SDK connection refused"));
-  const rows=await download("#download-diagnostics","current.jsonl");
+  const rows=await readLog();
   assert(rows.some(r=>r.event==="button_press"&&r.id==="a32-connect"));
   assert(rows.some(r=>r.event==="api_error"&&r.action==="connect"&&r.error.message.includes("TEST SDK")&&r.error.stack));
   assert(rows.some(r=>r.event==="setting_change"&&r.id==="recording"&&r.value===false));
@@ -51,13 +56,9 @@ try{
   const disk=await page.evaluate(()=>({closed:window.testFileClosed,rows:new TextDecoder().decode(window.testFileBytes).trim().split('\n').map(JSON.parse)}));
   assert(disk.closed>=2);assert(disk.rows.some(r=>r.event==="api_error"));
   const seqs=disk.rows.filter(r=>r.diagnostic_seq).map(r=>r.diagnostic_seq);assert.equal(new Set(seqs).size,seqs.length);
-  await page.screenshot({path:`${out}/panel.png`,fullPage:true});
   const oldPageId=rows.find(r=>r.event==="page_open").page_id;
   await page.reload();await page.waitForFunction(()=>!document.querySelector("#start").disabled);
-  await page.locator("#diagnostic-panel summary").click();await page.locator("#diagnostic-history-refresh").click();
-  await page.waitForFunction(()=>document.querySelector("#diagnostic-history").options.length>=3);
-  await page.locator("#diagnostic-history").selectOption({index:2});
-  const recovered=await download("#diagnostic-history-download","recovered.jsonl");
+  const recovered=await readLog(true);
   assert(recovered.some(r=>r.page_id===oldPageId&&r.event==="api_error"));
   // Failed browser storage keeps a bounded, downloadable memory fallback.
   const fallback=await page.evaluate(async()=>{

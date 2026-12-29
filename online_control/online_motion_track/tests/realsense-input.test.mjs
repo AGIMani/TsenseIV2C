@@ -135,7 +135,7 @@ test('both pages retain ordinary RGB, Leap and all prior source choices beside R
 
 test('tracking stop closes the paired camera and stops the owning backend session',async()=>{
   const {$}=elements(),events=[],requests=[];
-  const context={$,isWuji:()=>false,stopping:false,generation:1,active:true,starting:false,cameraOpening:null,browserCamera:null,
+  const context={$,isWuji:()=>false,isManus:()=>false,stopping:false,generation:1,active:true,starting:false,cameraOpening:null,browserCamera:null,
     questReceiver:null,leapCamera:{close:()=>events.push('camera-close')},framePipeline:{close:()=>events.push('queue-close')},
     frameCallback:null,client:{close:()=>events.push('detector-close')},stream:null,overlay:{clear(){}},
     session:{session:'rgbd-session'},a32Panel:{finish:async()=>{},reset(){}},a30Preview:{stop(){}},

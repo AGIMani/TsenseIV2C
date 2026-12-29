@@ -56,10 +56,11 @@
 <body>
 <main>
   <h1>手部控制全链路数据查看器</h1>
-  <div class="hint">本页完全本地运行。选择 A32 日志文件（可多选），文件不会上传。</div>
+  <div class="hint">本页完全本地运行。支持运动 ZIP、单个运动 Parquet、JSONL、JSON 和 JSONL.GZ（可多选），文件不会上传。</div>
 
   <details class="panel " open data-fold="section-1"><summary>日志选择与视图设置</summary><div class="fold-body toolbar">
-    <label>数据文件 <input id="file" type="file" multiple accept=".jsonl,.json,text/plain"></label>
+    <label>数据文件 <input id="file" type="file" multiple accept=".jsonl,.json,.zip,.parquet,.gz,text/plain"></label>
+    <label><input id="anglesOnly" type="checkbox">仅加载关节曲线（运动 ZIP）</label>
     <label>手侧 <select id="handSide"><option value="left">左手</option><option value="right">右手</option></select></label>
     <label><input id="linkTimeZoom" type="checkbox" checked>所有图表时间轴联动</label>
     <label><input id="autoFitY" type="checkbox" checked>纵轴跟随当前时间范围</label>
@@ -481,7 +482,7 @@ function elapsedDuration(){return Math.max(0,finiteValue(state.end?.t)||0,usageS
 function writeSuccessLabel(){return isA32Log()?"SDK 写入成功":"串口写入成功";}
 function resetData(){for(const stage of JOINT_STAGES)angleStages[stage.key]=[];usageScan={min:Infinity,max:0,sides:new Set()};for(const key of ["retarget","skipped","planner","h7","mp","raw","control","filtered","filterDetail","conversion","downlink","telemetry","board","sdk","sdkEvents","events"])state[key]=[];state.meta=null;state.end=null;state.counts={};state.inferredModel=null;}
 function isA30Log(){return ["TsenseI_v3_0","TsenseI_v3_0_withid"].includes(state.meta?.metadata?.model_id)||state.inferredModel==="TsenseI_v3_0";}
-function isA32Log(){return (state.meta?.metadata?.model_id||state.inferredModel)==="A3.2_v1.2";}
+function isA32Log(){return ["A3.2_v1.2","TsenseI_v3_2","TsenseI_v3_2_withid"].includes(state.meta?.metadata?.model_id||state.inferredModel);}
 function availableSides(){
   const counts={left:0,right:0};
   for(const stage of JOINT_STAGES)for(const row of angleStages[stage.key])if(row.hand_side in counts)counts[row.hand_side]++;
@@ -700,9 +701,37 @@ function setJointChecks() {
   drawAll(true);
 }
 
+async function loadMotionArchive() {
+  for (const name of ["motion-codecs.js","motion-archive.js"]) {
+    const base=location.protocol==="file:" ? "../online_control/shared/" : "/shared/";
+    await new Promise((resolve,reject)=>{
+      const script=document.createElement("script");
+      script.src=base+name;
+      script.onload=resolve;
+      script.onerror=()=>reject(Error("无法加载本地运动记录组件 "+name));
+      document.head.append(script);
+    });
+  }
+}
 async function readJsonLines(file) {
   resetData();
-  const reader = file.stream().getReader(), decoder = new TextDecoder();
+  if (/\.(zip|parquet)$/i.test(file.name)) {
+    if (!globalThis.MotionArchive) await loadMotionArchive();
+    return MotionArchive.read(file,consume,/\.zip$/i.test(file.name)&&$("anglesOnly").checked);
+  }
+  if (/\.json$/i.test(file.name)) {
+    let value;
+    try { value=JSON.parse(await file.text()); }
+    catch (error) { if (!(error instanceof SyntaxError)) throw error; } // Some older JSONL files use .json.
+    if (value) {
+      const records=Array.isArray(value)?value:[value];
+      for (const row of records) consume(row);
+      return records.length;
+    }
+  }
+  let stream=file.stream();
+  if (/\.gz$/i.test(file.name)) stream=stream.pipeThrough(new DecompressionStream("gzip"));
+  const reader = stream.getReader(), decoder = new TextDecoder();
   let carry="", count=0;
   while (true) {
     const {value,done} = await reader.read();
@@ -817,8 +846,8 @@ function consume(row) {
     if(row.source==="a32_sdk_successful_write"&&row.sent===true)
       state.downlink.push({...row,...a32Positions(row),type:"downlink",source_type:"h7",wall_time_unix_ms:row.sent_at_unix_ms});
   }
-  else if (["mediapipe","webxr","wuji_glove"].includes(row.type)) state.mp.push({...row,points:row.landmarks||[],depth:row.depth_source||(row.type==="webxr"?"webxr_metric":"")});
-  else if (row.type === "mediapipe_raw") state.raw.push(row);
+  else if (["mediapipe","webxr","wuji_glove","manus_glove","leapmotion","realsense_rgbd"].includes(row.type)) state.mp.push({...row,points:row.landmarks||[],depth:row.depth_source||(row.type==="webxr"?"webxr_metric":"")});
+  else if (["mediapipe_raw","manus_glove_raw","leapmotion_raw","realsense_rgbd_raw"].includes(row.type)) state.raw.push(row);
   else if (row.type === "webxr_raw") state.raw.push(adaptWebXRRaw(row));
   else if (row.type === "wuji_glove_raw") {
     const raw=row.raw_wuji||row.source_metadata?.raw_wuji;
@@ -1339,8 +1368,10 @@ $("file").addEventListener("change",async e=>{
   try{
     for(let i=0;i<files.length;i++){
       const file=files[i];$("status").textContent=`正在读取 ${i+1}/${files.length}：${file.name}`;
-      const n=await readJsonLines(file);registerUsage(file.name);
-      $("status").textContent=`${file.name} · ${n.toLocaleString()} 条 · ${(file.size/1048576).toFixed(1)} MiB · 本次导入 ${files.length} 个文件，曲线显示最后一个`;
+      const n=await readJsonLines(file);
+      const projected=/\.zip$/i.test(file.name)&&$("anglesOnly").checked;
+      if (!projected && !/\.parquet$/i.test(file.name)) registerUsage(file.name);
+      $("status").textContent=`${file.name} · ${n.toLocaleString()} 条 · ${(file.size/1048576).toFixed(1)} MiB · 本次导入 ${files.length} 个文件，曲线显示最后一个${projected?" · 仅关节曲线":""}`;
     }
     selectLoadedData();renderUsage();
   }catch(err){resetData();drawAll(true);$("status").textContent=`读取失败：${err.message}`;console.error(err);}
@@ -1392,7 +1423,7 @@ async function openLocalLogFile(){
     if(!response.ok||!response.body)throw Error(`读取 ${name} 失败（HTTP ${response.status}）`);
     $('status').textContent=`正在读取 ${name}…`;
     const size=Number(response.headers.get('content-length'))||0;
-    const n=await readJsonLines({stream:()=>response.body});registerUsage(name);
+    const n=await readJsonLines({name,stream:()=>response.body});registerUsage(name);
     selectLoadedData();renderUsage();
     $('status').textContent=`${name} · ${n.toLocaleString()} 条 · ${(size/1048576).toFixed(1)} MiB`;
   }catch(error){resetData();drawAll(true);$('status').textContent=`读取失败：${error.message}`;}

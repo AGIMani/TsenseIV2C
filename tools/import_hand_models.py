@@ -24,6 +24,27 @@ REVISION = "1eb417063854bf183be48152e5374804fefa84ce"
 FINGERS = {"thumb": "thumb", "index": "index", "middle": "mid", "ring": "ring", "little": "pinky"}
 
 
+# The pinned stator OBJs contain several disconnected parts. The first closed
+# component is the cylindrical housing on the back of each finger.
+BARRELS = {
+    "index_proximal_phalanx_stator_case_skin": 650,
+    "thumb_metacarpal_stator_case_skin": 650,
+    "thumb_proximal_phalanx_stator_case_skin": 452,
+}
+
+
+def keep_exterior(robot):
+    for link in robot.findall("link"):
+        for visual in link.findall("visual"):
+            stem = Path(visual.find("geometry/mesh").get("filename")).stem
+            if stem in BARRELS:
+                visual.set("name", visual.get("name").replace("_stator_case_skin", "_barrel"))
+            elif not stem.endswith(("_cover_surface", "_pad_surface")):
+                link.remove(visual)
+    if len(robot.findall(".//visual")) != 47:
+        raise ValueError("Expected 37 exterior surfaces and 10 finger barrels")
+
+
 def aliases(side, robot):
     # Use SDK channel semantics, never the ordinal position in the source XML.
     suffixes = {
@@ -120,6 +141,7 @@ def import_side(source, output, side, order):
             ref.set("link", links[ref.get("link")])
     for link in robot.findall("link"):
         link.set("name", links[link.get("name")])
+    keep_exterior(robot)
     for material in robot.findall(".//visual/material"):
         if material.find("color") is None:
             ET.SubElement(material, "color", rgba=materials[material.get("name")])
@@ -128,6 +150,9 @@ def import_side(source, output, side, order):
     for mesh in robot.findall(".//mesh"):
         original = (path.parent / mesh.get("filename")).resolve()
         rel = original.relative_to((path.parent.parent / "meshes").resolve()).with_suffix(".stl")
+        barrel_faces = BARRELS.get(original.stem)
+        if barrel_faces:
+            rel = rel.with_name(rel.name.replace("_stator_case_skin", "_barrel"))
         dest = output / "meshes" / side / rel
         if not dest.exists():
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -135,6 +160,13 @@ def import_side(source, output, side, order):
                 shutil.copyfile(original, dest)
             else:
                 surface = trimesh.load_mesh(original, process=False)
+                if barrel_faces:
+                    surface.update_faces(np.arange(barrel_faces))
+                    check = surface.copy()
+                    check.remove_unreferenced_vertices()
+                    check.merge_vertices()
+                    if not check.is_watertight or check.body_count != 1:
+                        raise ValueError(f"Invalid finger barrel: {original}")
                 surface.export(dest)
         mesh.set("filename", "../" + dest.relative_to(output).as_posix())
     urdf = output / "urdf" / f"{side}.urdf"

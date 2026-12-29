@@ -277,15 +277,17 @@ print(json.dumps([s.fk.compute(a).tolist() for a in (q,extended)]))
     "lost detection clears the overlay",
   );
   await synthetic.locator("#start").click();
-  await synthetic.waitForFunction(() => {
-    const link = document.querySelector("#download-local");
-    return !link.hidden && link.href.startsWith("blob:");
-  });
-  const savedRows = await synthetic.evaluate(async () =>
-    (await (await fetch(document.querySelector("#download-local").href)).text())
-      .trim().split("\n").map(line => JSON.parse(line)));
-  assert.equal(savedRows.at(-1).type, "session_end");
-  assert(savedRows.some(row => row.type === "joint_angles" && row.stage === "retarget"));
+  const pending = synthetic.waitForEvent("download");
+  await synthetic.locator("#download-local").click();
+  const download = await pending;
+  assert.match(download.suggestedFilename(), /\.zip$/);
+  const viewer = await browser.newPage();
+  await viewer.goto(url+"/data-viewer");
+  await viewer.locator("#file").setInputFiles({name:"motion.zip",mimeType:"application/zip",
+    buffer:await (await import("node:fs/promises")).readFile(await download.path())});
+  await viewer.waitForFunction(()=>!document.querySelector("#file").disabled);
+  assert(await viewer.evaluate(()=>state.end?.type==="session_end" && angleStages.retarget.length>0));
+  await viewer.close();
   console.log(
     "SYNTHETIC PIPELINE",
     frames.length,

@@ -13,7 +13,7 @@ WEB_FILES = ("server.py", "a32_session.py", "a32_recording.py", "access.py", "in
 
 
 def files():
-    for name in ('__init__.py', 'version.py', 'aluminum.js', 'ui-language.js', 'ui-translations.js'):
+    for name in ('__init__.py', 'version.py', 'aluminum.js', 'ui-language.js', 'ui-translations.js', 'motion-codecs.js', 'motion-archive.js', 'motion-licenses.txt'):
         path = ROOT / 'online_control/shared' / name
         yield path, 'app/' + path.relative_to(ROOT).as_posix()
     yield ROOT / 'online_control/__init__.py', 'app/online_control/__init__.py'

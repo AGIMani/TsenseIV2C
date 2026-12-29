@@ -35,7 +35,7 @@ def files(*, full=False):
                  "a32_motion_recording.md", "a32_connection_diagnostics.md", "a32_joint_ranges.md", "a32_gesture_control_policy.md",
                  "online_webxr_quest3.md", "webxr_quest3_input.md", "leapmotion2_input.md", "realsense_rgbd_input.md", "manus_glove_input.md", "online_control_latency.md", "motion_limits.md"):
         yield ROOT / "docs" / name, "docs/" + name
-    for name in ('__init__.py', 'version.py', 'aluminum.js', 'ui-language.js', 'ui-translations.js'):
+    for name in ('__init__.py', 'version.py', 'aluminum.js', 'ui-language.js', 'ui-translations.js', 'motion-codecs.js', 'motion-archive.js', 'motion-licenses.txt'):
         path = ROOT / 'online_control/shared' / name
         yield path, 'app/' + path.relative_to(ROOT).as_posix()
     yield ROOT / 'online_control/__init__.py', 'app/online_control/__init__.py'
@@ -82,7 +82,8 @@ def files(*, full=False):
     # pinned customer libraries are restored explicitly on the deployment host.
     manus_files = (
         "requirements-manus.txt", "scripts/build_manus.sh", "tools/install_manus_runtime.py",
-        "migration/ubuntu/70-manus-hid.rules", "vendor/manussdk/UPSTREAM.md",
+        "migration/ubuntu/70-manus-hid.rules", "migration/ubuntu/setup-manus-permissions.sh",
+        "vendor/manussdk/UPSTREAM.md",
         "vendor/manussdk/runtime-manifest.json", "vendor/manussdk/license/license.txt",
         "vendor/manussdk/bindings/python/CMakeLists.txt",
         "vendor/manussdk/bindings/python/src/ManusGlove.hpp",

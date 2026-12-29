@@ -71,6 +71,7 @@ class ControlSessionRecorder:
         self._active = False
         self._queue: queue.Queue[Any] | None = None
         self._thread: threading.Thread | None = None
+        self.on_closed = None
         self._path: Path | None = None
         self._t0 = 0.0
         self._seq = 0
@@ -349,6 +350,7 @@ class ControlSessionRecorder:
             if isinstance(value, (list, tuple)):
                 return [json_safe(v) for v in value]
             return value
+        files = [Path(stream.name)] if self.on_closed else []
         with ExitStack() as streams:
             streams.enter_context(stream)
             byte_count, part_index, header = 0, 1, None
@@ -391,6 +393,7 @@ class ControlSessionRecorder:
                         part_path = self._path.with_name(f"{self._path.stem}_part{part_index:03d}.jsonl")
                         next_stream = streams.enter_context(part_path.open("x", encoding="utf-8", newline="\n", buffering=1024 * 1024))
                         stream.close()
+                        files.append(part_path)
                         stream = next_stream
                         part_header = {**header, "recording_part": {"index": part_index, "count": None, "session_id": header["session_id"]}}
                         header_line = json.dumps(part_header, ensure_ascii=False, separators=(",", ":")) + "\n"
@@ -414,6 +417,11 @@ class ControlSessionRecorder:
                 stream.flush()
             except OSError as exc:
                 self._error = str(exc)
+        if self.on_closed and not self._error:
+            try:
+                self.on_closed(files)
+            except Exception as exc:
+                self._error = f"Cannot schedule archive: {exc}"
 
 
 RECORDER = ControlSessionRecorder()

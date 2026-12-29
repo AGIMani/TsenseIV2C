@@ -11,7 +11,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "tests")]
 from a32_driver import A32Device
 from a32_session import A32Session, MODEL_IDS
 from test_a32 import Clock, tick, widget
-from test_server import bridge
+from server import Bridge
 
 from test_a32_driver import SimulatedNativeHand
 
@@ -100,9 +100,10 @@ def test_playback_stop_paths_never_disable_motors(tmp_path, model_id, trigger):
 
 @pytest.mark.parametrize("model_id", MODEL_IDS)
 @pytest.mark.parametrize("trigger", ["heartbeat", "release", "shutdown"])
-def test_playback_ownership_stop_never_disables_motors(bridge, tmp_path, model_id, trigger):
+def test_playback_ownership_stop_never_disables_motors(request, tmp_path, model_id, trigger):
     session, backend = active_session(tmp_path, model_id)
-    bridge.a32 = session
+    bridge = Bridge(tmp_path, session=session)
+    request.addfinalizer(bridge.close)
     client = "synthetic-owner"
     bridge.dispatch("control", {}, client=client)
     if trigger == "heartbeat":

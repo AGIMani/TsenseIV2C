@@ -40,164 +40,205 @@
         </div>
       </header>
       <main>
-        <div class="page-intro">
-          <div>
-            <p class="eyebrow">REAL-TIME RETARGETING</p>
-            <h1>手势映射工作台<span class="title-dot">.</span></h1>
-            <p class="intro-copy">看见你的动作，连接机械手的每一个关节。</p>
-          </div>
-          <div class="intro-note">
-            <span class="mini-line"></span>你的手势，实时同步
-          </div>
+        <div class="setup-grid">
+          <section class="controls setup-panel" aria-labelledby="capture-heading">
+            <div class="setup-heading">
+              <h2 id="capture-heading">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3 7h4m4 0h10M3 17h10m4 0h4" />
+                  <circle cx="9" cy="7" r="2.5" /><circle cx="15" cy="17" r="2.5" />
+                </svg>
+                手势识别
+              </h2>
+              <span id="gpu-badge" class="chip muted"><i></i><span>GPU 待初始化</span></span>
+            </div>
+            <div class="setup-fields model-fields">
+              <div class="control-item">
+                <label for="hand-model">手型</label>
+                <div class="select-wrap">
+                  <select id="hand-model">
+                    <option value="A3.2_v1.2">A3.2 v1.2</option>
+                  </select>
+                </div>
+              </div>
+              <div class="control-item">
+                <label for="side">模型手别</label>
+                <div class="select-wrap">
+                  <select id="side">
+                    <option value="left">左手模型</option>
+                    <option value="right">右手模型</option>
+                  </select>
+                </div>
+              </div>
+              <div class="control-item">
+                <label for="collision-mode">自碰撞处理</label>
+                <div class="select-wrap">
+                  <select id="collision-mode">
+                    <option value="off">关闭保护 · 可下发</option>
+                    <option value="mink" disabled>Mink · 避碰</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div class="setup-fields source-fields">
+              <div class="control-item">
+                <label for="input-source">关键点来源</label>
+                <div class="select-wrap">
+                  <select id="input-source">
+                    <option value="native_mediapipe" disabled hidden>MediaPipe · 本机后端</option>
+                    <option value="realsense_rgbd">D455f 深度融合 · 21 点</option>
+                    <option value="leapmotion_camera">Leap Motion 2 相机 · MediaPipe · 120 fps</option>
+                    <option value="webxr">Quest 3 · WebXR</option>
+                    <option value="quest_adb">Quest 3 · USB ADB（21点）</option>
+                    <option value="wuji_glove">Wuji · 数据手套</option>
+                    <option value="manus_glove">Manus · 数据手套</option>
+                    <option value="leapmotion">Leap Motion 2 · 红外追踪</option>
+                  </select>
+                </div>
+              </div>
+              <div class="control-item" id="native-camera-control" hidden>
+                <label for="native-camera">本机摄像头</label>
+                <div class="select-wrap"><select id="native-camera"></select></div>
+              </div>
+            </div>
+            <div class="capture-options">
+              <label id="overlay-smoothing-control" class="record-control" title="仅平滑相机画面叠加的骨架，不影响重定向输入">
+                <input id="overlay-smoothing" type="checkbox" checked />
+                <span class="switch"></span><span>画面骨架平滑</span>
+              </label>
+              <label id="mediapipe-filter-control" class="record-control" title="平滑送入重定向的相机关键点，可在识别中切换">
+                <input id="mediapipe-filter" type="checkbox" checked />
+                <span class="switch"></span><span>相机输入滤波</span>
+              </label>
+              <label id="mediapipe-two-control" class="record-control" title="默认只识别一只手，请将选定的手放入画面。需要在双手同框时选择左右手，可在开始前开启此项。">
+                <input id="mediapipe-two" type="checkbox" />
+                <span class="switch"></span><span>双手同框择手</span>
+              </label>
+              <label class="record-control" title="辅助拇指与其他手指贴合和搓动。识别中可切换，切换时会重置对指求解历史。">
+                <input id="pinch-enabled" type="checkbox" role="switch" disabled />
+                <span class="switch"></span><span>动态对指</span>
+              </label>
+              <label class="record-control" title="A3 直控：限位后直接映射，关闭 Ruckig、碰撞处理和额外关节平滑；切换将结束当前会话">
+                <input id="direct-preview" type="checkbox" aria-describedby="direct-preview-note" />
+                <span class="switch"></span><span>直控（关闭 Ruckig）</span>
+              </label>
+            </div>
+            <div class="capture-actions">
+              <span id="direct-preview-note" class="hardware-note" role="status">Ruckig 限速</span>
+              <button id="start" class="primary" disabled>
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 9 6-9 6Z" /></svg>
+                <span>开始识别</span>
+              </button>
+            </div>
+          </section>
+          <section id="a32-sdk-panel" class="hardware-panel setup-panel" hidden aria-labelledby="device-heading">
+            <div class="setup-heading">
+              <h2 id="device-heading">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0ZM12 18v3" />
+                </svg>
+                设备连接与控制
+              </h2>
+              <span id="a32-sdk-state" class="chip" role="status">未连接</span>
+            </div>
+            <div class="setup-fields connection-fields">
+              <div class="control-item">
+                <label for="a32-transport">连接方式</label>
+                <div class="select-wrap">
+                  <select id="a32-transport">
+                    <option value="usb">USB CDC</option>
+                    <option value="eth">ETH TCP</option>
+                  </select>
+                </div>
+              </div>
+              <div class="control-item">
+                <label for="a32-address">设备地址</label>
+                <input id="a32-address" type="text" placeholder="auto 或 /dev/ttyACM0">
+              </div>
+              <button id="a32-connect" class="secondary">连接 SDK</button>
+            </div>
+            <p id="a32-sdk-detail" class="hardware-note"></p>
+            <div class="device-row">
+              <div>
+                <h3>实时下发</h3>
+                <p class="hardware-note">开始识别后可开启。无反馈时，机械手可能立即移动。</p>
+                <p class="hardware-note">停止下发不会使电机失能，已接收的指令可能继续执行。</p>
+              </div>
+              <div class="device-actions">
+                <button id="a32-arm" class="secondary" disabled>开启实时下发</button>
+                <button id="a32-stop" class="danger" disabled>停止下发</button>
+              </div>
+            </div>
+            <div class="device-row">
+              <div>
+                <h3 id="a32-load-state" role="status">12V 负载 · 未连接</h3>
+                <p class="hardware-note">软关机会卸力并切断关节和手指供电，SDK 保持连接。</p>
+                <p class="hardware-note">恢复负载后需手动开启下发。</p>
+              </div>
+              <div class="device-actions">
+                <button type="button" id="a32-restore-load" class="secondary" disabled>恢复负载</button>
+                <button type="button" id="a32-soft-off" class="danger" disabled>软关机</button>
+              </div>
+            </div>
+          </section>
+          <section class="local-recordings setup-panel" aria-labelledby="recording-heading">
+            <div class="setup-heading">
+              <h2 id="recording-heading">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <ellipse cx="12" cy="5" rx="8" ry="3"/>
+                  <path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/>
+                </svg>
+                运动记录
+              </h2>
+              <a href="/data-viewer" target="_blank" rel="noopener">
+                数据查看器
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M10 5H4v15h15v-6"/></svg>
+              </a>
+            </div>
+            <div class="control-item">
+              <label for="recording-hand-name">设备名称</label>
+              <input id="recording-hand-name" type="text" maxlength="80" placeholder="可选，如样机 01">
+            </div>
+            <div class="record-settings">
+              <label class="record-control">
+                <input id="recording" type="checkbox" checked />
+                <span class="switch"></span><span>记录运动数据</span>
+              </label>
+              <p id="record-status" class="hardware-note">开始后自动记录骨架与关节角度</p>
+            </div>
+            <div class="motion-storage">
+              <label for="motion-usage">运动缓存</label>
+              <span id="motion-size"></span>
+              <meter id="motion-usage" min="0" max="1" low=".8" high=".95" optimum="0" value="0"></meter>
+              <span id="motion-warning" role="status"></span>
+              <span id="motion-progress" role="status"></span>
+            </div>
+            <div class="motion-actions">
+              <button id="download-local" class="secondary" disabled>下载本次记录</button>
+              <button id="motion-open" class="secondary">历史记录</button>
+            </div>
+          </section>
         </div>
-        <section class="controls" aria-label="采集设置">
-          <div class="control-item">
-            <label for="hand-model">手型</label>
-            <div class="select-wrap"><select id="hand-model">
-              <option value="A3.2_v1.2">A3.2 v1.2</option>
-
-            </select></div>
+        <dialog id="motion-history" aria-labelledby="motion-title">
+          <form method="dialog"><strong id="motion-title">运动记录</strong><button class="secondary">关闭</button></form>
+          <p>记录保存在当前浏览器。下载后仍保留，删除缓存后无法恢复。</p>
+          <div class="motion-toolbar">
+            <label><input type="checkbox" id="motion-select-all" disabled> 全选</label>
+            <span class="motion-selection" aria-live="polite"><span>已选</span> <span id="motion-count">0 / 0</span></span>
+            <button id="motion-remove" type="button" class="secondary" disabled>删除所选</button>
           </div>
-          <div class="control-item">
-            <label for="side">模型手别</label>
-            <div class="select-wrap">
-              <select id="side">
-                <option value="left">左手模型</option>
-                <option value="right">右手模型</option>
-              </select>
-            </div>
+          <p id="motion-history-status" role="status"></p>
+          <div id="motion-list"></div>
+        </dialog>
+        <dialog id="motion-confirm" aria-labelledby="motion-confirm-title" aria-describedby="motion-confirm-info motion-confirm-note">
+          <strong id="motion-confirm-title">删除运动记录？</strong>
+          <p id="motion-confirm-info"></p>
+          <p id="motion-confirm-note">将永久删除所选本机缓存，已下载的文件不受影响。</p>
+          <div class="motion-actions">
+            <button id="motion-cancel" type="button" class="secondary" autofocus>取消</button>
+            <button id="motion-accept" type="button" class="secondary">确认删除</button>
           </div>
-          <div class="control-item">
-            <label for="input-source">关键点来源</label>
-            <div class="select-wrap"><select id="input-source">
-              <option value="native_mediapipe" disabled hidden>MediaPipe · 本机后端</option>
-              <option value="realsense_rgbd">D455f 深度融合 · 21 点</option>
-              <option value="leapmotion_camera">Leap Motion 2 相机 · MediaPipe · 120 fps</option>
-              <option value="webxr">Quest 3 · WebXR</option>
-              <option value="quest_adb">Quest 3 · USB ADB（21点）</option>
-              <option value="wuji_glove">Wuji · 数据手套</option>
-              <option value="manus_glove">Manus · 数据手套</option>
-              <option value="leapmotion">Leap Motion 2 · 红外追踪</option>
-            </select></div>
-          </div>
-          <div class="control-item camera-control" id="native-camera-control" hidden>
-            <label for="native-camera">本机摄像头</label>
-            <div class="select-wrap"><select id="native-camera"></select></div>
-          </div>
-          <div class="control-item">
-            <label for="collision-mode">自碰撞处理</label>
-            <div class="select-wrap">
-              <select id="collision-mode">
-                <option value="off">关闭保护 · 可下发</option>
-                <option value="mink" disabled>Mink · 避碰</option>
-              </select>
-            </div>
-          </div>
-          <label id="overlay-smoothing-control" class="record-control" title="仅平滑相机画面叠加的骨架，不影响重定向输入">
-            <input id="overlay-smoothing" type="checkbox" checked />
-            <span class="switch"></span><span>画面骨架平滑</span>
-          </label>
-          <label id="mediapipe-two-control" class="record-control" title="默认只识别一只手，请将选定的手放入画面。需要在双手同框时选择左右手，可在开始前开启此项。">
-            <input id="mediapipe-two" type="checkbox" />
-            <span class="switch"></span><span>双手同框择手</span>
-          </label>
-          <label id="mediapipe-filter-control" class="record-control" title="平滑送入重定向的相机关键点，可在识别中切换">
-            <input id="mediapipe-filter" type="checkbox" checked />
-            <span class="switch"></span><span>相机输入滤波</span>
-          </label>
-          <label class="record-control" title="辅助拇指与其他手指贴合和搓动。识别中可切换，切换时会重置对指求解历史。">
-            <input id="pinch-enabled" type="checkbox" role="switch" disabled />
-            <span class="switch"></span><span>动态对指</span>
-          </label>
-          <div class="preview-mode-control">
-          <label class="record-control" title="A3 直控：限位后直接映射，关闭 Ruckig、碰撞处理和额外关节平滑；切换将结束当前会话">
-            <input id="direct-preview" type="checkbox" aria-describedby="direct-preview-note" />
-            <span class="switch"></span><span>直控（关闭 Ruckig）</span>
-          </label>
-          <span id="direct-preview-note" class="hardware-note" role="status">Ruckig 限速</span>
-          </div>
-          <label class="record-control"
-            ><input id="recording" type="checkbox" checked /><span
-              class="switch"
-            ></span
-            ><span>记录角度</span></label
-          >
-          <div class="control-spacer"></div>
-          <span id="gpu-badge" class="chip muted"
-            ><i></i><span>GPU 待初始化</span></span
-          >
-          <button id="start" class="primary" disabled>
-            <svg viewBox="0 0 20 20" aria-hidden="true">
-              <path d="m7 4 9 6-9 6Z" /></svg
-            ><span>开始识别</span>
-          </button>
-        </section>
-        <section id="command-compensation" class="gain-panel" hidden aria-label="五指下发补偿">
-          <div class="gain-toolbar">
-            <label class="record-control">
-              <input id="gain-enabled" type="checkbox">
-              <span class="switch"></span><span>五指下发补偿</span>
-            </label>
-            <span id="gain-status" role="status"></span>
-            <span id="gain-sync" role="status"></span>
-            <button type="button" class="secondary" id="gain-retry" hidden>重试同步</button>
-            <button type="button" class="secondary" id="gain-edit" aria-expanded="false" aria-controls="gain-editor">调整系数</button>
-          </div>
-          <div id="gain-editor" hidden>
-            <div id="gain-groups"></div>
-            <div class="gain-toolbar">
-              <span id="gain-help">补偿默认关闭。倍率作用于 SDK 槽位（直线 mm、旋转 °），范围 0–2，1 为原值。开启 Mink 后，调整从下一条有效轨迹生效。左右手设置分别保存在本机浏览器。</span>
-              <button type="button" class="secondary" id="gain-reset">恢复默认系数</button>
-            </div>
-          </div>
-        </section>
-        <section id="a32-sdk-panel" class="hardware-panel" hidden aria-label="A3.2 SDK 控制">
-          <div class="hardware-heading"><strong>A3.2 · 本机 SDK 控制</strong><span id="a32-sdk-state">未连接</span></div>
-          <p class="hardware-note">A3.2 v1.2 使用本机原生 SDK。开始识别后可手动开启实时下发；关闭碰撞保护时也可下发。有有效反馈的关节从实测位置起步，其余使用当前软件姿态。无反馈也能开启，起步时机械手可能移动。找零可选，仅覆盖 18 路自研电机。</p>
-          <p class="hardware-note">开启 Mink 后，每次检查最多 32 ms 的跟踪动作及完整制动路径。输入中断或新路径未通过时，沿已验证的轨迹停稳。</p>
-          <div class="hardware-controls">
-            <label for="a32-transport">连接方式</label><select id="a32-transport"><option value="usb">USB CDC</option><option value="eth">ETH TCP</option></select>
-            <label for="a32-address">设备</label><input id="a32-address" type="text" placeholder="auto 或 /dev/ttyACM0">
-            <button id="a32-connect" class="secondary">连接 SDK</button>
-            <label for="a32-iq">找零 Iq 码值</label><input id="a32-iq" type="number" min="1" max="1000" value="80">
-            <button id="a32-home" class="secondary" disabled>18 路找零</button>
-            <button id="a32-reset-home" class="secondary" disabled>复位找零状态</button>
-            <button id="a32-arm" class="secondary" disabled>开启实时下发</button>
-            <button id="a32-stop" class="danger" disabled>停止下发</button>
-          </div>
-          <div class="hardware-controls">
-            <button type="button" id="a32-soft-off" class="danger" disabled>软关机</button>
-            <button type="button" id="a32-restore-load" class="secondary" disabled>恢复负载</button>
-            <span id="a32-load-state" role="status">12V 负载 · 未连接</span>
-          </div>
-          <p class="hardware-note">软关机会卸力并切断关节和手指的 12V 供电，SDK 保持连接。恢复负载后需手动开启下发。</p>
-          <p id="a32-sdk-detail" class="hardware-note"></p>
-          <p class="hardware-note">A3.2 停止操作只停止后续下发，不发送失能；设备可能继续执行已接收的命令或找零。</p>
-        </section>
-        <section class="local-recordings" aria-label="本机数据记录">
-          <label>设备名称 <input id="recording-hand-name" type="text" maxlength="80" placeholder="可选，如样机 01"></label>
-          <button id="recording-directory" class="secondary" type="button">选择日志根目录</button>
-          <span id="recording-directory-status">请选择独立日志目录 · 按 A32 保存 · 每段 512 MiB</span>
-          <span>本机数据</span><select id="local-recordings" aria-label="本机历史记录"><option value="">本机历史记录</option></select>
-          <button id="recover-recording" class="secondary">下载所选记录</button>
-          <button id="delete-recording" class="secondary">删除所选缓存</button>
-           <a id="download-local" hidden>下载本次 JSONL</a>
-           <select id="recording-part" aria-label="记录分段" hidden></select>
-           <button id="download-recording-part" class="secondary" hidden>下载所选分段</button>
-          <a href="/data-viewer" target="_blank" rel="noopener">数据查看器</a>
-        </section>
-        <details class="diagnostic-panel" id="diagnostic-panel">
-          <summary>本地诊断日志 <span>自动记录操作、失败原因与关键状态</span></summary>
-          <div class="local-recordings">
-            <button id="download-diagnostics" class="secondary" type="button">下载当前诊断日志</button>
-            <button id="diagnostic-directory" class="secondary" type="button">选择日志目录 · 自动写入</button>
-            <button id="diagnostic-history-refresh" class="secondary" type="button">读取历史日志</button>
-            <select id="diagnostic-history" aria-label="历史诊断日志"><option value="">选择历史诊断日志</option></select>
-            <button id="diagnostic-history-download" class="secondary" type="button">下载历史诊断日志</button>
-          </div>
-          <p id="diagnostic-status" class="hardware-note" role="status">正在开启本地诊断日志…</p>
-          <p class="hardware-note">不需要勾选“记录角度”。日志只保存在此电脑，不上传服务器；选择目录后每秒写入 JSONL 文件，刷新页面后需重新选择目录。未选择目录也可直接下载，页面意外关闭后可恢复浏览器中的历史日志。</p>
-        </details>
+        </dialog>
         <section id="realsense-camera-panel" class="hardware-panel" hidden aria-label="D455f 深度融合">
           <div class="hardware-heading"><strong>D455f 深度融合 · 21 点</strong><span id="realsense-camera-state" role="status">待开始 · RGB + 深度</span></div>
           <p id="realsense-fusion-state" role="status">等待同帧深度约束</p>
@@ -251,6 +292,7 @@
               <span id="camera-state" class="small-status">待开启</span>
             </div>
             <div class="camera-stage">
+              <div id="raw-glove-stage" hidden></div>
               <video id="video" playsinline muted autoplay></video>
               <canvas id="leap-camera-canvas" width="512" height="512" hidden aria-label="Leap Motion 2 红外画面"></canvas>
               <canvas
@@ -387,7 +429,7 @@
         </div>
         <footer class="page-footer">
           <span><i class="local-dot"></i>图像留在浏览器 · 仅发送手部关键点</span
-          ><span id="record-status">开始后自动记录骨架与关节角度</span>
+          >
         </footer>
       </main>
     </div>

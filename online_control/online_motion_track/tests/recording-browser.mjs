@@ -7,6 +7,10 @@ import assert from 'node:assert/strict';
 const server=createServer(async(req,res)=>{
   if(req.url==='/'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><title>Recorder test</title>');return;}
   const name=req.url.slice(1);
+  if (['shared/motion-codecs.js','shared/motion-archive.js'].includes(name)) {
+    res.setHeader('Content-Type','text/javascript');
+    res.end(await readFile(new URL('../../'+name,import.meta.url)));return;
+  }
   if(!['worker-recorder.js','recording.worker.js','local-recorder.js'].includes(name)){res.writeHead(404).end();return;}
   try{res.setHeader('Content-Type','text/javascript');res.end(await readFile(new URL(`../static/${name}`,import.meta.url)));}
   catch{res.writeHead(500).end();}
@@ -22,6 +26,10 @@ try{
     const check=(value,message)=>{if(!value)throw Error(message);};
     const r=new WorkerRecorder(e=>{throw e;});
     await Promise.all([r.start({model_id:'capture-test'}),r.start({model_id:'capture-test'})]);
+    const other=new WorkerRecorder();
+    const locked=await other.start({}).then(()=>false,error=>error.message.includes('运动缓存'));
+    check(locked,'another tab could exceed the aggregate cache limit');
+    other.worker.terminate();
     const id=r.id;
     r.record('retarget',{frame_id:0,joints:{left_hand_index_swing_joint:.1}});
     // Export itself must drain the unflushed tail.
@@ -67,7 +75,28 @@ try{
     check(history.find(s=>s.id===id)?.parts.length===first.partCount,'missing persisted parts');
     const tail=await recovery.export(id,first.partCount-1);
     check((await(await fetch(tail.url)).text()).includes('test_complete'),'recovered tail missing');
-    URL.revokeObjectURL(tail.url);await recovery.remove(id);recovery.worker.terminate();r.worker.terminate();
+    URL.revokeObjectURL(tail.url);
+    const download=await recovery.archive(id);
+    await import('/shared/motion-codecs.js');
+    await import('/shared/motion-archive.js');
+    let restored=0;
+    await MotionArchive.read(download.blob,row=>{
+      check(row.seq===++restored,'reordered event in ZIP');
+      if(row.type==='telemetry')check(row.padding.length===padding.length,'large record truncated');
+    });
+    check(restored===seqs.length+1,'ZIP missing rows');
+    let sealed;
+    const limit=new WorkerRecorder(()=>{sealed=limit.stop('full');});
+    await limit.start({});
+    for(let i=0;i<2048&&!limit.error;i++){
+      limit.record('telemetry',{frame_id:i,padding});
+      if(i%16===0)await limit.flush();
+    }
+    await sealed;
+    const size=(await recovery.list()).reduce((sum,item)=>sum+item.bytes,0);
+    check(limit.error?.message.includes('缓存已满')&&size<=1024**3&&size>1023*1024**2,'1 GiB aggregate cap');
+    await recovery.remove(limit.id);limit.worker.terminate();
+    await recovery.remove(id);recovery.worker.terminate();r.worker.terminate();
 
     let seal,error;
     const failed=new WorkerRecorder(e=>{error=e;seal=failed.stop('recording_error',{exportFile:false});});
@@ -79,6 +108,23 @@ try{
     URL.revokeObjectURL(bad.url);await failed.remove(failed.id);failed.worker.terminate();
 
     const {LocalRecorder}=await import('/local-recorder.js');
+    const capped=new LocalRecorder(()=>{}, {dbName:'aggregate-test',cacheLimit:65536});
+    await capped.start({});
+    capped.record('sample',{value:'a'.repeat(30000)});
+    await capped.stop('normal',{exportFile:false});
+    const original=capped.id;
+    await capped.start({});
+    capped.record('sample',{value:'b'.repeat(20000)});
+    check(capped.record('sample',{value:'c'.repeat(15000)})===null&&capped.error,'aggregate cap not enforced');
+    await capped.stop('full',{exportFile:false});
+    const cached=await capped.list();
+    check(cached.length===2&&cached.some(e=>e.id===original&&e.ended),'silently evicted older session');
+    check(cached.reduce((n,e)=>n+e.bytes,0)<=65536&&!capped.info.ended,'cap or failure flag');
+    check(await capped.start({}).then(()=>false,()=>true),'cache full should reject a new recording');
+    await capped.remove(original);
+    await capped.start({});
+    await capped.stop('retry',{exportFile:false});
+    capped.db.close();
     let quotaSeal;
     const quota=new LocalRecorder(()=>{quotaSeal=quota.stop('recording_error',{exportFile:false});},{dbName:'quota-test',maxBytes:Infinity,partBytes:8192});
     await quota.start({});await quota.flush();
@@ -96,7 +142,7 @@ try{
     }
     check(qids.length===1&&qids[0]===19&&qend.recording_error==='TEST quota','failed chunk recovery lost/duplicated data');
     await quota.remove(quota.id);quota.db.close();
-    return {retarget:ids.length,parts:first.partCount,totalBytes:sizes.reduce((a,b)=>a+b,0),maxPartBytes:Math.max(...sizes),cloneFailureDropped:badRows.at(-1).dropped_events,quotaRecovery:true};
+    return {cacheAtLimit:size,zipRestored:restored,retarget:ids.length,parts:first.partCount,totalBytes:sizes.reduce((a,b)=>a+b,0),maxPartBytes:Math.max(...sizes),cloneFailureDropped:badRows.at(-1).dropped_events,quotaRecovery:true};
   });
   assert.deepEqual(errors,[]);console.log(JSON.stringify(result,null,2));
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

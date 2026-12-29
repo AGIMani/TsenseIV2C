@@ -229,7 +229,12 @@ class A32SessionRecorder:
 
     def snapshot(self):
         path = self.writer.path
-        files = ([path] + sorted(path.parent.glob(path.stem + "_part*.jsonl"))) if path is not None else []
+        files = []
+        if path is not None:
+            parts = {Path(str(item).removesuffix(".gz")) for item in path.parent.glob(path.stem + "_part*.jsonl*")
+                     if item.name.endswith((".jsonl", ".jsonl.gz"))}
+            files = [item if item.is_file() else item.with_suffix(".jsonl.gz") for item in [path, *sorted(parts)]]
+            path = files[0]
         return {"active": self.writer.active, "path": str(path.resolve()) if path else None,
                 "filename": path.name if path else None, "error": self.writer.error,
                 "files": [str(item.resolve()) for item in files if item.is_file()]}
@@ -242,7 +247,7 @@ class A32SessionRecorder:
 
         Call on a request thread, never the control thread. The writer flushes
         at most every 0.5 seconds; export does not stop or move the hand.
-        Returns ``(filename, bytes)`` containing complete JSONL rows only.
+        Returns complete JSONL rows or the original bytes of a sealed gzip archive.
         """
         status = self.snapshot()
         name = name or status["filename"]
@@ -253,6 +258,8 @@ class A32SessionRecorder:
             size = stream.seek(0, 2)
             stream.seek(0)
             data = stream.read(size)
+        if name.endswith(".gz"):
+            return name, data
         return name, data[:data.rfind(b"\n") + 1]
 
 

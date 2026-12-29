@@ -423,11 +423,13 @@ class Application:
                 session = CalibrationSession(data.get('side', 'left'), model_id=model_id, input_source=input_source)
             elif a32_control_available() and not self.public:
                 from online_control.online_motion_track.a32.session import A32WebSession
+                from online_control.online_motion_track.a32.log_archive import schedule
                 session = A32WebSession(data.get("side", "left"),
                     bool(data.get("recording", True)), self.log_dir,
                     pinch_enabled=data.get("pinch_enabled"),
                     collision_mode=data.get("collision_mode", self.collision_mode), model_id=model_id,
                     input_source=input_source, command_compensation=data.get("command_compensation"))
+                session.control.recorder.writer.on_closed = schedule
             else:
                 session = WebSession(data.get("side", "left"),
                                      False if self.public else bool(data.get("recording", True)), self.log_dir,
@@ -1108,7 +1110,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": str(exc)}, 400)
                 return
             self.send_response(200)
-            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Content-Type", "application/gzip" if path.suffix == ".gz" else "application/x-ndjson; charset=utf-8")
             self.send_header("Content-Length", str(path.stat().st_size))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()

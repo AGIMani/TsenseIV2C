@@ -46,6 +46,8 @@ export class WorkerRecorder {
     this.worker.onmessage=({data:m})=>{
       if(m.accepted!=null)this.accepted=m.accepted;
       if(m.bytes!=null)this.bytes=m.bytes;
+      if(m.event==='progress'){this.onProgress?.(m.total);return;}
+      if(m.event==='archive'){this.onArchive?.(m.bytesRead);return;}
       if(m.event==='error'){this.fail(Error(m.message));return;}
       if(m.request){const p=this.pending.get(m.request);this.pending.delete(m.request);
         if(p)m.error?p.reject(Error(m.error)):p.resolve(m.result);}
@@ -125,7 +127,7 @@ export class WorkerRecorder {
     catch(error){this.sourceDropped++;this.fail(error);return null;}
     return seq;
   }
-  async stop(reason='stopped',{exportFile=true}={}){
+  async stop(reason='stopped',{exportFile=false}={}){
     if(this.starting)await this.starting;
     if(this.active){
       this.active=false;this.deferredExport=true;
@@ -137,8 +139,10 @@ export class WorkerRecorder {
   }
   flush(){return this.worker?this.call('flush'):Promise.resolve();}
   export(id,partIndex=0){return this.call('export',[id,partIndex]);}
+  archive(id){return this.call('archive',[id]);}
   list(){return this.call('list');}
   setDirectory(directory){return this.call('setDirectory',[directory]);}
   getDirectory(){return this.call('getDirectory');}
-  remove(id){return this.call('remove',[id]);}
+  removeMany(ids){return this.call('remove',[ids]);}
+  remove(id){return this.removeMany([id]);}
 }

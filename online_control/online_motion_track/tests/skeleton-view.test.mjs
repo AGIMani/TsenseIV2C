@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {palmFacingSkeleton, SkeletonViewer} from '../static/viewer.js';
+import {palmFacingSkeleton, SkeletonViewer, rawGloveFrame} from '../static/viewer.js';
 
 function hand(side) {
   const points = [[0, 0, 0]];
@@ -57,4 +57,25 @@ test('default skeleton camera looks straight at the palm with screen-up along Z'
     assert(camera.getWorldDirection(new THREE.Vector3()).distanceTo(new THREE.Vector3(0, 1, 0)) < 1e-12);
     assert(new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion).distanceTo(new THREE.Vector3(0, 0, 1)) < 1e-12);
   }
+});
+
+test('raw Manus uses every SDK world row and links parents by node ID, independent of solver mapping', () => {
+  const skeleton = Array.from({length: 25}, (_, i) => [1, 2, 3 + i / 100, 1, 0, 0, 0, 1, 1, 1]);
+  const raw_manus = {skeleton, node_ids: skeleton.map((_, i) => 50 - i),
+    node_info: [{node_id: 26, parent_id: 49}, {node_id: 49, parent_id: 49}, {node_id: 50, parent_id: 26}]};
+  const frame = rawGloveFrame({source: 'manus_glove', source_metadata: {raw_manus, tracking: true}, age_ms: 1});
+  assert.equal(frame.points, skeleton);
+  assert.deepEqual(frame.edges, [1, 24, 24, 0]);
+});
+
+test('raw Wuji keeps measured thumb and wrist, never substitutes solver points or stale frames', () => {
+  const positions_xyz = hand('right');
+  positions_xyz[0] = [1, 2, 3];
+  positions_xyz[2] = [.09, .01, -.04];
+  const snapshot = {source: 'wuji_glove', raw_wuji: {positions_xyz}, hand: {world: hand('left')}, age_ms: 4};
+  const frame = rawGloveFrame(snapshot);
+  assert.equal(frame.points, positions_xyz);
+  assert.equal(frame.edges.length, 40);
+  for (const loss of [{raw_wuji: null}, {age_ms: 350}, {source_metadata: {stale: true}}, {connection_error: 'timeout'}])
+    assert.equal(rawGloveFrame({...snapshot, ...loss}), null);
 });

@@ -46,6 +46,10 @@ export class LocalRecorder {
         await complete(tx);
       }catch{throw new Error("上一段记录仍有未落盘数据，请先下载全部分段并释放本机缓存");}
     }
+    if (this.options.cacheLimit) {
+      this.previousBytes = (await this.list()).reduce((total,item) => total + item.bytes, 0);
+      if (this.previousBytes + 16384 > this.options.cacheLimit) throw Error('运动缓存已满，请先下载并删除历史记录');
+    }
     this.id = crypto.randomUUID(); this.seq = 0; this.index = 0; this.bytes = 0; this.error = null;
     this.t0 = performance.now(); this.pending = []; this.failedChunks = []; this.chain = Promise.resolve();
     this.deferredExport=false;this.sealing=null;
@@ -80,6 +84,11 @@ export class LocalRecorder {
     const limit=this.options.partBytes??LOG_PART_BYTES;
     const reserve=encoder.encode(this.info.header||'').byteLength+2048;
     if(size+reserve>limit){this.dropped=(this.dropped||0)+1;this.fail(new Error('单条日志超过分段容量限制'));return null;}
+    if (this.options.cacheLimit && this.previousBytes + this.bytes + size + (type === 'session_end' ? 0 : 8192) > this.options.cacheLimit) {
+      this.dropped++;
+      this.fail(Error('运动缓存已满，请先下载并删除历史记录'));
+      return null;
+    }
     if(this.pendingBytes&&this.pendingBytes+size+reserve>limit)this.flush();
     this.pending.push(line); this.bytes += size;this.pendingBytes=(this.pendingBytes||0)+size;
     if (this.pending.length >= 100 || this.pendingBytes>=1024*1024) this.flush();
@@ -100,6 +109,7 @@ export class LocalRecorder {
       part={first:chunk.index,last:chunk.index,bytes:0};parts.push(part);
     }
     part.last=chunk.index;part.bytes+=size;
+    this.info.bytes=this.bytes;
     const info=structuredClone(this.info);
     this.queuedBytes=(this.queuedBytes||0)+size;
     this.chain = this.chain.then(async () => {
@@ -117,6 +127,7 @@ export class LocalRecorder {
       this.active = false; clearInterval(this.timer); this.deferredExport=true;
       this.sealing=(async()=>{
         await this.flush();
+        this.info.duration=(performance.now()-this.t0)/1000;
         this.info.ended = !this.error;
         this.info.error = this.error?.message;
         try {
@@ -186,15 +197,44 @@ export class LocalRecorder {
     }
     return paths;
   }
+  async *archiveChunks(info) {
+    const {id} = info;
+    const failed = new Map((id === this.id ? this.failedChunks : []).map(c => [c.index,c]));
+    const last = info.parts?.at(-1)?.last;
+    for (let index=0; last == null || index<=last; index++) {
+      const chunk = failed.get(index) || await request(this.db.transaction('chunks').objectStore('chunks').get([id,index]));
+      if (!chunk && last == null && index) break;
+      if (!chunk) throw Error('缓存缺少数据块 ' + index);
+      yield chunk.text;
+    }
+  }
   async list() {
     await this.open();
-    return (await request(this.db.transaction("sessions").objectStore("sessions").getAll())).sort((a,b) => b.started-a.started);
+    const sessions = await request(this.db.transaction("sessions").objectStore("sessions").getAll());
+    for (let i=0;i<sessions.length;i++) {
+      if (sessions[i].id === this.id && this.failedChunks?.length) sessions[i] = structuredClone(this.info);
+      const item = sessions[i];
+      if (item.bytes == null) {
+        item.bytes = (item.parts || []).reduce((sum,part) => sum+part.bytes,0);
+        // Pre-partitioned legacy recordings have no size in the session table.
+        if (!item.parts) for await (const text of this.archiveChunks(item)) item.bytes += encoder.encode(text).length;
+      }
+    }
+    return sessions.sort((a,b) => b.started-a.started);
   }
-  async remove(id) {
-    if (id === this.id && this.active) throw new Error("请先结束当前记录");
-    await this.open(); const tx = this.db.transaction(["sessions", "chunks"], "readwrite");
-    tx.objectStore("sessions").delete(id);
-    tx.objectStore("chunks").delete(IDBKeyRange.bound([id,0], [id,Number.MAX_SAFE_INTEGER])); await complete(tx);
-    if(id===this.id){this.failedChunks=[];this.deferredExport=false;}
+  // One transaction removes metadata and chunks together, including batch deletes.
+  async remove(selection) {
+    const ids = new Set(Array.isArray(selection) ? selection : [selection]);
+    if (!ids.size || [...ids].some(id => typeof id !== 'string' || !id)) throw Error('无效的运动记录');
+    if (this.active && ids.has(this.id)) throw Error('请先结束当前记录');
+    await this.open();
+    const tx = this.db.transaction(["sessions","chunks"], "readwrite");
+    const sessions = tx.objectStore("sessions"), chunks = tx.objectStore("chunks");
+    for (const id of ids) {
+      sessions.delete(id);
+      chunks.delete(IDBKeyRange.bound([id,0],[id,Number.MAX_SAFE_INTEGER]));
+    }
+    await complete(tx);
+    if (ids.has(this.id)) { this.failedChunks=[]; this.deferredExport=false; }
   }
 }

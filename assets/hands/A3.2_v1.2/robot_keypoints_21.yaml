@@ -2,7 +2,7 @@ schema_version: 1
 source_skeleton: mediapipe_hands_21
 robot_name: A3.2_v1.2
 urdf_path: urdf/left.urdf
-urdf_sha256: 172239e675dc0a9d1a01e516baafacc354e72be8dc10b3245b6c0ff4b4491842
+urdf_sha256: ea6c90ca224a9496f05ebb98cd99ab4a9167a5d2377e39ff42dd572f2a27f086
 unit: meter
 base_link: palm_link
 hand_side: left

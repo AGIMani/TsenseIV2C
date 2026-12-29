@@ -23,6 +23,9 @@ def simulated_control(profile, side, mode, **options):
 
 def main():
     session_module.A32Control = simulated_control
+    # The source-switch check only selects this option, never opens a camera.
+    web.cameras = lambda: [dict(id="video0", label="Fixture")]
+    web.mediapipe_ready = lambda: True
     glove = FakeGlove(time.monotonic)
     server = web.make_server(0, manus_options=dict(sdk_loader=lambda:
         SimpleNamespace(ManusGlove=lambda:glove), retry_delay=.01))

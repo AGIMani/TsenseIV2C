@@ -45,7 +45,6 @@ async function stop() {
 }
 try {
   await page.goto(url+'/?source=manus');
-  await page.addStyleTag({content:'#model-stage,#feedback-stage,#skeleton-stage{height:220px!important;min-height:220px!important;}'});
   await ready();
   for (const source of ['native_mediapipe','webxr','wuji_glove','leapmotion','manus_glove','leapmotion_camera']) {
     assert.equal(await page.locator(`#input-source option[value="${source}"]`).count(),1);
@@ -58,6 +57,8 @@ try {
   await page.locator('#collision-mode').selectOption('off');
   if(await page.locator('#recording').isChecked())await page.locator('label').filter({has:page.locator('#recording')}).click();
   await page.locator('#start').click();await running();
+  await page.locator('#raw-glove-stage canvas').waitFor({state:'visible'});
+  assert.equal(await page.locator('#camera-caption').textContent(), 'MANUS / RAW · 21 POINTS');
   assert.match(await page.locator('#skeleton-status').textContent(),/Manus.*21 点/);
   assert(results.some(s=>s.update.source==='manus_glove'&&s.update.tracking));
   const pinch = page.locator('#pinch-enabled');
@@ -81,6 +82,8 @@ try {
   fixture.stdin.write('pause\n');
   await page.waitForFunction(()=>document.querySelector('#manus-state').textContent.includes('过期'));
   await page.waitForFunction(()=>!document.querySelector('#tracking-dot').classList.contains('online'));
+  assert(await page.locator('#raw-glove-stage').isHidden());
+  assert(await page.locator('#camera-placeholder').isVisible());
   fixture.stdin.write('resume\n');await running();
   await page.route('**/api/manus/frame',route=>route.abort());
   await page.waitForFunction(()=>document.querySelector('#manus-state').textContent.includes('正在重试'));
@@ -90,10 +93,62 @@ try {
 
   await stop();assert.equal(await page.locator('#manus-state').textContent(),'已停止');
   await page.locator('#side').selectOption('right');await ready();
+  const downloads=[];
+  page.on('download',file=>downloads.push(file));
+  await page.locator('label').filter({has:page.locator('#recording')}).click();
+  assert(await page.locator('#recording').isChecked());
   await page.locator('#start').click();await running();
+  assert(await page.locator('#download-local').isDisabled());
   assert.match(await page.locator('#tracking-text').textContent(),/右手已识别/);
   await page.screenshot({path:root+'.work/manus/right.png',fullPage:true});
-  await stop();
+  await stop();await ready();
+  assert.equal(downloads.length,0,'stop must not download automatically');
+  const pending=page.waitForEvent('download');
+  await page.locator('#download-local').click();
+  const archive=await pending;
+  assert.match(archive.suggestedFilename(),/\.zip$/);
+  assert.equal(await archive.failure(),null);
+  await page.reload();await ready();
+  await page.locator('#motion-open').click();
+  await page.locator('#motion-history').waitFor({state:'visible'});
+  assert.equal(await page.locator('#motion-list strong').count(),1,'download must retain the cached recording');
+  const restored=page.waitForEvent('download');
+  await page.locator('#motion-list button').first().click();
+  assert.equal((await restored).suggestedFilename(),archive.suggestedFilename());
+  await page.evaluate(async()=>{
+    const {WorkerRecorder}=await import('/worker-recorder.js');
+    const r=new WorkerRecorder();
+    for(const hand_name of ['batch A','batch B']){
+      await r.start({hand_name,model_id:'A3.2_v1.2'});
+      r.record('test',{hand_name});
+      await r.stop();
+    }
+    r.worker.terminate();
+  });
+  await page.locator('#motion-open').click();
+  await page.locator('#motion-history').waitFor({state:'visible'});
+  const boxes=page.locator('#motion-list input'),all=page.locator('#motion-select-all');
+  assert.equal(await boxes.count(),3);
+  assert(await page.locator('#motion-remove').isDisabled());
+  await all.check();
+  assert.equal(await page.locator('#motion-list input:checked').count(),3);
+  await boxes.last().uncheck();
+  assert(await all.evaluate(el=>el.indeterminate));
+  await page.locator('#motion-remove').click();
+  assert.match(await page.locator('#motion-confirm-info').innerText(),/2 条记录/);
+  await page.locator('#motion-cancel').click();
+  assert.equal(await boxes.count(),3);
+  await page.locator('#motion-remove').click();
+  await page.locator('#motion-accept').click();
+  await page.waitForFunction(()=>document.querySelectorAll('#motion-list strong').length===1);
+  assert.doesNotMatch(await page.locator('#motion-list strong').innerText(),/batch/);
+  assert.match(await page.locator('#motion-list small').innerText(),/manus/);
+  assert(await page.locator('#motion-remove').isDisabled());
+  await page.locator('#motion-list button').last().click();
+  await page.locator('#motion-accept').click();
+  await page.waitForFunction(()=>!document.querySelector('#motion-list strong'));
+  await page.keyboard.press('Escape');
+  console.log('MANUS_UI manual ZIP, reload, download again and explicit removal');
   await page.locator('#input-source').selectOption('native_mediapipe');
   assert(await page.locator('#native-camera-control').isVisible());assert(!(await page.locator('#manus-input-panel').isVisible()));
   await page.locator('#input-source').selectOption('manus_glove');
@@ -103,7 +158,6 @@ try {
 
   calibrating=true;
   await page.goto(url+'/calibration?source=manus');await ready();
-  await page.addStyleTag({content:'.cal-stage{height:220px!important;min-height:220px!important;}'});
   assert.equal(await page.locator('#input-source').inputValue(),'manus_glove');
   assert(!(await page.locator('#native-camera-control').isVisible()));
   assert.match(await page.locator('#source-help').textContent(),/Manus/);

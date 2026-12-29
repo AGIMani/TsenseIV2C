@@ -32,7 +32,8 @@ test('A3.2 v1.2 output requires tracking and connection, and accepts missing or 
       panel.update({...panel.state, feedback_valid: true, telemetry_age_ms: 0, seed_missing: []});
       assert.equal(elements.get('a32-arm').disabled, false);
       panel.update({...panel.state, telemetry_units: {self_current: 'A', external_current: 'A'}});
-      assert.match(elements.get('a32-sdk-detail').textContent, /电流反馈 A · 找零 Iq 仍为码值/);
+      assert.match(elements.get('a32-sdk-detail').textContent, /电流反馈 A/);
+      assert.doesNotMatch(elements.get('a32-sdk-detail').textContent, /找零/);
       for (const collision_mode of ['off']) {
         panel.update({...panel.state, collision_mode, sample_collision_ready: false});
         assert.equal(elements.get('a32-arm').disabled, false);

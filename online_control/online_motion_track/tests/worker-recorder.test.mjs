@@ -23,7 +23,7 @@ test('source sequence and time remain synchronous while worker receives immutabl
   const seal=h.messages.at(-1);assert.equal(seal.method,'stop');
   assert.equal(seal.args[1].exportFile,false);h.reply(seal);await stop;
   assert(!h.messages.some(m=>m.method==='export'));
-  const exportLater=h.r.stop('download');await Promise.resolve();
+  const exportLater=h.r.stop('download',{exportFile:true});await Promise.resolve();
   h.reply(h.messages.at(-1),{name:'test.jsonl'});
   assert.deepEqual(await exportLater,{name:'test.jsonl'});
 });

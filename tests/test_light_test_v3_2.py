@@ -25,12 +25,12 @@ def test_world_landmarks_drive_calibrated_model_in_camera_coordinates(side):
     session = pipeline.session
     solver = session.retargeter
     rotation = np.array([[0., -1., 0.], [0., 0., -1.], [1., 0., 0.]])
-    # Rotation + translation + human/robot scale must not change hand shape.
+    # Rigid camera motion preserves metric size. Test scaling separately below.
     assert np.linalg.det(rotation) == 1
     for fraction in (0., .2, .5):
         q = {n: np.clip(fraction * hi, lo, hi) for n, (lo, hi) in session.limits.items()}
         target = solver.fk.compute(q)
-        source = target @ rotation * 1.3 + [.2, -.1, .4]
+        source = target @ rotation + [.2, -.1, .4]
         frame = observation(source, side, points=np.full((21, 3), np.nan))
         for _ in range(10):
             result = pipeline.process(frame)
@@ -44,6 +44,16 @@ def test_world_landmarks_drive_calibrated_model_in_camera_coordinates(side):
         b = target - target[0]
         assert np.mean(np.linalg.norm(a-b, axis=1)) < .005
         assert any(abs(v) > .1 for v in result.pose.values()) if fraction else True
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_camera_alignment_preserves_measured_hand_size(side):
+    pipeline = MediaPipeHandPipeline(side, "off")
+    target = pipeline.session.retargeter.fk.compute()
+    source = 1.3 * target + [.2, -.1, .4]
+    result = pipeline.process(observation(source, side))
+    assert result.tracking, result.message
+    np.testing.assert_allclose(result.points, 1.3 * prepare_points(target, side), atol=1e-12)
 
 
 def test_loss_wrong_side_invalid_points_hold_pose_without_solving(monkeypatch):

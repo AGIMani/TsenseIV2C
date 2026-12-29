@@ -29,15 +29,14 @@ const server=createServer(async(req,res)=>{
       const body=text?JSON.parse(text):{};calls.push({path:pathname,...body});
       const s=sessions.get(body.session);let result;
       if(pathname==='/api/health')result={models,a30_control_available:available,a32_control_available:available,
+        native_cameras:[{id:'/dev/video0',label:'Integrated Camera: Integrated Camera'}],
+        // The page must ignore compensation even when an older service advertises it.
         command_compensation:{max_gain:2,defaults:{enabled:false,
           fingers:{thumb:true,index:true,mid:true,ring:true,pinky:true},gains:{index_PIP_joint:1.1,pinky_DIP_joint:.8}}},
         a32_collision_modes:Object.fromEntries(models.map(m=>[m,minkAvailable ? ['off','mink'] : ['off']]))};
       else if(pathname==='/api/session'){
         const id=`s${sessions.size+1}`;const entry={...body,session:id};sessions.set(id,entry);
         result={...entry,pose:pose(0),init_pose:pose(0),joint_limits:{[joint]:[0,2]},hardware:available?hardware(entry):null};
-      }else if(pathname==='/api/command-compensation'){
-        s.command_compensation=body.command_compensation;
-        result={revision:body.revision,command_compensation:s.command_compensation};
       }else if(pathname==='/api/webxr/create')result={entry_path:'/quest',pairing_code:'SYNTHETIC',combined_frame:true};
       else if(pathname==='/api/webxr/latest'){
         const q=(++sequence%5)/5+.1;
@@ -45,6 +44,7 @@ const server=createServer(async(req,res)=>{
           update:{sequence,tracking:true,solve_ms:1,direct_mode:s.direct_mode,pose:pose(q),retarget_joint_angles_rad:pose(q),
             command_joint_angles_rad:pose(0),hardware:available?hardware(s):null}};
       }else if(pathname.endsWith('/control')){
+        if(body.action==='connect'){s.connected=true;s.load_state='on';}
         if(body.action==='disconnect'){s.connected=false;s.armed=false;}
         if(body.action==='soft_off'){s.armed=false;s.load_state='off';}
         if(body.action==='restore_load')s.load_state='on';
@@ -67,14 +67,66 @@ const server=createServer(async(req,res)=>{
     res.end(content);
   }catch(error){res.writeHead(500);res.end(error.message);}
 });
+async function checkSourcePicker(page) {
+  if (!await page.evaluate(() => CSS.supports('appearance', 'base-select'))) return;
+  const source = page.locator('#input-source');
+  const other = await page.context().newPage();
+  const session = await page.context().newCDPSession(page);
+  try {
+    // Headless Playwright normally reports focus even on a background tab.
+    await session.send('Emulation.setFocusEmulationEnabled', {enabled:false});
+    await page.bringToFront();
+    await source.click();
+    await other.bringToFront();
+    assert.equal(await page.evaluate(() => document.hasFocus()), false);
+    await page.screenshot();
+    assert(await source.evaluate(s => s.matches(':open') && s.selectedOptions[0].getBoundingClientRect().height > 0));
+    await page.bringToFront();
+    await page.keyboard.press('Escape');
+    assert(!await source.evaluate(s => s.matches(':open')));
+    assert.equal(await source.inputValue(), 'native_mediapipe');
+    await source.click();
+    await page.locator('#capture-heading').click();
+    assert(!await source.evaluate(s => s.matches(':open')));
+    await source.click();
+    await source.locator('option[value=webxr]').click();
+    assert.equal(await source.inputValue(), 'webxr');
+    assert(await page.locator('#quest-input-panel').isVisible());
+    assert(!await source.evaluate(s => s.matches(':open')));
+  } finally {
+    await session.send('Emulation.setFocusEmulationEnabled', {enabled:true});
+    await session.detach();
+    await other.close();
+  }
+}
+
+async function checkLayout(page) {
+  const capture=page.locator('.controls'), sdk=page.locator('#a32-sdk-panel');
+  assert.equal(await page.locator('.page-intro, #command-compensation, [id^="gain-"], #a32-iq, #a32-home, #a32-reset-home').count(),0);
+  assert.doesNotMatch(await page.locator('main').textContent(),/REAL-TIME RETARGETING|手势映射工作台|看见你的动作|你的手势，实时同步|五指下发补偿|调整系数|找零|起步与避碰说明|开启 Mink 后，每次检查/);
+  assert(await capture.locator('#hand-model').isVisible());
+  assert(await sdk.locator('#a32-connect').isVisible());
+  const desktop=page.viewportSize();
+  const left=await capture.boundingBox(), right=await sdk.boundingBox();
+  assert(left.x+left.width<=right.x && Math.abs(left.y-right.y)<2,'capture and connection should be side by side');
+  await page.setViewportSize({width:390,height:844});
+  const top=await capture.boundingBox(), bottom=await sdk.boundingBox();
+  assert(top.y+top.height<=bottom.y,'capture should precede connection on a phone');
+  for(const panel of [capture,sdk]){
+    assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth),
+      'controls should fit the available width');
+  }
+  await page.setViewportSize(desktop);
+}
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
 const errors=[];let cases=0,latestPage;
 try{
   for(const hasControl of [true,false])for(const model of models){
     available=hasControl;
-    const page=await browser.newPage();latestPage=page;page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
-    if(hasControl) await page.addInitScript(()=>localStorage.setItem('command-compensation-v1:A3.2_v1.2:left',
+    const context=await browser.newContext({viewport:{width:1440,height:900}});
+    const page=await context.newPage();latestPage=page;page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
+    if(hasControl) await page.addInitScript(()=>localStorage.setItem('command-compensation-v2:A3.2_v1.2:left',
       JSON.stringify({enabled:true,gains:{index_PIP_joint:1.23}})));
     await page.goto(`http://127.0.0.1:${server.address().port}/?model=${model}&source=webxr`);
     await page.waitForFunction(()=>window.directTest&&!document.querySelector('#direct-preview').disabled);
@@ -82,15 +134,11 @@ try{
     assert.deepEqual(await page.locator('#collision-mode option').evaluateAll(options => options.map(option => option.value)), ['mink', 'off']);
     assert.equal(await page.locator('#collision-mode').inputValue(),'mink');
     assert.match(await page.locator('#direct-preview-note').textContent(),hasControl?/Ruckig 限速/:/预览模式/);
-    await page.locator('#gain-edit').click();
-    const indexGain=page.locator('#gain-index_PIP_joint');
-    assert.equal(await indexGain.inputValue(),hasControl?'1.23':'1.1');
-    assert(!await page.locator('#gain-enabled').isChecked());
-    assert(await indexGain.isDisabled());
-    await page.locator('label:has(#gain-enabled)').click();
-    await indexGain.fill('1.35');
-    await page.locator('#gain-pinky').uncheck();
-    assert(await page.locator('#gain-pinky_DIP_joint').isDisabled());
+    await page.locator('#input-source').selectOption('native_mediapipe');
+    assert(await page.locator('#native-camera').isVisible());
+    await checkLayout(page);
+    if (hasControl) await checkSourcePicker(page);
+    await page.locator('#input-source').selectOption('webxr');
     await page.locator('label:has(#recording)').click();
     await page.locator('label:has(#direct-preview)').click();
     await page.waitForFunction(()=>!document.querySelector('#direct-preview').disabled);
@@ -101,56 +149,20 @@ try{
     await page.waitForFunction(()=>directTest.active&&directTest.viewer.poses.length>=4);
     let id=await page.evaluate(()=>directTest.session.session);
     assert.equal(sessions.get(id).direct_mode,true);assert.equal(sessions.get(id).collision_mode,'off');
-    assert.equal(sessions.get(id).command_compensation.gains.index_PIP_joint,1.35);
-    assert.equal(sessions.get(id).command_compensation.fingers.pinky,false);
-    assert(await indexGain.isEnabled());
     assert(await page.evaluate(()=>new Set(directTest.viewer.poses.map(p=>p.left_hand_index_PIP_joint)).size>=3),
       `${model}: unarmed direct preview must move despite a stationary command pose`);
-    // Simulate an armed native session only in fixture state. No transport is opened.
     if(hasControl){
-      sessions.get(id).connected=true;sessions.get(id).armed=true;
+      await page.locator('#a32-connect').click();
+      await page.waitForFunction(()=>directTest.sdk.state.connected===true);
+      assert(!sessions.get(id).armed,'connecting must not arm output');
+      await page.locator('#a32-arm').click();
       await page.waitForFunction(()=>directTest.sdk.state.armed===true);
-    }
-    const applied=()=>page.waitForFunction(()=>document.querySelector('#gain-sync').textContent==='系数已同步');
-    const liveStart=calls.length;
-    await indexGain.fill('1.4');
-    await indexGain.fill('1.42');
-    await applied();
-    assert.equal(sessions.get(id).command_compensation.gains.index_PIP_joint,1.42);
-    await page.route('**/api/command-compensation',route=>route.fulfill({
-      status:503,json:{error:'temporary failure'},
-    }),{times:1});
-    await indexGain.fill('1.43');
-    await page.locator('#gain-retry').waitFor({state:'visible'});
-    assert.equal(sessions.get(id).command_compensation.gains.index_PIP_joint,1.42);
-    await page.locator('#gain-retry').click();
-    await applied();
-    assert.equal(sessions.get(id).command_compensation.gains.index_PIP_joint,1.43);
-    await indexGain.fill('3');
-    await page.locator('#gain-ring').uncheck();
-    await applied();
-    assert.equal(sessions.get(id).command_compensation.fingers.ring,false);
-    assert.equal(await indexGain.inputValue(),'1.43');
-    await page.locator('#gain-index').uncheck();
-    await applied();
-    assert.equal(sessions.get(id).command_compensation.fingers.index,false);
-    assert(await indexGain.isDisabled());
-    await page.locator('label:has(#gain-enabled)').click();
-    await applied();
-    assert.equal(sessions.get(id).command_compensation.enabled,false);
-    await page.locator('#gain-reset').click();
-    await applied();
-    assert.equal(sessions.get(id).command_compensation.gains.index_PIP_joint,1.1);
-    assert.equal(await page.evaluate(()=>directTest.session.session),id);
-    assert.equal(!!sessions.get(id).armed,hasControl);
-    assert(!calls.slice(liveStart).some(c=>c.path==='/api/stop'||c.action==='tracking_start'||c.action==='arm'));
-    if(hasControl){
+      assert.equal(await page.evaluate(()=>directTest.session.session),id);
       assert(await page.locator('#a32-restore-load').isDisabled());
       page.once('dialog',dialog=>dialog.accept());
       await page.locator('#a32-soft-off').click();
       await page.waitForFunction(()=>directTest.sdk.state.load_state==='off');
       assert(await page.locator('#a32-arm').isDisabled());
-      assert(await page.locator('#a32-home').isDisabled());
       await page.locator('#a32-restore-load').click();
       await page.waitForFunction(()=>directTest.sdk.state.load_state==='on');
       assert(!sessions.get(id).armed);
@@ -166,21 +178,17 @@ try{
     assert.equal(await page.locator('#collision-mode').isDisabled(),false);
     assert.equal(await page.locator('#collision-mode').inputValue(),'off');
     await page.locator('#collision-mode').selectOption('mink');
-    assert(!await page.locator('#gain-enabled').isChecked());
-    assert(await indexGain.isDisabled());
     await page.locator('#start').click();
     await page.waitForFunction(()=>directTest.active&&directTest.session!==null);
     id=await page.evaluate(()=>directTest.session.session);
     assert.equal(sessions.get(id).direct_mode,false);assert.equal(sessions.get(id).collision_mode,'mink');
-    assert.equal(sessions.get(id).command_compensation.enabled,false);
-    await page.locator('label:has(#gain-enabled)').click();
-    await applied();
-    assert.equal(sessions.get(id).command_compensation.enabled,true);
-    assert(await indexGain.isEnabled());
     await page.locator('label:has(#direct-preview)').click();
     await page.waitForFunction(()=>!document.querySelector('#direct-preview').disabled&&directTest.session===null);
     assert.equal(sessions.get(id).stopped,true);assert.equal(await page.locator('#collision-mode').inputValue(),'off');
-    await page.close();cases++;
+    assert(!calls.some(c=>c.path==='/api/command-compensation'||'command_compensation' in c),
+      'stored compensation must never reach the service');
+    assert(!calls.some(c=>c.action==='home'||c.action==='reset_home'));
+    await context.close();cases++;
   }
   minkAvailable=false;
   const page=await browser.newPage();latestPage=page;page.on('pageerror',error=>errors.push(error.message));

@@ -10,6 +10,14 @@ case " $* " in
   *) bash "$SCRIPT_DIR/install-retarget-sdk.sh" >&2 ;;
 esac
 hand_prepare_serial_permissions "$@"
+case " $* " in
+  *" --check "*|*" --help "*|*" -h "*|*" --public "*) ;;
+  *" --manus-mode local "*|*" --manus-mode=local "*|*" --manus-mode remote "*|*" --manus-mode=remote "*) ;;
+  *)
+    if ! bash "$SCRIPT_DIR/setup-manus-permissions.sh" --if-connected >&2; then
+      echo 'MANUS USB 授权未完成，网页将继续启动。可在终端运行 bash migration/ubuntu/setup-manus-permissions.sh 重试。' >&2
+    fi ;;
+esac
 if [[ -d /usr/lib/ultraleap-hand-tracking-service ]]; then
   export LD_LIBRARY_PATH="/usr/lib/ultraleap-hand-tracking-service${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi

@@ -136,7 +136,7 @@ export class HandViewer extends Stage {
     const robot = buildRobot(description);
     const loader = new STLLoader();
     try {
-      // Every original STL triangle is loaded, without mesh simplification.
+      // Keep the full joint hierarchy, even for links with no external surface.
       const results = await Promise.allSettled(
         description.links.flatMap((link) =>
           link.visuals.map(async (visual) => {
@@ -258,5 +258,109 @@ export class SkeletonViewer extends Stage {
       });
       array.needsUpdate = true;
     });
+  }
+}
+
+// Keep SDK row order and coordinates. The 21-point solver input has already
+// dropped Manus nodes or replaced Wuji's measured thumb MCP.
+const wujiEdges = Array.from({length: 20}, (_, i) => [i % 4 ? i : 0, i + 1]).flat();
+
+export function rawGloveFrame(snapshot) {
+  const meta = snapshot.source_metadata ?? {};
+  const manus = snapshot.source === "manus_glove";
+  if (!manus && snapshot.source !== "wuji_glove") return null;
+  if (snapshot.connection_error || meta.stale || !(meta.tracking ?? snapshot.hand) ||
+      snapshot.age_ms >= (meta.stale_after_ms ?? (manus ? 200 : 350))) return null;
+
+  const raw = manus ? snapshot.raw_manus ?? meta.raw_manus : snapshot.raw_wuji ?? meta.raw_wuji;
+  const points = manus ? raw?.skeleton : raw?.positions_xyz;
+  if (!Array.isArray(points) || !points.length || (!manus && points.length !== 21) ||
+      !points.every(p => p && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Number.isFinite(p[2]))) return null;
+  if (!manus) return {points, edges: wujiEdges};
+
+  const rows = new Map(raw.node_ids?.map((id, i) => [id, i]));
+  const edges = [];
+  for (const {node_id, parent_id} of raw.node_info ?? []) {
+    const child = rows.get(node_id), parent = rows.get(parent_id);
+    if (child !== parent && child < points.length && parent < points.length) edges.push(parent, child);
+  }
+  return {points, edges};
+}
+
+export class RawGloveViewer extends Stage {
+  constructor(element) {
+    super(element);
+    this.grid.visible = false;
+    this.controls.enablePan = false;
+    this.lines = new THREE.LineSegments(new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({color: 0x66cbdc, toneMapped: false}));
+    this.lines.frustumCulled = false;
+    this.scene.add(this.lines);
+    this.transform = new THREE.Matrix4();
+    this.renderOnChange();
+  }
+
+  setFrame(frame) {
+    this.frame = frame;
+    this.element.hidden = !frame;
+    if (!frame) this.fitted = false;
+    this.dirty = true;
+  }
+
+  beforeRender() {
+    const frame = this.frame;
+    if (!frame) return;
+    this.frame = null;
+    const {points, edges} = frame;
+    const geometry = this.lines.geometry;
+    if (this.dots?.count !== points.length) {
+      this.dots?.dispose();
+      disposeTree(this.dots);
+      this.dots = new THREE.InstancedMesh(new THREE.SphereGeometry(.0024, 12, 8),
+        new THREE.MeshBasicMaterial({color: 0xb4f7ff, toneMapped: false}), points.length);
+      this.dots.frustumCulled = false;
+      this.scene.add(this.dots);
+      geometry.dispose();
+      geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(points.length * 3), 3));
+      this.fitted = false;
+    }
+    const positions = geometry.attributes.position;
+    for (let i = 0; i < points.length; i++) {
+      const [x, y, z] = points[i];
+      positions.setXYZ(i, x, y, z);
+      this.dots.setMatrixAt(i, this.transform.makeTranslation(x, y, z));
+    }
+    positions.needsUpdate = this.dots.instanceMatrix.needsUpdate = true;
+    if (geometry.index?.count !== edges.length) geometry.setIndex(edges);
+    else {
+      geometry.index.array.set(edges);
+      geometry.index.needsUpdate = true;
+    }
+    // Follow world-space motion with the camera only. Keep the user's orbit and zoom.
+    geometry.computeBoundingSphere();
+    const {center, radius} = geometry.boundingSphere;
+    if (!this.fitted) {
+      this.center.copy(center);
+      this.extent = Math.max(.1, radius * 2.2);
+      this.resetView();
+      const distance = this.camera.position.distanceTo(this.center);
+      // Start on the widest face of the first frame's bounding box, then
+      // keep the view direction fixed as the glove rotates.
+      geometry.computeBoundingBox();
+      const {x, y, z} = geometry.boundingBox.getSize(new THREE.Vector3());
+      const direction = x <= y && x <= z ? [1, -.1, .1] : y <= z ? [.1, -1, .1] : [0, -.1, 1];
+      this.camera.position.set(...direction).setLength(distance).add(this.center);
+      this.controls.update();
+      this.fitted = true;
+    } else {
+      this.camera.position.sub(this.center).add(center);
+      this.controls.target.copy(center);
+      this.center.copy(center);
+    }
+  }
+
+  dispose() {
+    this.dots?.dispose();
+    super.dispose();
   }
 }

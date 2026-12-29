@@ -195,7 +195,13 @@ class Bridge:
             return self.a32.dispatch(action, body)
         from a32_session import A32Session
         replacement = A32Session(self.data_dir, side, model_id=model_id)
-        self.a32.close()
+        try:
+            self.a32.close()
+        except BaseException:
+            # The new session already owns a running worker. If the old one
+            # cannot close, the bridge never takes ownership of its replacement.
+            replacement.close()
+            raise
         self.a32 = replacement
         return True
 
@@ -288,7 +294,7 @@ class Handler(BaseHTTPRequestHandler):
                 # control clock or allocating the entire file in memory.
                 with log.open("rb") as stream:
                     self.send_response(200)
-                    self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                    self.send_header("Content-Type", "application/gzip" if log.suffix == ".gz" else "application/x-ndjson; charset=utf-8")
                     self.send_header("Cache-Control", "no-store")
                     self.send_header("Connection", "close")
                     self.end_headers()
@@ -314,7 +320,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, self.server.bridge.call(path.rsplit("/", 1)[-1], client=self.client_key(), trusted_local=self.local_sdk_request()))
             if path in ("/", "/index.html"):
                 target = HERE / "index.html"
-            elif path.startswith("/shared/") and path.rsplit("/", 1)[-1] in ("ui-language.js", "ui-translations.js", "aluminum.js"):
+            elif path.startswith("/shared/") and path.rsplit("/", 1)[-1] in ("ui-language.js", "ui-translations.js", "aluminum.js", "motion-codecs.js", "motion-archive.js"):
                 target = ROOT / "online_control/shared" / path.rsplit("/", 1)[-1]
             elif path.startswith("/vendor/"):
                 target = (HERE / path.lstrip("/")).resolve()

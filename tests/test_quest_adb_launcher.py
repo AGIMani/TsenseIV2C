@@ -97,6 +97,7 @@ def shell_launcher(tmp_path):
     scripts = root / 'migration/ubuntu'
     scripts.mkdir(parents=True)
     (scripts / 'install-retarget-sdk.sh').write_text('echo "$@" > sdk-args\n')
+    (scripts / 'setup-manus-permissions.sh').write_text('exit 0\n')
     for name in ('common.sh', 'start-track.sh', 'start-quest-adb.sh'):
         shutil.copy2(ROOT / 'migration/ubuntu' / name, scripts / name)
     python = root / '.venvs/track/bin/python'

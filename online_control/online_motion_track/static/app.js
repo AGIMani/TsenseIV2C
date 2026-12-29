@@ -1,7 +1,6 @@
 import { DetectorClient } from "./detector-client.js";
 import { A32SdkPanel } from "./a32-sdk-control.js";
-import { CommandCompensation } from "./command-compensation.js";
-import { HandViewer, SkeletonViewer } from "./viewer.js";
+import * as views from "./viewer.js";
 import { CameraOverlay } from "./overlay.js";
 import { WorkerRecorder } from "./worker-recorder.js";
 import { DiagnosticLogger, errorDetails } from "./diagnostic-logger.js";
@@ -19,23 +18,23 @@ const $ = (id) => document.getElementById(id);
 const overlay = new CameraOverlay($("camera-overlay"), $("video"));
 let recordingAllowed = true;
 let capabilities = {}, hardware = {}, controlBusy = false, sessionPromise = null;
-let stopping = false, lastDownloadUrl = null, downloadRecordingId = null;
+let stopping = false, exporting = false, currentRecording = null, currentRecordingId = null;
 const recorder = new WorkerRecorder(error => {
   // Seal without reading hundreds of MB back into the control page's thread.
   notice(`本机记录已停止，控制继续：${error.message}`);
   recorder.stop("recording_error",{exportFile:false}).then(()=>{
-    $("record-status").textContent="记录已封存，控制继续；结束控制后生成下载文件";
+    $("record-status").textContent="记录已停止，控制继续，请在历史记录中下载";
+    $("motion-progress").textContent=error.message;
     return refreshRecordings();
   }).catch(e=>notice(`记录封存失败：${e.message}；控制继续`));
 });
 let directControl = false;
-let compensation;
 let pinchPending = false;
 const directMode = () => directControl;
 const modelLabel = () => $("hand-model").selectedOptions[0].textContent;
 let viewer, feedbackViewer, feedbackTimer, skeleton, client, session, framePipeline;
 let controlPreviewOnly = false;
-let questReceiver;
+let questReceiver, rawGlove;
 let leapCamera; // Native image client for Leap IR or paired RealSense RGB-D.
 const isBackendCamera = () => $("input-source").value === "native_mediapipe";
 const isLeapCamera = () => $("input-source").value === "leapmotion_camera";
@@ -114,11 +113,7 @@ function refreshFeedback() {
 }
 
 const diagnostics=new DiagnosticLogger({context:()=>({model_id:$("hand-model").value,side:$("side").value,
-  session_id:session?.session||null,collision_mode:$("collision-mode").value,visibility:document.visibilityState}),changed:()=>{
-  $("diagnostic-status").textContent=diagnostics.fileError?`文件写入失败：${diagnostics.fileError} · 可下载浏览器日志`:
-    diagnostics.storageError?`浏览器缓存失败：${diagnostics.storageError} · 请及时下载`:
-    diagnostics.fileHandle?`自动写入 ${diagnostics.directoryName} / ${diagnostics.name}`:"诊断日志自动保存在本机浏览器";
-}});
+  session_id:session?.session||null,collision_mode:$("collision-mode").value,visibility:document.visibilityState})});
 const recordAngles=recorder.record.bind(recorder);
 recorder.record=(type,data)=>{diagnostics.controlEvent(type,data);return recordAngles(type,data);};
 function diagnosticState(){
@@ -154,8 +149,6 @@ function refreshControls() {
   $("mediapipe-two").disabled = busy || stopping;
   $("input-source").disabled = busy || stopping || controlBusy || !!session || recorder.active;
   $("collision-mode").disabled = busy || !!session || controlBusy || directMode();
-  compensation?.refresh(starting || stopping || controlBusy || !!sessionPromise,
-    active && !stopping ? session?.session : null);
   $("recording").disabled = busy || !!session || recorder.active || !recordingAllowed;
   $("overlay-smoothing").disabled = starting || stopping;
   $("mediapipe-filter").disabled = starting || stopping;
@@ -165,7 +158,10 @@ function refreshControls() {
     ? "直控 · 关节限位后直接映射 · Ruckig、碰撞处理和额外关节平滑已关闭"
     : capabilities.a32_control_available ? "Ruckig 限速 · 碰撞处理可单独选择" : "预览模式 · 碰撞处理可单独选择";
   $("direct-preview").closest("label").title = "直控将限位后的映射目标直接下发，关闭 Ruckig、Mink 目标避碰和额外关节平滑。切换将结束当前会话，需手动重新开始识别并开启下发。";
-  $("start").disabled = stopping || !modelReady || controlBusy || !!hardware.homing_active;
+  $("download-local").disabled = !currentRecording || downloadBusy();
+  $("motion-open").disabled = downloadBusy();
+  $("recording-hand-name").disabled = busy || stopping;
+  $("start").disabled = exporting || stopping || !modelReady || controlBusy || !!hardware.homing_active;
   $("start").classList.toggle("running", busy);
   $("start").querySelector("span").textContent = busy
     ? starting
@@ -179,7 +175,6 @@ function refreshControls() {
 }
 
 function configureModelControls() {
-  compensation?.load($("hand-model").value, $("side").value);
   const select = $("collision-mode");
   select.replaceChildren(new Option("Mink · 避碰", "mink"), new Option("关闭保护 · 可下发", "off"));
   const modes = capabilities.a32_collision_modes?.[$("hand-model").value] || ["off"];
@@ -202,9 +197,7 @@ async function ensureControlSession() {
   if (session) return session;
   if (!sessionPromise) {
     const token = generation;
-    if (compensation && !compensation.validate()) throw new Error("请检查下发补偿系数");
     sessionPromise = api("/api/session", {model_id: $("hand-model").value, side: $("side").value,
-      command_compensation: compensation?.settings(),
       pinch_enabled: $("pinch-enabled").checked,
       input_source: inputSource(),
       camera_source: isBackendCamera() ? $("input-source").value : isLeapCamera() ? 'leapmotion_camera' : $('input-source').value === 'realsense_rgbd' ? 'realsense_rgbd' : 'browser',
@@ -224,8 +217,8 @@ async function ensureControlSession() {
 
 async function ensureLocalRecording() {
   if (!$("recording").checked || recorder.active) return;
+  navigator.storage?.persist?.().catch(() => {});
   await recorder.start({model_id: $("hand-model").value, hand_side: $("side").value,
-    command_compensation: compensation?.settings(),
     pinch_enabled: $("pinch-enabled").checked,
     hand_name:$("recording-hand-name").value.trim(),
     direct_mode:directMode(),
@@ -235,28 +228,12 @@ async function ensureLocalRecording() {
     collision_protection_enabled: !directMode() && $("collision-mode").value !== "off",
     control_order: (directMode()
       ? "MediaPipe -> retarget -> joint limits -> linkage/slot mapping -> native A3.2 SDK; no Ruckig, collision correction or extra joint smoothing"
-      : `MediaPipe -> retarget -> ${$("collision-mode").value === "mink" ? "slot compensation -> C++ Mink + rolling Ruckig" : "Ruckig"} -> A3.2 linkage/slot mapping -> native A3.2 SDK`)
+      : `MediaPipe -> retarget -> ${$("collision-mode").value === "mink" ? "C++ Mink + rolling Ruckig" : "Ruckig"} -> A3.2 linkage/slot mapping -> native A3.2 SDK`)
       .replace("MediaPipe", isLeapMotion() ? "Leap Motion 2 -> 21" : isWuji() ? "Wuji Glove 21" : isManus() ? "Manus Glove 21" : isQuestAdb() ? "Quest USB ADB 21" : isWebXR() ? "Quest WebXR 25 -> 21" : "MediaPipe")});
-  $("record-status").textContent = "关节角与遥测记录保存在本机浏览器 · 每段 512 MiB · 结束后保存";
+  currentRecordingId = recorder.id;
+  $("record-status").textContent = "正在记录运动数据到本机缓存";
 }
 
-function showDownload(file, automatic = false) {
-  if (!file) return;
-  if (lastDownloadUrl) URL.revokeObjectURL(lastDownloadUrl);
-  lastDownloadUrl = file.url;
-  for (const id of ["download-local"]) {
-    const a = $(id); a.href = file.url; a.download = file.name; a.hidden = false;
-  }
-  downloadRecordingId=file.id;
-  const count=file.partCount||1,select=$("recording-part");
-  select.replaceChildren(...Array.from({length:count},(_,i)=>new Option(`第 ${i+1} / ${count} 段`,String(i))));
-  select.value=String(file.partIndex||0);select.hidden=count===1;
-  $("download-recording-part").hidden=count===1;
-  $("record-status").textContent = `本机记录：${file.name}${count>1?` · 共 ${count} 段，请逐段下载`:""}${file.incomplete ? "（恢复的未完成记录）" : ""}`;
-  if(file.savedPaths?.length)$("record-status").textContent=`已保存 ${file.savedPaths.length} 个文件：${file.savedPaths[0]}${file.incomplete?'（未完整封存）':''}`;
-  if(file.saveError)$("record-status").textContent+=` · 目录保存失败：${file.saveError}；可下载恢复`;
-  if (automatic&&!file.savedPaths?.length) $("download-local").click();
-}
 function gpuBadge(delegate = null) {
   $("gpu-badge").className =
     `chip ${delegate === "GPU" ? "ready" : delegate === "CPU" ? "cpu" : "muted"}`;
@@ -332,7 +309,6 @@ async function loadModel() {
 
 async function stop({
   message = "已停止，模型保持最后姿态",
-  announce = true,
 } = {}) {
   if (stopping) return;
   stopping = true;
@@ -354,8 +330,9 @@ async function stop({
     $(id).textContent="已停止";
     delete $(id).dataset.state;
   }
-  if(isWuji()){
-    $("camera-placeholder").querySelector("h3").textContent="Wuji 手套采集已停止";
+  if (isWuji() || isManus()) {
+    showRawGlove(null);
+    $("camera-placeholder").querySelector("h3").textContent = isManus() ? "Manus 手套采集已停止" : "Wuji 手套采集已停止";
     $("camera-placeholder").querySelector("p").textContent="点击「开始识别」重新连接";
   }
   $("manus-state").textContent = "已停止";
@@ -378,7 +355,7 @@ async function stop({
   hardware = {};
   $("camera-placeholder").hidden = false;
   $("camera-state").textContent = "已停止";
-  $("camera-caption").textContent = "CAMERA / 待机";
+  if (!isWuji() && !isManus()) $("camera-caption").textContent = "CAMERA / 待机";
   $("camera-caption").parentElement.classList.remove("live");
   $("tracking-dot").classList.remove("online");
   $("tracking-text").textContent = message;
@@ -397,8 +374,13 @@ async function stop({
       if (!active && !starting) notice(`停止服务连接失败：${error.message}`);
     }
   }
-  try { showDownload(await recorder.stop(message), announce && !document.hidden); await refreshRecordings(); }
-  catch (error) { notice(`本机记录导出失败：${error.message}。可使用“本机历史记录”恢复。`); }
+  try {
+    const wasRecording = recorder.active;
+    await recorder.stop(message,{exportFile:false});
+    if (wasRecording && !recorder.error) $("record-status").textContent = "已保存在本机缓存，可下载 ZIP";
+    await refreshRecordings();
+  }
+  catch (error) { notice(`本机记录封存失败：${error.message}。可使用“历史记录”恢复。`); }
   stopping = false;
   renderHardware();
 }
@@ -709,6 +691,16 @@ function updateCalibrationLink() {
   $("calibration-link").href = '/calibration?' + params;
 }
 
+function showRawGlove(snapshot) {
+  const frame = snapshot && views.rawGloveFrame(snapshot);
+  rawGlove?.setFrame(frame);
+  $("camera-placeholder").hidden = !!frame;
+  const caption = $("camera-caption");
+  const name = isManus() ? "MANUS" : "WUJI";
+  caption.textContent = name + " / RAW" + (frame ? " · " + frame.points.length + " POINTS" : "");
+  caption.parentElement.classList.toggle("live", !!frame);
+}
+
 function configureInputSource() {
   updateCalibrationLink();
   const quest = isWebXR();
@@ -725,7 +717,16 @@ function configureInputSource() {
   $("overlay-smoothing-control").hidden = metric;
   $("mediapipe-two-control").hidden = $("input-source").value !== "native_mediapipe";
   $("mediapipe-filter-control").hidden = (!backend && !isLeapCamera());
-  $("video").hidden = nativeCamera;
+  const glove = wuji || manus;
+  $("video").hidden = nativeCamera || glove;
+  $("camera-overlay").hidden = glove;
+  if (glove) {
+    rawGlove ??= new views.RawGloveViewer($("raw-glove-stage"));
+    showRawGlove(null);
+  } else {
+    rawGlove?.setFrame(null);
+    $("camera-caption").textContent = "CAMERA / 待机";
+  }
   $("leap-camera-canvas").hidden = !nativeCamera;
   $("leap-camera-canvas").setAttribute("aria-label", backend ? "本机相机画面" : rgbd ? "D455f 深度融合 RGB 画面" : "Leap Motion 2 红外画面");
   overlay.video = nativeCamera ? $("leap-camera-canvas") : $("video");
@@ -733,8 +734,8 @@ function configureInputSource() {
   $("video").parentElement.querySelector(".mirror-label").hidden = metric;
   const placeholder = $("camera-placeholder");
   placeholder.querySelector("h3").textContent = leap ? "用 Leap Motion 2 采集手势" : wuji ? "用 Wuji 手套采集手势" : manus ? "用 Manus 手套采集手势" : quest ? "用 Quest 采集手势" : "让手势进入画面";
-  placeholder.querySelector("p").textContent = leap ? "启动 Linux Ultraleap Tracking Service 后点击「开始识别」，将所选手放入设备视野" : wuji ? "连接手套后点击「开始识别」，在下方查看骨架与模型" : manus ? "将 Manus 手套接入 Linux 服务电脑，点击「开始识别」接收 21 点骨架" : quest ? "开始识别后，按上方连接信息在 Quest 进入 XR" : "点击「开始识别」，允许浏览器使用相机";
-  placeholder.querySelector(":scope > span").textContent = metric ? "在下方骨架视图查看 21 点与模型映射" : "建议保持手掌完整入镜";
+  placeholder.querySelector("p").textContent = leap ? "启动 Linux Ultraleap Tracking Service 后点击「开始识别」，将所选手放入设备视野" : glove ? "连接手套后点击「开始识别」，查看原始骨架点" : quest ? "开始识别后，按上方连接信息在 Quest 进入 XR" : "点击「开始识别」，允许浏览器使用相机";
+  placeholder.querySelector(":scope > span").textContent = glove ? "拖动旋转 · 滚轮缩放" : metric ? "在下方骨架视图查看 21 点与模型映射" : "建议保持手掌完整入镜";
   if (backend) {
     placeholder.querySelector("h3").textContent = "本机相机待启动";
     placeholder.querySelector("p").textContent = "点击「开始识别」，后端将打开所选摄像头并识别手势。";
@@ -828,7 +829,11 @@ async function start() {
   notice();
   $("tracking-text").textContent = isLeapMotion() ? "正在连接 Leap Motion 2…" : isWuji() ? "正在连接 Wuji 手套…" : isManus() ? "正在连接 Manus 手套…" : isWebXR() ? "正在创建 Quest 输入会话…" : "正在打开相机与识别引擎…";
   try {
-    await ensureLocalRecording();
+    currentRecording = currentRecordingId = null;
+    $("motion-progress").textContent = "";
+    try { await ensureLocalRecording(); }
+    catch (error) { $("motion-progress").textContent = "未开启记录 · " + error.message; }
+    if (token !== generation) return;
     const backendCamera = isBackendCamera();
     if (backendCamera && !$("native-camera").value) throw new Error("请选择本机可用的摄像头");
     if (!isMetricInput() && !backendCamera) {
@@ -854,12 +859,12 @@ async function start() {
     session = created;
     controlPreviewOnly = false;
     if (created.hardware) a32Panel.update(await api('/api/a32/control', {
-      session: created.session, action: 'tracking_start', command_compensation: compensation?.settings(),
+      session: created.session, action: 'tracking_start',
     }));
     showResponsePose(created.pose);
     $("record-status").textContent = recorder.active
-      ? "关节角与遥测记录保存在本机浏览器 · 每段 512 MiB · 结束后保存"
-      : "角度记录已关闭";
+      ? "正在记录运动数据到本机缓存"
+      : "运动记录已关闭";
     if (token !== generation) return;
     starting = false;
     framePipeline = new LatestFrameQueue({
@@ -916,7 +921,6 @@ async function start() {
     if (isManus()) {
       const connection = await api('/api/manus/create', {session:created.session});
       if(token !== generation)return;
-      $("camera-caption").textContent = "MANUS / 21 POINTS";
       $("gpu-badge").className = "chip ready";
       $("gpu-badge").querySelector("span").textContent = "Manus 手套";
       questReceiver = new ManusReceiver({session:created.session, staleAfterMs:connection.stale_after_ms,
@@ -926,6 +930,7 @@ async function start() {
         onDiagnostic:(event,detail)=>diagnostics.record(event,detail),
         onStatus:snapshot=>{
           if(token!==generation)return;
+          showRawGlove(snapshot);
           $("manus-state").textContent=manusStatus(snapshot);
           $("camera-state").textContent=snapshot.hand?"实时":"等待手套";
           $("camera-placeholder").querySelector("h3").textContent=snapshot.hand?"Manus 手套已连接":"等待 Manus 手套";
@@ -942,7 +947,6 @@ async function start() {
       $("wuji-solver-state").textContent="等待有效骨架";
       const connection = await api('/api/wuji/create', {session:created.session});
       if(token !== generation)return;
-      $("camera-caption").textContent = "WUJI / 21 POINTS";
       $("gpu-badge").className = "chip ready";
       $("gpu-badge").querySelector("span").textContent = "Wuji 手套";
       questReceiver = new WujiReceiver({session:created.session, staleAfterMs:connection.stale_after_ms,
@@ -952,6 +956,7 @@ async function start() {
         onDiagnostic:(event,detail)=>diagnostics.record(event,detail),
         onStatus:snapshot=>{
           if(token!==generation)return;
+          showRawGlove(snapshot);
           const connected=snapshot.glove_status?.connected??!!snapshot.hand;
           const error=snapshot.solver_status?.state==="error"||snapshot.source_metadata?.event==="processing_error";
           const status=wujiStatus(snapshot), solve=wujiSolverStatus(snapshot);
@@ -1018,10 +1023,11 @@ async function start() {
   }
 }
 
-$("start").addEventListener("click", () => {
-  if (active || starting || !compensation || compensation.validate()) return start();
-});
+$("start").addEventListener("click", start);
 $("input-source").addEventListener("change", configureInputSource);
+$("recording").addEventListener("change", () => {
+  $("record-status").textContent = $("recording").checked ? "开始后自动记录骨架与关节角度" : "运动记录已关闭";
+});
 $("overlay-smoothing").addEventListener("change", () => {
   const enabled = $("overlay-smoothing").checked;
   overlay.setSmoothingEnabled(enabled);
@@ -1068,7 +1074,7 @@ $("direct-preview").addEventListener("change", async () => {
   try {
     if (session || active || starting || recorder.active) {
       a32Panel.busy = true; a32Panel.render();
-      await stop({message:"切换控制模式，当前会话已结束",announce:false});
+      await stop({message:"切换控制模式，当前会话已结束"});
     }
     if (enabled) $("collision-mode").value = "off";
     recorder.record("control_mode", {direct_mode:enabled, ruckig_enabled:!enabled,
@@ -1111,6 +1117,7 @@ window.addEventListener("pagehide", () => {
   clearInterval(feedbackTimer);
   feedbackPreview.dispose();
   feedbackViewer?.dispose();
+  rawGlove?.dispose();
   skeleton?.dispose();
   overlay.dispose();
 });
@@ -1118,72 +1125,130 @@ window.addEventListener("beforeunload", event => {
   if (a32Panel.state.connected || recorder.active) { event.preventDefault(); event.returnValue = ""; }
 });
 
+const formatSize = bytes => (bytes / 1048576).toFixed(2) + ' MiB';
+function showCache(bytes) {
+  const usage = bytes / (1024 ** 3);
+  $('motion-usage').value = usage;
+  $('motion-size').textContent = formatSize(bytes) + ' / 1024 MiB';
+  $('motion-warning').textContent = usage >= .95 ? '缓存即将写满，写满后仅停止记录' : usage >= .8 ? '建议下载并清理历史记录' : '';
+}
+recorder.onProgress = showCache;
+recorder.onArchive = bytes => { $('motion-progress').textContent = '正在打包 · ' + formatSize(bytes); };
+function downloadBusy() {
+  return active || starting || stopping || recorder.active || exporting || controlBusy ||
+    a32Panel.state.armed || a32Panel.busy || a32Panel.state.homing_active;
+}
+const motionSelection = new Map();
+let motionEntries = [], deletingMotion = false;
+const selectionSize = items => formatSize(items.reduce((sum,item) => sum+item.bytes,0));
+function updateSelection() {
+  const n = motionSelection.size, total = motionEntries.length;
+  const all = $('motion-select-all');
+  all.checked = n > 0 && n === total;
+  all.indeterminate = n > 0 && n < total;
+  all.disabled = !total || deletingMotion;
+  $('motion-count').textContent = n+' / '+total+(n ? ' · '+selectionSize([...motionSelection.values()]) : '');
+  $('motion-remove').disabled = !n || deletingMotion;
+}
+$('motion-select-all').onchange = event => {
+  const selected = event.target.checked;
+  motionSelection.clear();
+  if (selected) for (const item of motionEntries) motionSelection.set(item.id,item);
+  for (const box of $('motion-list').querySelectorAll('input')) box.checked = selected;
+  updateSelection();
+};
+$('motion-remove').onclick = () => confirmRemoval([...motionSelection.values()]);
+$('motion-cancel').onclick = () => $('motion-confirm').close();
+$('motion-confirm').oncancel = event => { if (deletingMotion) event.preventDefault(); };
+function confirmRemoval(items) {
+  if (!items.length || downloadBusy() || deletingMotion) return;
+  const dialog = $('motion-confirm'), accept = $('motion-accept');
+  const count = document.documentElement.lang === 'en' ? items.length+' selected' : items.length+' 条记录';
+  const summary = items.length === 1 ? new Date(items[0].started).toLocaleString() : count;
+  $('motion-confirm-info').textContent = summary+' · '+selectionSize(items);
+  accept.onclick = async () => {
+    if (deletingMotion || downloadBusy()) return;
+    deletingMotion = accept.disabled = $('motion-cancel').disabled = true;
+    accept.textContent = '正在删除…';
+    try {
+      await recorder.removeMany(items.map(item => item.id));
+      await refreshRecordings();
+    } catch (error) {
+      $('motion-history-status').textContent = error.message;
+    } finally {
+      deletingMotion = accept.disabled = $('motion-cancel').disabled = false;
+      accept.textContent = '确认删除';
+      updateSelection();
+      dialog.close();
+    }
+  };
+  dialog.showModal();
+}
 async function refreshRecordings() {
   try {
     const entries = await recorder.list();
-    $("local-recordings").replaceChildren(new Option("本机历史记录", ""));
+    showCache(entries.reduce((n,e) => n+e.bytes,0));
+    currentRecording = entries.find(e => e.id === currentRecordingId);
+    const history = $('motion-list');
+    motionEntries = entries;
+    motionSelection.clear();
+    updateSelection();
+    history.replaceChildren();
+    if (!entries.length) history.textContent = '暂无运动记录';
     for (const item of entries) {
-      const option = new Option(`${item.name}${item.ended ? "" : " · 可恢复"}`, item.id);
-      option.translate = false;
-      $("local-recordings").add(option);
+      const meta = item.header ? JSON.parse(item.header).metadata : {};
+      const row = document.createElement('div'), text = document.createElement('span');
+      const title = document.createElement('strong'), detail = document.createElement('small');
+      title.textContent = [new Date(item.started).toLocaleString(),meta?.hand_name].filter(Boolean).join(' · ');
+      detail.textContent = [meta?.model_id,meta?.hand_side,meta?.source,
+        item.duration != null && item.duration.toFixed(1)+' s',formatSize(item.bytes),
+        !item.ended && (item.error || '未完整封存')].filter(Boolean).join(' · ');
+      text.append(title,detail);
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.setAttribute('aria-label',title.textContent);
+      box.onchange = () => {
+        if (box.checked) motionSelection.set(item.id,item);
+        else motionSelection.delete(item.id);
+        updateSelection();
+      };
+      const label = document.createElement('label');
+      label.append(box,text);
+      const download = document.createElement('button'), remove = document.createElement('button');
+      download.className = remove.className = 'secondary';
+      download.textContent = '下载 ZIP';
+      download.onclick = () => downloadMotion(item);
+      remove.textContent = '删除';
+      remove.onclick = () => confirmRemoval([item]);
+      row.append(label,download,remove);
+      history.append(row);
     }
-  } catch (error) { notice(`本机存储不可用：${error.message}`); }
+    $('download-local').disabled = !currentRecording || downloadBusy();
+  } catch (error) { $('motion-progress').textContent = error.message; }
 }
-$("recording-directory").addEventListener('click',async()=>{
-  try{
-    if(!window.showDirectoryPicker)throw Error('请使用 Chrome / Edge 选择独立日志目录');
-    const directory=await window.showDirectoryPicker({id:'tsensei-control-logs',mode:'readwrite'});
-    for(const model of ['A32'])await directory.getDirectoryHandle(model,{create:true});
-    await recorder.setDirectory(directory);
-    $("recording-directory-status").textContent=`已授权 ${directory.name} · 结束会话自动按 A32 保存 · 每段 512 MiB`;
-  }catch(error){if(error.name!=='AbortError')notice(error.message);}
-});
-recorder.getDirectory().then(directory=>{
-  if(directory)$("recording-directory-status").textContent=directory.permission==='granted'
-    ?`已授权 ${directory.name} · 结束会话按型号保存 · 每段 512 MiB`
-    :`上次目录 ${directory.name} · 请点击“选择日志根目录”重新授权`;
-}).catch(error=>{$("recording-directory-status").textContent=`目录设置不可用：${error.message} · 可使用下载`;});
-$("recover-recording").addEventListener("click", async () => {
+async function downloadMotion(item) {
+  if (!item || downloadBusy()) return;
+  exporting = true;
+  $('motion-history').close();
+  $('motion-progress').textContent = '正在打包…';
+  refreshControls();
   try {
-    if(a32Panel.state.armed||a32Panel.busy||a32Panel.state.homing_active){notice("请先结束实时下发或找零，再导出历史记录");return;}
-    const id = $("local-recordings").value;
-    if (id) { await recorder.flush(); showDownload(await recorder.export(id), true); }
-  } catch (error) { notice(error.message); }
-});
-$("download-recording-part").addEventListener("click",async()=>{
-  try{
-    if(a32Panel.state.armed||a32Panel.busy||a32Panel.state.homing_active){notice("请先结束实时下发或找零，再导出历史记录");return;}
-    if(downloadRecordingId)showDownload(await recorder.export(downloadRecordingId,Number($("recording-part").value)),true);
-  }
-  catch(error){notice(`分段导出失败：${error.message}`);}
-});
-$("delete-recording").addEventListener("click", async () => {
-  try { const id = $("local-recordings").value; if (id) { await recorder.remove(id); await refreshRecordings(); } }
-  catch (error) { notice(error.message); }
-});
-
-let diagnosticDownloadUrl;
-async function downloadDiagnostics(id){
-  try{
-    diagnostics.record("diagnostic_export",{current:!id});
-    const file=await diagnostics.export(id);
-    if(diagnosticDownloadUrl)URL.revokeObjectURL(diagnosticDownloadUrl);
-    diagnosticDownloadUrl=file.url;const link=document.createElement("a");link.href=file.url;link.download=file.name;link.click();
-  }catch(e){$("diagnostic-status").textContent=`日志导出失败：${e.message}`;}
+    const file = await recorder.archive(item.id);
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file.blob);
+    link.download = file.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href),60000);
+    $('motion-progress').textContent = (file.incomplete ? '未完整封存 · ' : '') + 'ZIP · ' + formatSize(file.blob.size);
+  } catch (error) { $('motion-progress').textContent = '导出失败，缓存已保留 · ' + error.message; }
+  finally { exporting = false; refreshControls(); }
 }
-$("download-diagnostics").addEventListener("click",()=>downloadDiagnostics());
-$("diagnostic-directory").addEventListener("click",async()=>{
-  try{await diagnostics.chooseDirectory();}catch(e){if(e.name!=="AbortError")$("diagnostic-status").textContent=`选择目录失败：${e.message}`;}
-});
-$("diagnostic-history-refresh").addEventListener("click",async()=>{
-  try{
-    const entries=await diagnostics.list();$("diagnostic-history").replaceChildren(new Option("选择历史诊断日志",""));
-    for(const item of entries)$("diagnostic-history").add(new Option(item.name,item.id));
-  }catch(e){$("diagnostic-status").textContent=`读取历史失败：${e.message}`;}
-});
-$("diagnostic-history-download").addEventListener("click",()=>{
-  const id=$("diagnostic-history").value;if(id)downloadDiagnostics(id);
-});
+$('download-local').onclick = () => downloadMotion(currentRecording);
+$('motion-open').onclick = async () => {
+  $('motion-history-status').textContent = '';
+  await refreshRecordings();
+  if (!downloadBusy()) $('motion-history').showModal();
+};
 
 try {
   const health = await fetch("/api/health");
@@ -1197,17 +1262,6 @@ try {
   localOption.disabled = localOption.hidden = !localCameras.length || !engines.includes("native_mediapipe");
   $("native-camera").replaceChildren(...localCameras.map(c => new Option(c.label + " · " + c.id, c.id)));
   $("input-source").value = Array.from($("input-source").options).find(o => !o.disabled).value;
-  if (service.command_compensation) {
-    compensation = new CommandCompensation($("command-compensation"), service.command_compensation,
-      async change => {
-        const result = await api("/api/command-compensation", change);
-        if (result.revision !== change.revision) throw new Error("下发补偿版本不匹配");
-        if (session?.session === change.session && active && !stopping) {
-          session.command_compensation = result.command_compensation;
-          recorder.record("command_compensation", result);
-        }
-      });
-  }
   diagnostics.record("service_ready",service);
   for (const option of $("hand-model").options) option.disabled = !service.models?.includes(option.value);
   const requestedModel = new URLSearchParams(location.search).get("model");
@@ -1224,9 +1278,9 @@ try {
   $("recording").closest("label").title = "仅保存在这台电脑的浏览器，可下载到本机";
   $("connection-dot").classList.add("online");
   $("connection-text").textContent = "服务已连接";
-  skeleton = new SkeletonViewer($("skeleton-stage"));
-  viewer = new HandViewer($("model-stage"));
-  feedbackViewer = new HandViewer($("feedback-stage"));
+  skeleton = new views.SkeletonViewer($("skeleton-stage"));
+  viewer = new views.HandViewer($("model-stage"));
+  feedbackViewer = new views.HandViewer($("feedback-stage"));
   // The three tracking previews only need a redraw when their scene changes.
   for (const stage of [viewer, feedbackViewer, skeleton]) stage.renderOnChange?.();
   feedbackTimer = setInterval(refreshFeedback, 50);

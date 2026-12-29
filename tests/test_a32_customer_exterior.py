@@ -37,9 +37,33 @@ class CustomerExteriorTests(unittest.TestCase):
                 for element in ("parent", "child"):
                     self.assertEqual(mapping["name_mapping"][side]["links"][source[element]["link"]],
                                      joint.find(element).get("link"))
-            self.assertEqual(len(model.root.findall(".//visual")), 80)
+            self.assertEqual(len(model.root.findall(".//visual")), 47)
             self.assertEqual(len(model.joint_names()), 20)
             self.assertFalse(model.missing_meshes())
+
+    def test_exterior_keeps_two_barrels_per_finger_without_internal_hardware(self):
+        for side, model in self.models.items():
+            barrels = {}
+            covers = []
+            for link in model.root.findall("link"):
+                for mesh in link.findall("visual/geometry/mesh"):
+                    filename = Path(mesh.get("filename")).name
+                    if filename.endswith("_barrel.stl"):
+                        self.assertNotIn(link.get("name"), barrels)
+                        barrels[link.get("name")] = filename
+                    else:
+                        self.assertTrue(filename.endswith(("_cover_surface.stl", "_pad_surface.stl")))
+                        covers.append(filename)
+            self.assertEqual(len(covers), 37)
+            self.assertEqual(len(set(covers)), 12)
+            expected = {
+                f"{side}_hand_thumb_rotaback_link2": "thumb_metacarpal_barrel.stl",
+                f"{side}_hand_thumb_MCP_link": "thumb_proximal_phalanx_barrel.stl",
+            }
+            for finger in ("index", "mid", "ring", "pinky"):
+                expected[f"{side}_hand_{finger}_swing_link"] = "index_proximal_phalanx_barrel.stl"
+                expected[f"{side}_hand_{finger}_PIP_link"] = "thumb_proximal_phalanx_barrel.stl"
+            self.assertEqual(barrels, expected)
 
     def test_deployed_urdfs_and_meshes_match_import(self):
         mapping = yaml.safe_load((ASSETS / "source_mapping.yaml").read_text())

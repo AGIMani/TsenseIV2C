@@ -90,7 +90,9 @@ A3.2 驱动可在新机重新编译：
 同一工作台可选择 Quest、wuji_glove、manus_glove、leapmotion 或摄像头。
 MANUS 使用客户包中的 Linux SDK 3.1.1 / Python 绑定，默认 Integrated 模式；
 只在 track 环境安装 requirements-manus.txt，再运行 bash scripts/build_manus.sh。
-安装、USB权限与启动步骤见 docs/manus_glove_input.md。
+本机启动 track 时若已插入 MANUS 接收器，首次会通过 sudo 安装永久 udev 规则，
+之后重新插拔或重启系统都能自动授权。可提前执行 bash migration/ubuntu/setup-manus-permissions.sh。
+安装、USB 权限与启动步骤见 docs/manus_glove_input.md。
 入口：https://127.0.0.1:8766/?source=manus（也兼容 manus_glove）。
 新增「D455f 深度融合 · 21 点」：原生 SDK 同步读取 RGB/深度，MediaPipe
 识别后结合深度、骨长和姿态先验修正21点，工作台与动态标定页均可选择。

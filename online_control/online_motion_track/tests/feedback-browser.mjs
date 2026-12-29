@@ -65,17 +65,57 @@ window.feedbackTest = {get viewer(){return viewer;},
   get feedback(){return feedbackViewer;}, sdk:a32Panel, refresh:refreshFeedback};
 `});
   });
+  const meshes = new Set();
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith('.stl')) meshes.add(path);
+  });
+  async function checkShell(side) {
+    const paths = [...meshes].filter(path => path.includes('/meshes/' + side + '/'));
+    assert.equal(paths.filter(path => /_(cover|pad)_surface\.stl$/.test(path)).length, 12);
+    assert.deepEqual(paths.filter(path => !/_(cover|pad)_surface\.stl$/.test(path)).map(path => path.split('/').pop()).sort(), [
+      'index_proximal_phalanx_barrel.stl',
+      'thumb_metacarpal_barrel.stl',
+      'thumb_proximal_phalanx_barrel.stl',
+    ]);
+    const models = await page.evaluate(() => [feedbackTest.viewer, feedbackTest.feedback].map(({robot}) => {
+      const meshes = [...robot.links.values()].flatMap(link => link.children.filter(c => c.isMesh));
+      return {joints: robot.joints.size, links: robot.links.size, visuals: meshes.length,
+        complete: meshes.every(mesh => mesh.geometry.drawRange.count === Infinity)};
+    }));
+    for (const model of models) {
+      assert.deepEqual(model, {joints:20, links:21, visuals:47, complete:true});
+    }
+  }
   await page.goto(url + '/?model=A3.2_v1.2');
   await page.waitForFunction(() => window.feedbackTest && !document.querySelector('#start').disabled);
   assert.deepEqual(await page.locator('.workspace h2').allTextContents(),
     ['原始关键点输入', '手势骨架（优化后）', '原始模型跟随', '真实模型反馈']);
+  await checkShell('left');
   assert.equal(await page.locator('#feedback-stage canvas').count(), 1);
   assert.equal(await page.evaluate(() => feedbackTest.feedback.robot.root.visible), false);
   const rects = await page.locator('.workspace > .panel').evaluateAll(nodes => nodes.map(n => {
     const r=n.getBoundingClientRect(); return {x:r.x,y:r.y,width:r.width,height:r.height};
   }));
   assert(rects.every(r => Math.abs(r.width-rects[0].width)<1));
-  assert(rects[0].y===rects[1].y && rects[2].y===rects[3].y && rects[2].y>rects[0].y);
+  assert.equal(rects.length,4);
+  assert(rects.every((r,i)=>r.y===rects[0].y && (!i || r.x>=rects[i-1].x+rects[i-1].width)));
+  const setup = await page.locator('.setup-grid > .setup-panel').evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect()));
+  assert.equal(setup.length,3);
+  assert(setup.every((r,i)=>r.y===setup[0].y && (!i || r.x>=setup[i-1].right)));
+  const viewport = page.viewportSize();
+  for (const width of [1920, 2560]) {
+    await page.setViewportSize({width, height: 1080});
+    const previews = await page.locator('.workspace').boundingBox();
+    const controls = await page.locator('.setup-grid').boundingBox();
+    const phi = (1 + Math.sqrt(5)) / 2;
+    assert(Math.abs(previews.width - width / Math.sqrt(phi)) < 1, 'desktop width follows the golden ratio scale');
+    assert(Math.abs(previews.x * 2 + previews.width - width) < 1, 'desktop panels should be centered');
+    assert.equal(previews.x, controls.x);
+    assert.equal(previews.width, controls.width);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await page.setViewportSize(viewport);
   const readAngle = () => page.evaluate(joint => {
     const q=feedbackTest.feedback.robot.joints.get(joint).motion.quaternion;
     return 2*Math.acos(Math.min(1,Math.abs(q.w)));
@@ -117,6 +157,7 @@ window.feedbackTest = {get viewer(){return viewer;},
   await page.locator('#side').selectOption('right');
   await page.waitForFunction(() => !document.querySelector('#start').disabled);
   assert.match(await page.locator('#feedback-caption').innerText(), /RIGHT/);
+  await checkShell('right');
   await page.locator('#input-source').selectOption('wuji_glove');
   assert.equal(await page.locator('#camera-title').innerText(), '原始关键点输入');
   await page.setViewportSize({width:390,height:844});

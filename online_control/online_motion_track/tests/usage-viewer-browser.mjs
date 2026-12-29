@@ -27,7 +27,8 @@ try{
     for(const [model,folder] of [['A3.2_v1.2','A32']]){
       await r.start({model_id:model,hand_side:'left',hand_name:'样机 01'});
       r.record('retarget',{frame_id:1,joints:{left_hand_index_MCP_joint:.2}});
-      const file=await r.stop('test');
+      // Explicit legacy export still supports previously authorized directories.
+      const file=await r.stop('test',{exportFile:true});
       if(file.saveError)throw Error(file.saveError);
       if(file.savedPaths?.length!==1)throw Error('missing directory output');
       const directory=await root.getDirectoryHandle(folder),saved=await(await directory.getFileHandle(file.name)).getFile();

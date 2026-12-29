@@ -85,9 +85,9 @@ def test_web_session_rejects_stale_malformed_and_closed_frames():
 
 @pytest.mark.parametrize("side", ["left", "right"])
 @pytest.mark.parametrize("model_id,folder,prefix,count", [
-    ('A3.2_v1.2', 'A3.2_v1.2', '/assets-a32-v12/', 80),
+    ('A3.2_v1.2', 'A3.2_v1.2', '/assets-a32-v12/', 47),
 ])
-def test_descriptor_has_all_original_visuals_and_joint_names(side, model_id, folder, prefix, count):
+def test_descriptor_has_all_exterior_visuals_and_joint_names(side, model_id, folder, prefix, count):
     model = model_description(side, model_id)
     assert len(model["links"]) == 21
     assert len(model["joints"]) == 20
