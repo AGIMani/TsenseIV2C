@@ -409,7 +409,7 @@ def test_bundle_contains_withid_native_config_and_no_exe():
     assert "app/src/a32_driver/SDK_LICENSE.txt" in manifest
     assert "app/src/a32_driver/native_linux/CMakeLists.txt" in manifest
     assert "app/src/a32_driver/bin/liba32_native.so" in manifest
-    assert "docs/a32_motion_play.md" in manifest and "docs/A32_NATIVE_SDK.md" in manifest
+    assert not any(name.startswith("docs/") for name in manifest)
     for model in MODEL_IDS:
         profile = load_hand_profile(model)
         folder = profile.root.name

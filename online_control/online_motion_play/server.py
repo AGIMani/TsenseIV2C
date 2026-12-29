@@ -315,7 +315,7 @@ class Handler(BaseHTTPRequestHandler):
                 data, mime, name = self.server.bridge.call("recording_download", client=self.client_key(), trusted_local=self.local_sdk_request())
                 return self.reply(200, data, mime, filename=name)
             if path == "/control-log-viewer":
-                return self.reply(200, (ROOT / "tools/hand_control_log_viewer.html").read_bytes(), "text/html; charset=utf-8")
+                return self.reply(200, (ROOT / "online_control/shared/hand_control_log_viewer.html").read_bytes(), "text/html; charset=utf-8")
             if path in ("/api/state", "/api/ports", "/api/export"):
                 return self.reply(200, self.server.bridge.call(path.rsplit("/", 1)[-1], client=self.client_key(), trusted_local=self.local_sdk_request()))
             if path in ("/", "/index.html"):

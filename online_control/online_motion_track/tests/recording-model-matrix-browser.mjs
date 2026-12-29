@@ -17,7 +17,7 @@ const server=createServer(async(req,res)=>{
   }
   if(!viewer&&!['worker-recorder.js','recording.worker.js','local-recorder.js'].includes(name)){res.writeHead(404).end();return;}
   res.setHeader('Content-Type',viewer?'text/html':'text/javascript');
-  res.end(await readFile(viewer?new URL('tools/hand_control_log_viewer.html',root):new URL('../static/'+name,import.meta.url)));
+  res.end(await readFile(viewer?new URL('online_control/shared/hand_control_log_viewer.html',root):new URL('../static/'+name,import.meta.url)));
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});

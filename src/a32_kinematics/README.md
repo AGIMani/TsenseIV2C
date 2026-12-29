@@ -20,5 +20,4 @@ and source URDF retain their original degree-input/SI-output behavior. A3.0
 still uses that original geometry; it is not migrated to the A3.2 SDK formula.
 The original solver's source provenance is recorded in `source_snapshot.json`.
 
-See [SDK integration](../../docs/A32_NATIVE_SDK.md) for stroke caps, hardware
-mapping, feedback signs and build instructions.
+See the [Linux driver](../a32_driver/native_linux/README.md) for build instructions.

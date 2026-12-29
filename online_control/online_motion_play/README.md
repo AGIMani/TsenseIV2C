@@ -9,8 +9,8 @@
 按项目根目录的 `README-UBUNTU.txt` 安装系统依赖，并保持 track、play 两套 Python 环境分开：
 
 ```sh
-bash migration/ubuntu/install.sh play
-bash migration/ubuntu/start-play.sh
+bash scripts/install.sh play
+bash scripts/start-play.sh
 ```
 
 在服务电脑上打开 <http://127.0.0.1:8765/>。首次运行不会自动连接或使能机械手。需要 USB 访问时按根目录安装说明设置 udev 和 dialout 权限；也可以使用 SDK 的 ETH 连接。
@@ -24,4 +24,4 @@ bash migration/ubuntu/start-play.sh
 
 动作数据保存在 `runtime/ubuntu/play`，左右手使用各自文件。可通过页面导出备份；安装或升级时不要覆盖已有动作数据。
 
-网页以 Ruckig 生成平滑的关节轨迹；机械手零位、方向、碰撞间隙与实际运动仍需现场验证。SDK 连接、找零、故障与反馈规则见 [A3.2 原生驱动](../../docs/A32_NATIVE_SDK.md) 和 [动作记录](../../docs/a32_motion_recording.md)。
+网页以 Ruckig 生成平滑的关节轨迹；机械手零位、方向、碰撞间隙与实际运动仍需现场验证。驱动安装与运行说明见 [Ubuntu 安装指南](../../README-UBUNTU.txt)。

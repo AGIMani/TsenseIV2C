@@ -20,7 +20,7 @@ let parent='/tmp/TsenseI_hand_logs';
 const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost');
   if(url.pathname==='/data-viewer'){
-    res.setHeader('Content-Type','text/html');res.end(await readFile(new URL('../../../tools/hand_control_log_viewer.html',import.meta.url)));
+    res.setHeader('Content-Type','text/html');res.end(await readFile(new URL('../../../online_control/shared/hand_control_log_viewer.html',import.meta.url)));
   }else if(url.pathname==='/api/viewer/logs'){
     const fixture=fixtures[url.searchParams.get('model')];
     if(!fixture){res.writeHead(400).end();return;}

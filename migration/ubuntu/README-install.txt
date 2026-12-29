@@ -4,41 +4,40 @@
 安装会联网下载依赖；压缩包不含旧 Python 环境，已包含 three / MediaPipe 的前端生产资源。
 
 1. 查看系统依赖命令（脚本只显示 apt 命令，不自动安装系统包）：
-   bash migration/ubuntu/install.sh --help
+   bash scripts/install.sh --help
    按提示自行安装缺失系统依赖后，选择一个或全部环境：
-   bash migration/ubuntu/install.sh all
+   bash scripts/install.sh all
    # 也可以选择 track 或 play
-   track/all 会安装固定版本 TsenseIRetarget 1.2.0（codex/sdk-binary，335de1b） Linux x86_64 动态库。
-   已有 track 环境可执行 bash migration/ubuntu/install-retarget-sdk.sh 后重启。
-   离线时在命令后附上同一版本的完整上游 SDK 目录。
+   track/all 自动同步 TsenseIRetarget main，首次下载需 Git 读取权限。安装时注册合并与变基钩子。
+   已有 track 环境可执行 bash scripts/install-retarget-sdk.sh 后重启。
+   离线时在命令后附上包含 SHA256SUMS 的完整上游 SDK 目录。
 
 2. 启动（每个服务各开一个终端；Ctrl+C 停止）：
-   bash migration/ubuntu/start-track.sh
+   bash scripts/start-track.sh
    浏览器打开 https://127.0.0.1:8766
-   bash migration/ubuntu/start-play.sh
+   bash scripts/start-play.sh
    浏览器打开 http://127.0.0.1:8765
 
 3. Wuji 手套由 Ubuntu 本机 SDK 直接连接：
-   bash migration/ubuntu/start-track.sh
+   bash scripts/start-track.sh
    不指定地址时使用 SDK 默认发现；也可以按实际设备设置地址：
-   WUJI_DEVICE_ADDRESS=192.168.1.50:端口 bash migration/ubuntu/start-track.sh
+   WUJI_DEVICE_ADDRESS=192.168.1.50:端口 bash scripts/start-track.sh
    地址示例需换成设备的实际 IPv4:port，不沿用 WSL/Windows 桥接地址。
    可选 WUJI_DEVICE_SERIAL 限定设备序列号。启动器关闭 Wuji 遥测。
    Quest、Wuji、Leap Motion 在同一工作台选择；停止识别后切换，无需更换启动命令。
    本机网卡按设备要求配置 IP/网段；不需要 Windows、WSL 网络桥或 USB 转发。
 
 4. 安装后可先做离线检查（不会连接手套/串口或启动服务）：
-   bash migration/ubuntu/start-track.sh --check
-   bash migration/ubuntu/start-play.sh --check
+   bash scripts/start-track.sh --check
+   bash scripts/start-play.sh --check
 
 5. MANUS 手套使用客户包中的 Linux SDK 3.1.1，默认 Integrated 模式：
-   .venvs/track/bin/python -m pip install -r requirements-manus.txt
-   bash scripts/build_manus.sh
-   bash migration/ubuntu/start-track.sh
+   track/all 自动安装 Manus 依赖并编译 Python 绑定。Manus 优先读取 vendor/sdk-packages，
+   缺包时通过 Git 自动下载固定版本并核对 SHA-256。
+   bash scripts/start-track.sh
    工作台选择 MANUS 手套和模型手别，或打开 ?source=manus。
-   大型厂商库保留本地；新检出项目时从客户ZIP恢复：
-   python3 tools/install_manus_runtime.py /path/to/TsenseIV2C-source-20261116.zip
-   SDK 库位于 vendor/manussdk；构建、USB/HID权限和详细流程见 docs/manus_glove_input.md。
+   离线检查现有运行库可用 python3 scripts/install_manus_runtime.py --check
+   SDK 库位于 vendor/manussdk；USB/HID 权限设置见 README-UBUNTU.txt。
    此功能只使用track环境；安装脚本不会启动手套、改系统权限或执行厂商安装器。
 
 环境和数据位置：

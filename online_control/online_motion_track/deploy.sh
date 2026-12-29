@@ -26,7 +26,8 @@ DATA=/var/lib/tsensei-hand-web
 UNIT=/etc/systemd/system/tsensei-hand-web.service
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y python3 python3-venv ca-certificates curl git iproute2 libstdc++6 zlib1g
+apt-get install -y python3 python3-venv python3-dev build-essential cmake ca-certificates curl git \
+  iproute2 libstdc++6 zlib1g libusb-1.0-0 libudev1 libzmq5
 python3 -c 'import sys; assert (3,11) <= sys.version_info[:2] < (3,14), "Use Python 3.11-3.13 (Ubuntu 24.04 / Debian 12,13)"'
 if ((CADDY)); then
   if ss -H -ltnp '( sport = :80 or sport = :443 )' | grep -v '"caddy"' | grep -q .; then
@@ -81,8 +82,10 @@ python3 "$SOURCE/package.py" "${STAGE_ARGS[@]}"
 python3 -m venv "$RELEASE/.venv"
 REQUIREMENTS="$RELEASE/requirements-server.txt"
 if ((FULL)); then REQUIREMENTS="$RELEASE/requirements-full.txt"; fi
-"$RELEASE/.venv/bin/python" -m pip install --only-binary=:all: -r "$REQUIREMENTS"
+"$RELEASE/.venv/bin/python" -m pip install --only-binary=:all: -r "$REQUIREMENTS" \
+  -r "$RELEASE/app/requirements-manus.txt"
 "$RELEASE/.venv/bin/python" -m pip check
+bash "$RELEASE/app/scripts/build_manus.sh" "$RELEASE/.venv/bin/python"
 CHECK_ARGS=(--check)
 if ((FULL)); then CHECK_ARGS+=(--collision-mode mink); fi
 OPENBLAS_NUM_THREADS=1 "$RELEASE/.venv/bin/python" "$RELEASE/server.py" "${CHECK_ARGS[@]}"

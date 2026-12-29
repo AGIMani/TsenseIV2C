@@ -749,7 +749,7 @@ function configureInputSource() {
     placeholder.querySelector('p').textContent = '通过 USB 3 连接到服务所在电脑，点击「开始识别」；同帧彩色与深度由 Linux 服务采集';
   }
   $("quest-origin-note").textContent = isQuestAdb()
-    ? "USB 模式：先连接 Quest 并允许 USB 调试，在电脑运行 bash migration/ubuntu/start-quest-adb.sh。启动器建立 ADB 转发；开始识别后，在头显打开上方 localhost 采集地址。每只手发送 21 个关节点（米）。"
+    ? "USB 模式：先连接 Quest 并允许 USB 调试，在电脑运行 bash scripts/start-quest-adb.sh。启动器建立 ADB 转发；开始识别后，在头显打开上方 localhost 采集地址。每只手发送 21 个关节点（米）。"
     : location.protocol !== "https:" || ["localhost","127.0.0.1","[::1]"].includes(location.hostname)
     ? "Quest 需要可访问且证书受信任的 HTTPS 地址。电脑可使用本机地址控制；头显请使用上方单独显示的局域网采集地址。电脑停止后，采集连接随之停止。"
     : "两台设备需使用同一 HTTPS 站点。放下控制器，将手保持在头显视野内；350 ms 无新数据会进入现有手势丢失处理。";

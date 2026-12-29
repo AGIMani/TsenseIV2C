@@ -1,9 +1,0 @@
-{
-	"dependencies": {
-		"hyparquet": "^1.35.2",
-		"hyparquet-writer": "^0.18.10",
-		"@bokuweb/zstd-wasm": "^0.0.28",
-		"@zip.js/zip.js": "^2.27.0",
-		"esbuild": "^0.28.2"
-	}
-}

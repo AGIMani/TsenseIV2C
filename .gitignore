@@ -20,8 +20,11 @@ error_urdf/
 *.bat
 *.md
 !TsenseI_retargeting/README.md
-!docs/**/*.md
-!docs/*.md
+# Local documentation, generated reports, regression suites and developer tools.
+/docs/
+/output/
+/tests/
+/tools/
 
 *.ui
 *.bmp
@@ -82,7 +85,7 @@ assets/hands/_backups/
 !src/a32_driver/native_linux/README.md
 /src/a32_driver/build-linux/
 
-# Restored by migration/ubuntu/install-retarget-sdk.sh from the pinned upstream SDK.
+# Restored by scripts/install-retarget-sdk.sh from upstream main.
 /vendor/tsensei-retarget/
 /vendor/.retarget-install.*/
 /vendor/.retarget-install.lock

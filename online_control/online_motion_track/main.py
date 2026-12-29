@@ -31,7 +31,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "src/tracking"), str(ROOT / "tools")]
+sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "src/tracking")]
 from hand_profiles import A32_MODEL_IDS as MODEL_IDS, PROFILE_PATHS, load_hand_profile
 from wuji_mediapipe import _OneEuroLandmarkFilter
 from online_control.online_motion_track.landmark_filter import A32LandmarkFilter
@@ -1166,7 +1166,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in ('/calibration', '/calibration/'):
             path = HERE / 'static/calibration.html'
         elif url.path == "/data-viewer":
-            path = ROOT / "tools/hand_control_log_viewer.html"
+            path = ROOT / "online_control/shared/hand_control_log_viewer.html"
         elif url.path == "/api/recording":
             if self.application.public:
                 self.send_json({"error": "公共服务不提供记录文件"}, 403)
@@ -1440,7 +1440,7 @@ class LimitedHTTPServer(ThreadingHTTPServer):
                   f"({error.reason}). Check the URL/IP and certificate validity, "
                   "then trust quest_webxr_ca.crt on the connecting computer or Quest "
                   "and restart its browser. USB alternative: "
-                  f"bash migration/ubuntu/start-quest-adb.sh.{repeated}", file=sys.stderr, flush=True)
+                  f"bash scripts/start-quest-adb.sh.{repeated}", file=sys.stderr, flush=True)
             return
         super().handle_error(request, client_address)
 
@@ -1463,7 +1463,7 @@ def make_server(port=8766, log_dir=None, *, host="127.0.0.1", tls_cert=None, tls
     server.application = app
     app.quest_adb_connection = {
         'entry_url': '', 'adb_entry_url': '', 'adb_entry_path': '/q/adb',
-        'connection_error': 'USB ADB 输入需要回环 HTTP 服务。请运行 bash migration/ubuntu/start-quest-adb.sh，'
+        'connection_error': 'USB ADB 输入需要回环 HTTP 服务。请运行 bash scripts/start-quest-adb.sh，'
                             '再打开 http://localhost:8766/?source=quest_adb。',
     }
     if not app.public and not context and host in ('127.0.0.1', 'localhost', '::1'):

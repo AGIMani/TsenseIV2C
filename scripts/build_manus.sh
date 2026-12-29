@@ -10,6 +10,7 @@ if [[ "$(uname -sm)" != 'Linux x86_64' ]]; then
   printf '%s\n' '随仓库提供的 Manus 3.1.1 运行库仅支持 Linux x86_64。' >&2
   exit 1
 fi
+"$MANUS_PYTHON" "$ROOT/scripts/install_manus_runtime.py"
 "$MANUS_PYTHON" - <<'PY'
 from pathlib import Path
 import sysconfig

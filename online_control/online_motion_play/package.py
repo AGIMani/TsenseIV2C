@@ -17,7 +17,7 @@ def files():
         path = ROOT / 'online_control/shared' / name
         yield path, 'app/' + path.relative_to(ROOT).as_posix()
     yield ROOT / 'online_control/__init__.py', 'app/online_control/__init__.py'
-    yield ROOT / 'tools/hand_control_log_viewer.html', 'app/tools/hand_control_log_viewer.html'
+    yield ROOT / 'online_control/shared/hand_control_log_viewer.html', 'app/online_control/shared/hand_control_log_viewer.html'
     for name in WEB_FILES:
         yield HERE / name, name
     for name in ("Dockerfile", ".dockerignore", "update.sh", "Caddyfile"):
@@ -66,10 +66,6 @@ def files():
     for path in sorted((ROOT / "src/a32_kinematics/model").glob("*")):
         if path.suffix.lower() == ".mat":
             yield path, "app/" + path.relative_to(ROOT).as_posix()
-    for name in ("a32_motion_play.md", "A32_NATIVE_SDK.md", "a32_platform_integration.md", "a32_integration_validation.md", "a32_connection_diagnostics.md", "a32_motion_recording.md", "a32_joint_ranges.md", "motion_limits.md"):
-        path = ROOT / "docs" / name
-        if path.is_file():
-            yield path, "docs/" + name
 
 
 def stage(destination):

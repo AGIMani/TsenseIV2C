@@ -7,8 +7,10 @@ import argparse
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 
 HERE = Path(__file__).resolve().parent
@@ -31,23 +33,21 @@ def files(*, full=False):
         raise FileNotFoundError("Build the track runtime with src/a32_driver/build_native_linux.sh first")
     for name in DEPLOY_FILES:
         yield HERE / name, name
-    for name in ("a32_platform_integration.md", "A32_NATIVE_SDK.md", "a32_motion_play.md", "a32_integration_validation.md",
-                 "a32_motion_recording.md", "a32_connection_diagnostics.md", "a32_joint_ranges.md", "a32_gesture_control_policy.md",
-                 "online_webxr_quest3.md", "webxr_quest3_input.md", "leapmotion2_input.md", "realsense_rgbd_input.md", "manus_glove_input.md", "online_control_latency.md", "motion_limits.md"):
-        yield ROOT / "docs" / name, "docs/" + name
     for name in ('__init__.py', 'version.py', 'aluminum.js', 'ui-language.js', 'ui-translations.js', 'motion-codecs.js', 'motion-archive.js', 'motion-licenses.txt'):
         path = ROOT / 'online_control/shared' / name
         yield path, 'app/' + path.relative_to(ROOT).as_posix()
     yield ROOT / 'online_control/__init__.py', 'app/online_control/__init__.py'
-    shared = ["migration/ubuntu/install-retarget-sdk.sh",
+    shared = ["scripts/install_retarget_sdk.py",
+              "assets/retarget/left_fist.xyz", "assets/retarget/right_fist.xyz",
+              "scripts/install-retarget-sdk.sh", "scripts/fetch-sdk-package.sh",
               "src/hand_profiles.py", "src/config_path.py", "src/tracking/wuji_mediapipe.py",
               "src/tracking/webxr.py", "src/tracking/cloudxr.py",
               "src/utils/__init__.py", "src/utils/control_log_catalog.py", "src/utils/control_session_recorder.py", "src/utils/mediapipe_frame.py", "src/utils/comm_diag.py",
               "src/utils/log_control.py", "src/utils/tracker_config.py", "src/utils/control_clock.py", "src/utils/motion_limits.py",
               "online_control/online_motion_track/pipeline_v3_2/pipeline.py", "online_control/online_motion_track/pipeline_v3_2/recording.py",
               "online_control/online_motion_track/pipeline_v3_2/skeleton_angles.py", "hand_landmarker.task",
-              "tools/hand_control_log_viewer.html", "tools/keypoint_preview_solver.py",
-              "tools/keypoint_pose_presets.py", "tools/keypoint_mediapipe_input.py"]
+              "online_control/shared/hand_control_log_viewer.html", "src/keypoint_preview_solver.py",
+              "src/keypoint_pose_presets.py", "src/keypoint_mediapipe_input.py"]
     for relative in shared:
         yield ROOT / relative, "app/" + relative
     for path in sorted((ROOT / "src/TsenseI_retargeting").rglob("*.py")):
@@ -79,10 +79,10 @@ def files(*, full=False):
     yield sdk / "sdk-source.json", "app/vendor/a3-cpp-sdk/sdk-source.json"
     yield sdk / "README-migration.txt", "app/vendor/a3-cpp-sdk/README-migration.txt"
     # Manus is optional at runtime. Ship only the source/build allowlist; the
-    # pinned customer libraries are restored explicitly on the deployment host.
+    # pinned libraries are restored automatically on the deployment host.
     manus_files = (
-        "requirements-manus.txt", "scripts/build_manus.sh", "tools/install_manus_runtime.py",
-        "migration/ubuntu/70-manus-hid.rules", "migration/ubuntu/setup-manus-permissions.sh",
+        "requirements-manus.txt", "scripts/build_manus.sh", "scripts/install_manus_runtime.py",
+        "migration/ubuntu/70-manus-hid.rules", "scripts/setup-manus-permissions.sh",
         "vendor/manussdk/UPSTREAM.md",
         "vendor/manussdk/runtime-manifest.json", "vendor/manussdk/license/license.txt",
         "vendor/manussdk/bindings/python/CMakeLists.txt",
@@ -193,7 +193,7 @@ def build(destination, archive=False, *, full=False):
         for relative, data in payloads(full=full):
             checksums[relative] = hashlib.sha256(data).hexdigest()
             write(relative, data)
-        features = ["A3.2_v1.2", "a32_native_sdk", "tsensei_retarget_1.2.0"]
+        features = ["A3.2_v1.2", "a32_native_sdk", "tsensei_retarget_main", "manus_3.1.1"]
         if full:
             features.append("mink")
         write("manifest.json", json.dumps({"application": "TsenseI Hand Web",
@@ -202,14 +202,15 @@ def build(destination, archive=False, *, full=False):
         if bundle:
             bundle.close()
     if not archive:
-        # Install from the publisher at deployment time. Local staging can reuse
-        # an already installed, verified SDK, including when the host is offline.
-        app_root = HERE / "app" if (HERE / "manifest.json").is_file() else ROOT
-        installed = app_root / "vendor/tsensei-retarget"
-        command = ["bash", destination / "app/migration/ubuntu/install-retarget-sdk.sh"]
-        if (installed / "README.md").is_file():
-            command.append(installed)
-        subprocess.run(command, check=True)
+        # A source checkout may already have a verified runtime for offline staging.
+        app = destination / "app"
+        source = HERE / "app" if (HERE / "manifest.json").is_file() else ROOT
+        env = os.environ.copy()
+        if (source / "vendor/tsensei-retarget/SHA256SUMS").is_file():
+            env.setdefault("HAND_RETARGET_FALLBACK", str(source / "vendor/tsensei-retarget"))
+        env.setdefault("HAND_SDK_PACKAGE_DIR", str(source / "vendor/sdk-packages"))
+        subprocess.run(["bash", app / "scripts/install-retarget-sdk.sh"], env=env, check=True)
+        subprocess.run([sys.executable, app / "scripts/install_manus_runtime.py"], env=env, check=True)
     return destination
 
 

@@ -7,7 +7,7 @@
 在 Ubuntu 项目根目录按 `README-UBUNTU.txt` 安装，分别使用 `.venvs/track` 和 `.venvs/play`。手势服务使用：
 
 ```bash
-bash migration/ubuntu/start-track.sh
+bash scripts/start-track.sh
 ```
 
 浏览器访问 `https://127.0.0.1:8766/`。原生 SDK、USB 权限及输入设备说明见根目录安装文档。控制机械手需要在运行 Python 服务的本机页面连接 SDK；不需要 Qt 或浏览器串口桥接。
@@ -27,7 +27,16 @@ bash src/a32_driver/build_native_linux.sh
 python server.py --check --collision-mode mink
 ```
 
-轻量包和完整包均使用 TsenseIRetarget 1.2.0（`codex/sdk-binary`，`335de1b`）Linux x86_64 动态库。使用 `--stage` 或 `deploy.sh` 时，安装器优先复用本机已有的同版本 SDK，否则从上游固定提交下载，并校验 SHA-256。目标机需要 `libstdc++6` 和 `zlib1g`。手动解压 `--output` 归档后，在部署包目录运行 `bash app/migration/ubuntu/install-retarget-sdk.sh` 再启动服务。离线安装可在该命令后附上对应的上游 SDK 目录。
+`--stage` 和 `deploy.sh` 检查 TsenseIRetarget 的 `main` 分支，校验运行库并用当前型号的左右手各试算一帧。部署账号需要上游仓库读取权限。使用 sudo 时，管理员账号可能没有普通用户的 Git 凭据。可先以普通用户运行 `bash scripts/install-retarget-sdk.sh`，部署时如无法联网将复用已验证的本地安装。
+
+`--output` 生成的归档省略二进制 SDK。离线部署时将已验证的 Retarget 目录放在解压目录的 `app/vendor/tsensei-retarget/`，保留软链接和隐藏文件。Manus 3.1.1 的 ZIP 放在 `app/vendor/sdk-packages/`，缺包时从项目固定提交下载。
+
+`deploy.sh` 还会安装系统依赖并在服务虚拟环境中编译 Manus 绑定。手动使用 `--stage` 时，若要启用 Manus，请安装 Python 开发头文件、CMake、C++ 编译器、libudev1、libusb-1.0-0 和 libzmq5，进入生成目录，使用服务环境执行以下命令。
+
+```bash
+python -m pip install -r app/requirements-manus.txt
+bash app/scripts/build_manus.sh "$(command -v python)"
+```
 
 不带 `--full` 的轻量包仅支持关闭碰撞检测，适用于无需避碰的预览；其中不包含完整的碰撞检查模块。两个包都不包含旧型号的网页控制实现和模型资源。
 

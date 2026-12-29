@@ -1,5 +1,7 @@
 # SDK 来源与本地适配
 
+This software contains source code provided by Manus Technology Group B.V.
+
 此目录从用户提供的 `TsenseIV2C-source-20261116.zip` 中 `TsenseIV2C-source/vendor/manussdk` 精简提取。客户包的原说明将 Python 绑定及打包归属于 Xense 维护的 `lerobot-xensehand/third_party/manussdk`，并记录子仓库提交 `8a5ef6b1f370ad369643f54084aac8fba86955b6`、厂商运行库 Manus 3.1.1。该上游提交来自客户声明，本次未另行取得或核验其 Git 仓库。
 
 保留三个厂商头文件、原始 [Manus 许可证](license/license.txt)、Python 绑定和必要构建/测试文件。实际链接 `vendor/manus/lib/libManusSDK.so`，它同时提供 Core 和 Integrated 接口；仅随带其所需的四个 gRPC/protobuf 运行库与四个 SONAME 相对链接。客户包中的独立 `libManusSDK_Integrated.so`、Docker、示例、个人标定文件和已有构建缓存未导入。运行库内容及客户归属由 `runtime-manifest.json` 记录；从原包恢复时使用仓库提供的导入工具核对哈希。

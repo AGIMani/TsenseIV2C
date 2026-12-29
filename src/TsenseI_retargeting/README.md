@@ -20,4 +20,4 @@ print(fk.compute())
 PY
 ```
 
-标定步骤见[网页标定说明](../../docs/keypoint_calibration.md)。
+在[手势工作台](../../README.md)中打开标定页，可预览和保存左右手的 21 个关键点。

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 const server=createServer(async(req,res)=>{
   const name=req.url.slice(1);
   try{
-    if(name==='viewer'){res.setHeader('Content-Type','text/html');res.end(await readFile(new URL('../../../tools/hand_control_log_viewer.html',import.meta.url)));}
+    if(name==='viewer'){res.setHeader('Content-Type','text/html');res.end(await readFile(new URL('../../../online_control/shared/hand_control_log_viewer.html',import.meta.url)));}
     else if(['worker-recorder.js','recording.worker.js','local-recorder.js'].includes(name)){
       res.setHeader('Content-Type','text/javascript');res.end(await readFile(new URL(`../static/${name}`,import.meta.url)));
     }else res.end('<!doctype html><title>Storage fixture</title>');

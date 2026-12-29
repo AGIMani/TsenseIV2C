@@ -19,19 +19,22 @@ from TsenseI_retargeting.fk.numpy_kinematics import NumpyKeypointKinematics
 from hand_profiles import MODEL_ID
 
 SDK_ROOT = Path(__file__).resolve().parents[2] / "vendor" / "tsensei-retarget"
-SDK_VERSION = "1.2.0"
-_INSTALL = "请运行 bash migration/ubuntu/install-retarget-sdk.sh"
+
+_INSTALL = "请运行 bash scripts/install-retarget-sdk.sh"
 _JOINT_COUNT = 20
 _WRIST_FRAME = 0
 
 
 @cache
 def _library():
-    path = SDK_ROOT / "lib" / f"libtsensei_retarget.so.{SDK_VERSION}"
+    path = SDK_ROOT / "lib" / "libtsensei_retarget.so"
     try:
         lib = ct.CDLL(str(path))
+        lib.sdk_version = path.resolve().name.removeprefix("libtsensei_retarget.so.")
+        marker = SDK_ROOT / ".revision"
+        lib.sdk_revision = marker.read_text().split()[0] if marker.is_file() else "unknown"
     except OSError as exc:
-        raise RuntimeError(f"无法加载 TsenseIRetarget {SDK_VERSION} ({path})，{_INSTALL}：{exc}") from exc
+        raise RuntimeError(f"无法加载 TsenseIRetarget ({path})，{_INSTALL}：{exc}") from exc
 
     handle = ct.c_void_p
     xyz = np.ctypeslib.ndpointer(dtype=np.float64, shape=(21, 3), flags="C_CONTIGUOUS")
@@ -74,8 +77,9 @@ class NativeRetargetConfig:
     urdf_path: Path
     keypoints_path: Path
     pinch_enabled: bool
+    sdk_version: str
+    sdk_revision: str
     backend: str = "tsensei-retarget"
-    sdk_version: str = SDK_VERSION
 
 
 @dataclass(frozen=True)
@@ -97,7 +101,9 @@ class NativeRetargeter:
         pinch = profile.retarget_options.get("pinch_enabled", True)
         if not isinstance(pinch, bool):
             raise ValueError("pinch_enabled must be a boolean")
-        self.config = NativeRetargetConfig(profile.path("urdf", side), profile.path("keypoints", side), pinch)
+        self.config = NativeRetargetConfig(
+            profile.path("urdf", side), profile.path("keypoints", side), pinch,
+            self._lib.sdk_version, self._lib.sdk_revision)
         self._lock = threading.Lock()
         self.fk = RobotKeypointFK(self.config.urdf_path, self.config.keypoints_path)
         if keypoints is not None:
