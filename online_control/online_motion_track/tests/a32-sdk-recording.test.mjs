@@ -48,3 +48,35 @@ test('direct SDK samples retain successful commands without labeling them Ruckig
   p.update({armed:false,direct_mode:true,command_joint_angles_rad:{q:0}},{display:true});
   assert.equal(poses.length,1,'unarmed polling must not overwrite live preview');
 });
+
+test('emergency stop preempts an unresolved arm and uses the existing owner', async () => {
+  const {p, current} = panel();
+  const actions = [];
+  let resolveSession;
+  p.ensureSession = () => new Promise(resolve => { resolveSession = resolve; });
+  p.begin = () => {};
+  p.api = async (path, body) => {
+    actions.push([path, body.session, body.action]);
+    return {connected: true, armed: false, driver_off_sent: true};
+  };
+  const pending = p.command('arm');
+  await p.command('emergency_stop');
+  resolveSession(current);
+  await pending;
+  assert.deepEqual(actions, [['/api/a32/control', current.session, 'emergency_stop']]);
+  assert.equal(p.busy, false);
+});
+test('both Track models expose the same SDK panel on either side', () => {
+  const {p} = panel();
+  const element = {hidden:true};
+  p.$ = id => {assert.equal(id, 'a32-sdk-panel'); return element;};
+  for (const model of ['A3.2_v1.2', 'A3.2_PIP295']) {
+    for (const side of ['left', 'right']) {
+      element.hidden = true;
+      p.configure(model, side, true);
+      assert.equal(element.hidden, false);
+      assert.equal(p.enabled, true);
+      assert.equal(p.side, side);
+    }
+  }
+});

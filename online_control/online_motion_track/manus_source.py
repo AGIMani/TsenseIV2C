@@ -9,7 +9,6 @@ import uuid
 
 import numpy as np
 
-STALE_AFTER_MS = 200
 SOURCE = 'manus_glove'
 MODULE_DIR = Path(__file__).resolve().parents[2] / 'vendor/manussdk/build/python'
 # The native binding has one process-global callback owner, even across Applications.
@@ -124,11 +123,15 @@ def load_sdk(module_dir=None):
 class ManusSource:
     def __init__(self, *, mode='integrated', module_dir=None, left_calibration=None,
                  right_calibration=None, connect_timeout=10, clock=time.monotonic,
+                 raw_pinch_compensation=None,
                  sdk_loader=None, retry_delay=1.):
         if mode not in ('integrated', 'local', 'remote'):
             raise ValueError('Manus mode 必须为 integrated、local 或 remote')
         if type(connect_timeout) is not int or not 1 <= connect_timeout <= 60:
             raise ValueError('Manus connect_timeout 必须在 1..60 秒')
+        if raw_pinch_compensation is not None and not isinstance(raw_pinch_compensation, bool):
+            raise ValueError("Manus 原始骨架对指补偿必须为布尔值")
+        self.raw_pinch_compensation = raw_pinch_compensation
         self.mode, self.connect_timeout = mode, connect_timeout
         self.calibrations = {side: Path(path).expanduser().resolve() for side, path in
             (('left', left_calibration), ('right', right_calibration)) if path is not None}
@@ -146,7 +149,7 @@ class ManusSource:
     @staticmethod
     def _empty():
         return dict(revision=0, epoch=0, sequence=-1, glove_id=0, observed_at=None,
-                    raw=None, hand=None, event='waiting', error=None, sequences={})
+                    raw=None, hand=None, event='waiting', error=None)
 
     def _notify(self):
         if self.on_change:
@@ -162,11 +165,14 @@ class ManusSource:
                 return
             for key in (side,) if side else ('left', 'right'):
                 state = self.sides[key]
-                if state['event'] == event and state['error'] == error and state['hand'] is None:
+                if state['event'] == event and state['error'] == error:
                     continue
                 self.revision += 1
-                state.update(hand=None, raw=None, observed_at=None, event=event, error=error,
-                             revision=self.revision, epoch=state['epoch']+1)
+                # Keep the last sample across a transport interruption. A bad
+                # skeleton or changed calibration must invalidate it.
+                if event in ('invalid_frame', 'calibrated', 'waiting_for_skeleton'):
+                    state.update(hand=None, raw=None, observed_at=None)
+                state.update(event=event, error=error, revision=self.revision, epoch=state['epoch']+1)
                 changed = True
         if changed:
             self._notify()
@@ -178,20 +184,16 @@ class ManusSource:
         now = self.clock()
         if snapshot['valid'] is not True or sequence <= 0 or not glove_id or arrival <= 0 or arrival > int(now * 1e9):
             raise ValueError('Manus 骨架或回调时间无效')
-        with self.lock:
-            state = self.sides[side]
-            if not self._current(worker) or sequence <= state['sequences'].get(glove_id, -1):
-                return
         raw, hand = hand_frame(snapshot, nodes, side)
+        if self.raw_pinch_compensation is not None:
+            raw["raw_pinch_compensation"] = self.raw_pinch_compensation
         with self.lock:
             if not self._current(worker):
                 return
             state = self.sides[side]
-            # Each new SDK callback has its own host arrival, even when the
-            # glove repeats its packed publish time.
-            state['sequences'][glove_id] = sequence
-            if (state['hand'] is None or state['glove_id'] != snapshot['glove_id'] or
-                    (now - state['observed_at']) * 1000 >= STALE_AFTER_MS):
+            # A read has its own revision even when the SDK repeats a sample.
+            # Keep the real callback sequence and arrival for logs and control.
+            if state['hand'] is None or state['glove_id'] != glove_id:
                 state['epoch'] += 1
             self.revision += 1
             state.update(revision=self.revision, sequence=sequence, glove_id=snapshot['glove_id'],
@@ -214,6 +216,9 @@ class ManusSource:
                     worker['glove'] = glove
                 if not hasattr(glove, 'get_raw_skeleton_snapshot'):
                     raise ImportError('Manus 绑定缺少原子帧接口，请重新编译 vendor/manussdk')
+                if self.raw_pinch_compensation is not None and not all(hasattr(glove, name) for name in
+                        ("set_raw_pinch_compensation", "get_raw_pinch_compensation")):
+                    raise ImportError("Manus 绑定缺少对指补偿接口，请执行 bash scripts/build_manus.sh 并重启服务")
                 self._clear(worker, 'connecting')
                 if not self._current(worker):
                     return
@@ -221,14 +226,18 @@ class ManusSource:
                     raise RuntimeError('Manus 连接失败，请检查 USB 接收器或 Manus Core')
                 if not self._current(worker):
                     return
+                # The SDK flag is shared by both hands and resets on reconnect.
+                if self.raw_pinch_compensation is not None:
+                    glove.set_raw_pinch_compensation(self.raw_pinch_compensation)
+                    applied = glove.get_raw_pinch_compensation()
+                    if applied != self.raw_pinch_compensation:
+                        raise RuntimeError("Manus 原始骨架对指补偿设置与 SDK 读回值不符")
                 if hasattr(glove, 'set_recording_enabled'):
                     glove.set_recording_enabled(False)
                 with self.lock:
                     self.stream_id = uuid.uuid4().hex
-                    for state in self.sides.values():
-                        state['sequence'] = -1
-                        state['sequences'].clear()
                 mappings, calibrated, calibration_errors = {}, set(), {}
+                before_calibration = {}
                 self._clear(worker, 'connected')
                 while not worker['stop'].is_set():
                     if not glove.is_connected():
@@ -261,12 +270,7 @@ class ManusSource:
                                     calibration_errors[(side, glove_id)] = error
                                     raise RuntimeError(error)
                                 calibrated.add((side, glove_id))
-                                with self.lock:
-                                    cached = dict(glove.get_raw_skeleton_snapshot(side))
-                                    sequence = _uint(cached['sequence'], '标定前回调序号')
-                                    self.sides[side]['sequence'] = sequence
-                                    self.sides[side]['sequences'][glove_id] = sequence
-                                    self.sides[side]['glove_id'] = glove_id
+                                before_calibration[side] = glove.get_raw_skeleton_snapshot(side)['sequence']
                                 mappings.pop(side, None)
                                 self._clear(worker, 'calibrated', side=side)
                             snapshot = dict(glove.get_raw_skeleton_snapshot(side))
@@ -274,8 +278,16 @@ class ManusSource:
                                 break
                             if not snapshot['valid'] or snapshot['glove_id'] != glove_id:
                                 mappings.pop(side, None)
-                                self._clear(worker, 'waiting_for_skeleton', side=side)
+                                with self.lock:
+                                    state = self.sides[side]
+                                    reuse = (state['event'] in ('connected', 'glove_missing', 'cached') and
+                                             state['hand'] is not None and state['glove_id'] == glove_id)
+                                self._clear(worker, 'cached' if reuse else 'waiting_for_skeleton', side=side)
                                 continue
+                            if side in before_calibration:
+                                if snapshot['sequence'] == before_calibration[side]:
+                                    continue
+                                del before_calibration[side]
                             # Node IDs travel with the coordinates. Reordering rows
                             # keeps the same hierarchy; a changed set needs a new one.
                             layout = (glove_id, frozenset(snapshot.get('node_ids') or ()))
@@ -321,18 +333,19 @@ class ManusSource:
         state = self.sides[side]
         age = None if state['observed_at'] is None else max(0., (self.clock()-state['observed_at'])*1000)
         stopped = self.worker is None or self.worker['stop'].is_set()
-        fresh = not stopped and state['hand'] is not None and age is not None and age < STALE_AFTER_MS
-        metadata = dict(source=SOURCE, source_joint_count=len(state['raw']['skeleton']) if state['raw'] else None,
+        tracking = not stopped and state['event'] in ('tracking', 'cached') and state['hand'] is not None
+        raw = state['raw'] if tracking else None
+        metadata = dict(source=SOURCE, source_joint_count=len(raw['skeleton']) if raw else None,
             output_joint_count=21, units='m', native_units='m',
             coordinate_space='manus_world', output_coordinate_space='manus_wrist_relative',
             normalized_is_image=False, stream_id=self.stream_id, source_epoch=state['epoch'],
-            sequence=state['sequence'], age_ms=age, stale_after_ms=STALE_AFTER_MS,
-            tracking=fresh, tracking_valid=None, stale=not fresh, transport='manus_sdk', mode=self.mode,
+            sequence=state['sequence'], age_ms=age,
+            tracking=tracking, tracking_valid=None, transport='manus_sdk', mode=self.mode,
             event='stopped' if stopped else state['event'], error=state['error'],
-            raw_manus=deepcopy(state['raw']))
+            raw_manus=deepcopy(raw))
         return dict(source=SOURCE, revision=state['revision'], age_ms=age,
-            hand=deepcopy(state['hand']) if fresh else None, tracking=fresh, connected=fresh,
-            source_metadata=metadata, raw_manus=deepcopy(state['raw']))
+            hand=deepcopy(state['hand']) if tracking else None, tracking=tracking, connected=tracking,
+            source_metadata=metadata, raw_manus=deepcopy(raw))
 
     def latest(self, side):
         if side not in self.sides:
@@ -343,19 +356,13 @@ class ManusSource:
 
     def commit_if_current(self, side, snapshot, action):
         with self.lock:
-            current = self._snapshot(side)
-            meta = snapshot['source_metadata']
-            if (self.worker is None or self.worker['stop'].is_set() or
-                    meta['source_epoch'] != current['source_metadata']['source_epoch'] or
-                    meta['stream_id'] != self.stream_id or
-                    (snapshot['hand'] is not None) != current['tracking']):
+            if self.worker is None or self.worker['stop'].is_set():
                 return False
-            if snapshot['hand'] is not None:
-                raw = snapshot.get('raw_manus')
-                arrival = raw.get('host_arrival_ns') if isinstance(raw, dict) else None
-                if (type(arrival) is not int or arrival <= 0 or
-                        not 0 <= self.clock()-arrival/1e9 < STALE_AFTER_MS/1000):
-                    return False
+            state = self.sides[side]
+            if (snapshot['hand'] is not None) != (state['event'] in ('tracking', 'cached')):
+                return False
+            if snapshot['hand'] is not None and snapshot['raw_manus']['glove_id'] != state['glove_id']:
+                return False
             action()
             return True
 

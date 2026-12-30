@@ -1,7 +1,7 @@
 原生 Ubuntu 安装与启动（Ubuntu 24.04 系列 / x86_64 / Python 3.12）
 
-以下命令在解压后的 hand 项目根目录执行。不要用 sudo 运行安装或启动脚本。
-安装会联网下载依赖；压缩包不含旧 Python 环境，已包含 three / MediaPipe 的前端生产资源。
+在 GitHub 克隆得到的 TsenseIV2C 根目录执行以下命令。不要用 sudo 运行安装或启动脚本。
+安装会联网下载 Python 依赖和 three / MediaPipe 前端生产资源。
 
 1. 查看系统依赖命令（脚本只显示 apt 命令，不自动安装系统包）：
    bash scripts/install.sh --help
@@ -15,6 +15,7 @@
 2. 启动（每个服务各开一个终端；Ctrl+C 停止）：
    bash scripts/start-track.sh
    浏览器打开 https://127.0.0.1:8766
+   Track 可选择 A3.2 v1.2 或 A3.2 PIP295。网线直连请按 README-UBUNTU.txt 第四节设置 HAND_ETH_PROFILE。
    bash scripts/start-play.sh
    浏览器打开 http://127.0.0.1:8765
 

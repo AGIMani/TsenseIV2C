@@ -7,9 +7,43 @@ hand_require_venv track
 case " $* " in
   *" --help "*|*" -h "*) ;;
   *" --check "*) bash "$SCRIPT_DIR/install-retarget-sdk.sh" --check ;;
-  *) bash "$SCRIPT_DIR/install-retarget-sdk.sh" >&2 ;;
+  *)
+    sdk_args=()
+    if [[ "${HAND_RETARGET_OFFLINE:-0}" == 1 ]]; then sdk_args=(--check); fi
+    bash "$SCRIPT_DIR/install-retarget-sdk.sh" "${sdk_args[@]}" >&2
+    ;;
 esac
 hand_prepare_serial_permissions "$@"
+
+# Save the H7 direct-link address in the wired profile so it survives a link flap.
+hand_prepare_ethernet() {
+  local profile="${HAND_ETH_PROFILE:-Wuji Left}" address=192.168.192.1/24
+  local uuid saved device active
+  command -v nmcli >/dev/null || return 0
+  uuid="$(nmcli -g connection.uuid connection show id "$profile" 2>/dev/null)" || return 0
+  [[ -n "$uuid" && "$uuid" != *$'\n'* ]] || return 1
+  [[ "$(nmcli -g connection.type connection show uuid "$uuid")" == 802-3-ethernet ]] || return 1
+  saved="$(nmcli -g ipv4.addresses connection show uuid "$uuid")" || return 1
+  if ! tr ', |' '\n' <<<"$saved" | grep -Fxq "$address"; then
+    nmcli connection modify uuid "$uuid" +ipv4.addresses "$address" || return 1
+    printf '已为有线连接 %s 保存机械手直连地址 %s。\n' "$profile" "$address"
+  fi
+  # An inactive profile will pick up the address when the cable is plugged in.
+  device="$(nmcli -g GENERAL.DEVICES connection show uuid "$uuid")" || return 1
+  [[ -n "$device" ]] || return 0
+  active="$(nmcli -g IP4.ADDRESS device show "$device")" || return 1
+  if ! tr ', |' '\n' <<<"$active" | grep -Fxq "$address"; then
+    nmcli device reapply "$device" || return 1
+  fi
+}
+case " $* " in
+  *" --check "*|*" --help "*|*" -h "*|*" --public "*) ;;
+  *)
+    if ! hand_prepare_ethernet >&2; then
+      echo '机械手直连网口配置未完成，工作台将继续启动。请检查有线连接和 NetworkManager 权限。' >&2
+    fi ;;
+esac
+
 case " $* " in
   *" --check "*|*" --help "*|*" -h "*|*" --public "*) ;;
   *" --manus-mode local "*|*" --manus-mode=local "*|*" --manus-mode remote "*|*" --manus-mode=remote "*) ;;

@@ -1,0 +1,304 @@
+schema_version: 1
+source_skeleton: mediapipe_hands_21
+robot_name: A3.2_PIP295
+urdf_path: urdf/right.urdf
+unit: meter
+base_link: palm_link
+hand_side: right
+quality_status: Draft
+annotation_version: 1
+keypoints:
+- id: 0
+  source_name: Wrist
+  semantic: wrist
+  finger: palm
+  type: root
+  local_xyz:
+  - 0.0
+  - -0.0
+  - 0.0
+  weight: 0.5
+  link: palm_link
+  parent: null
+  child: null
+  annotation_status: auto_initialized
+- id: 1
+  source_name: ThumbCMC
+  semantic: cmc
+  finger: thumb
+  type: joint_proxy
+  local_xyz:
+  - 0.0
+  - -0.0
+  - 0.0
+  weight: 0.7
+  link: right_hand_thumb_rotaback_link2
+  parent: Wrist
+  child: ThumbMCP
+  annotation_status: auto_initialized
+- id: 2
+  source_name: ThumbMCP
+  semantic: mcp
+  finger: thumb
+  type: joint_proxy
+  local_xyz:
+  - 0.0
+  - -0.0
+  - 0.0
+  weight: 1.0
+  link: right_hand_thumb_MCP_link
+  parent: ThumbCMC
+  child: ThumbIP
+  annotation_status: auto_initialized
+- id: 3
+  source_name: ThumbIP
+  semantic: ip
+  finger: thumb
+  type: joint_proxy
+  local_xyz:
+  - 0.002
+  - 0.0
+  - 0.0
+  weight: 1.0
+  link: right_hand_thumb_PIP_link
+  parent: ThumbMCP
+  child: ThumbTip
+  annotation_status: auto_initialized
+- id: 4
+  source_name: ThumbTip
+  semantic: tip
+  finger: thumb
+  type: fingertip
+  local_xyz:
+  - 0.001
+  - -0.018347036
+  - 0.003
+  weight: 2.0
+  link: right_hand_thumb_PIP_link
+  parent: ThumbIP
+  child: null
+  annotation_status: auto_initialized
+- id: 5
+  source_name: IndexMCP
+  semantic: mcp
+  finger: index
+  type: joint_proxy
+  local_xyz:
+  - -0.01
+  - -0.0
+  - -0.0246
+  weight: 1.0
+  link: right_hand_index_swing_link
+  parent: Wrist
+  child: IndexPIP
+  annotation_status: auto_initialized
+- id: 6
+  source_name: IndexPIP
+  semantic: pip
+  finger: index
+  type: joint_proxy
+  local_xyz:
+  - 0.0
+  - -0.0
+  - 0.0
+  weight: 1.0
+  link: right_hand_index_PIP_link
+  parent: IndexMCP
+  child: IndexDIP
+  annotation_status: auto_initialized
+- id: 7
+  source_name: IndexDIP
+  semantic: dip
+  finger: index
+  type: joint_proxy
+  local_xyz:
+  - 0.0
+  - -0.0
+  - 0.0
+  weight: 1.0
+  link: right_hand_index_DIP_link
+  parent: IndexPIP
+  child: IndexTip
+  annotation_status: auto_initialized
+- id: 8
+  source_name: IndexTip
+  semantic: tip
+  finger: index
+  type: fingertip
+  local_xyz:
+  - 0.003
+  - -0.021477618
+  - 0.001
+  weight: 2.0
+  link: right_hand_index_DIP_link
+  parent: IndexDIP
+  child: null
+  annotation_status: auto_initialized
+- id: 9
+  source_name: MiddleMCP
+  semantic: mcp
+  finger: middle
+  type: joint_proxy
+  local_xyz:
+  - -0.01
+  - -0.0
+  - -0.0229
+  weight: 1.0
+  link: right_hand_mid_swing_link
+  parent: Wrist
+  child: MiddlePIP
+  annotation_status: auto_initialized
+- id: 10
+  source_name: MiddlePIP
+  semantic: pip
+  finger: middle
+  type: joint_proxy
+  local_xyz:
+  - 0.0
+  - -0.0
+  - 0.0
+  weight: 1.0
+  link: right_hand_mid_PIP_link
+  parent: MiddleMCP
+  child: MiddleDIP
+  annotation_status: auto_initialized
+- id: 11
+  source_name: MiddleDIP
+  semantic: dip
+  finger: middle
+  type: joint_proxy
+  local_xyz:
+  - 0.0
+  - -0.0
+  - 0.0
+  weight: 1.0
+  link: right_hand_mid_DIP_link
+  parent: MiddlePIP
+  child: MiddleTip
+  annotation_status: auto_initialized
+- id: 12
+  source_name: MiddleTip
+  semantic: tip
+  finger: middle
+  type: fingertip
+  local_xyz:
+  - -0.002
+  - -0.0264156247
+  - 0.002
+  weight: 2.0
+  link: right_hand_mid_DIP_link
+  parent: MiddleDIP
+  child: null
+  annotation_status: auto_initialized
+- id: 13
+  source_name: RingMCP
+  semantic: mcp
+  finger: ring
+  type: joint_proxy
+  local_xyz:
+  - -0.01
+  - -0.0
+  - -0.0246
+  weight: 1.0
+  link: right_hand_ring_swing_link
+  parent: Wrist
+  child: RingPIP
+  annotation_status: auto_initialized
+- id: 14
+  source_name: RingPIP
+  semantic: pip
+  finger: ring
+  type: joint_proxy
+  local_xyz:
+  - 0.0
+  - -0.0
+  - 0.0
+  weight: 1.0
+  link: right_hand_ring_PIP_link
+  parent: RingMCP
+  child: RingDIP
+  annotation_status: auto_initialized
+- id: 15
+  source_name: RingDIP
+  semantic: dip
+  finger: ring
+  type: joint_proxy
+  local_xyz:
+  - 0.0
+  - -0.0
+  - 0.0
+  weight: 1.0
+  link: right_hand_ring_DIP_link
+  parent: RingPIP
+  child: RingTip
+  annotation_status: auto_initialized
+- id: 16
+  source_name: RingTip
+  semantic: tip
+  finger: ring
+  type: fingertip
+  local_xyz:
+  - 0.0
+  - -0.0251845969
+  - 0.002
+  weight: 2.0
+  link: right_hand_ring_DIP_link
+  parent: RingDIP
+  child: null
+  annotation_status: auto_initialized
+- id: 17
+  source_name: PinkyMCP
+  semantic: mcp
+  finger: little
+  type: joint_proxy
+  local_xyz:
+  - -0.01
+  - -0.0
+  - -0.01941
+  weight: 1.0
+  link: right_hand_pinky_swing_link
+  parent: Wrist
+  child: PinkyPIP
+  annotation_status: auto_initialized
+- id: 18
+  source_name: PinkyPIP
+  semantic: pip
+  finger: little
+  type: joint_proxy
+  local_xyz:
+  - 0.0
+  - -0.0
+  - 0.0
+  weight: 1.0
+  link: right_hand_pinky_PIP_link
+  parent: PinkyMCP
+  child: PinkyDIP
+  annotation_status: auto_initialized
+- id: 19
+  source_name: PinkyDIP
+  semantic: dip
+  finger: little
+  type: joint_proxy
+  local_xyz:
+  - 0.0
+  - -0.0
+  - 0.0
+  weight: 1.0
+  link: right_hand_pinky_DIP_link
+  parent: PinkyPIP
+  child: PinkyTip
+  annotation_status: auto_initialized
+- id: 20
+  source_name: PinkyTip
+  semantic: tip
+  finger: little
+  type: fingertip
+  local_xyz:
+  - 0.0
+  - -0.0195883617
+  - 0.001
+  weight: 2.0
+  link: right_hand_pinky_DIP_link
+  parent: PinkyDIP
+  child: null
+  annotation_status: auto_initialized

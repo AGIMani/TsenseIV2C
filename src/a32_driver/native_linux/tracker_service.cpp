@@ -401,7 +401,12 @@ class Service {
     void handleCommand(std::istream& in) {
         const auto op=read<std::string>(in);
         std::lock_guard<std::mutex> lock(lifecycle);
-        if (op=="STOP" || op=="CLOSE" || op=="DISCONNECT") {
+        if (op=="ESTOP") {
+            // Retire in-flight solves and queued segments before the driver-off
+            // broadcast. No writer or ARM can run between these operations.
+            end(in); revoke();
+            check(a32_disable_drivers(device.get()));
+        } else if (op=="STOP" || op=="CLOSE" || op=="DISCONNECT") {
             end(in); revoke();
             if (op=="CLOSE") done=true;
             if (op=="DISCONNECT") check(a32_disconnect(device.get()));

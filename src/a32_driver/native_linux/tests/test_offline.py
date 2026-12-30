@@ -525,19 +525,32 @@ class OfflineDriverTest(unittest.TestCase):
                 peer.send(frame(2, telemetry()))
                 self.eventually(lambda: self.hand.get_state()["sequence"] == 0x1234)
                 self.assertTrue(peer.frames.empty(), "connect must not send power or targets")
+                state = self.hand.get_state()
+                self.assertFalse(state["firmware"]["valid"])
+                self.assertEqual(state["mit_gear_ratios"], [50., 50.])
+                for axis, expected in zip(state["mit"], (7.2, -7.2)):
+                    self.assertTrue(axis["online"] and axis["valid"])
+                    self.assertAlmostEqual(axis["position"], expected, places=5)
+                # Fault bits in this synthetic packet must still reach the controller.
+                self.assertTrue(self.hand.get_control_state()["mit"][1]["fault"])
                 self.hand.disconnect()
 
     def test_absolute_rotary_mode_uses_output_degrees_on_wire_and_feedback(self):
         peer = self.device(reply=False)
         peer.connect(self.hand)
         self.assertEqual(peer.next(), HOST_QUERY)
-        with self.assertRaisesRegex(native.A32DriverError, "rotary mode"):
-            self.hand.send_targets([0.] * 18, [15., 30.])
-        self.assertTrue(peer.frames.empty())
+        self.hand.send_targets([0.] * 18, [15., 30.])
+        self.assertEqual(struct.unpack_from("<2f", peer.next(), 79), (750., 1500.))
+        peer.send(frame(2, telemetry(sequence=1)))
+        self.eventually(lambda: self.hand.get_state()["sequence"] == 1)
+        self.assertTrue(self.hand.get_state()["mit"][0]["valid"])
+        peer.send(frame(1, bytes((1, 0, 1, 0, 0, 0, 2, 1))))
+        self.eventually(lambda: self.hand.get_state()["firmware"]["rot_abs"])
+        self.assertFalse(any(axis["valid"] for axis in self.hand.get_state()["mit"]))
         payload = bytearray(telemetry())
         for i in range(2):
             struct.pack_into("<fff", payload, 444 + 20*i, 15.25+i, 0., -0.5+i)
-        peer.send(frame(1, bytes((1, 0, 1, 0, 0, 0, 2, 1))) + frame(2, payload))
+        peer.send(frame(2, payload))
         self.eventually(lambda: self.hand.get_state()["sequence"] == 0x1234)
         state = self.hand.get_state()
         self.assertTrue(state["firmware"]["rot_abs"])

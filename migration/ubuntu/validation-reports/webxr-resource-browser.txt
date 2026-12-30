@@ -1,1 +1,0 @@
-{"ok":true,"webxr_desktop":true,"quest_capture":true,"assets_loaded":37,"errors":[],"failed":[]}

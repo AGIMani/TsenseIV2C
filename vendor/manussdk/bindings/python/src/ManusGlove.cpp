@@ -127,6 +127,13 @@ int SideFromString(const std::string& p_Side)
     return Side::Side_Invalid;
 }
 
+void CheckSdk(SDKReturnCode result, const char* operation)
+{
+    if (result != SDKReturnCode_Success)
+        throw std::runtime_error(std::string("MANUS ") + operation + " failed (SDK code "
+                                 + std::to_string(static_cast<int>(result)) + ")");
+}
+
 GloveStartupStatus StartupStatusFromGlove(const GloveLandscapeData& p_Glove)
 {
     GloveStartupStatus t_Status;
@@ -475,6 +482,24 @@ uint32_t ManusGlove::GloveIdForSide(int p_Side)
 uint32_t ManusGlove::GetGloveId(const std::string& p_Side)
 {
     return GloveIdForSide(SideFromString(p_Side));
+}
+
+void ManusGlove::SetRawPinchCompensation(bool enabled)
+{
+    std::lock_guard<std::mutex> lifecycle(m_LifecycleMutex);
+    if (!m_Connected || m_StopRequested)
+        throw std::runtime_error("MANUS SDK is not connected");
+    CheckSdk(CoreSdk_SetRawSkeletonPinchCompensation(enabled), "SetRawSkeletonPinchCompensation");
+}
+
+bool ManusGlove::GetRawPinchCompensation()
+{
+    std::lock_guard<std::mutex> lifecycle(m_LifecycleMutex);
+    if (!m_Connected || m_StopRequested)
+        throw std::runtime_error("MANUS SDK is not connected");
+    bool enabled = false;
+    CheckSdk(CoreSdk_GetRawSkeletonPinchCompensation(&enabled), "GetRawSkeletonPinchCompensation");
+    return enabled;
 }
 
 int ManusGlove::VibrateFingers(const std::string& p_Side, const std::array<float, 5>& p_Powers)

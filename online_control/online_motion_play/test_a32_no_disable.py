@@ -6,14 +6,14 @@ import time
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "tests")]
+sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 
 from a32_driver import A32Device
 from a32_session import A32Session, MODEL_IDS
 from test_a32 import Clock, tick, widget
 from server import Bridge
 
-from test_a32_driver import SimulatedNativeHand
+from simulated_a32 import SimulatedNativeHand
 
 
 def active_session(tmp_path, model_id):

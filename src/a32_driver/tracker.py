@@ -261,6 +261,18 @@ class TrackingDevice(A32Device):
             self.tracker.command(f"{'RESTORE_LOAD' if restore else 'SOFT_OFF'} {epoch}")
             self._last_error = ""
 
+    def disable_drivers(self):
+        # Use the command lane even if a telemetry read holds the device lock.
+        try:
+            self.tracker.command("ESTOP")
+        except Exception:
+            # An older daemon may not recognize ESTOP. Still cancel its writer,
+            # but never report successful driver-off in that case.
+            self.tracker.stop()
+            raise
+        finally:
+            self.revoke_tracking()
+
     def stop_tracking(self):
         self.tracker.stop()
         self.revoke_tracking()

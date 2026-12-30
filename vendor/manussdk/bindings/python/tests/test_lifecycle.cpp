@@ -22,6 +22,7 @@ std::atomic<int> initialized{0}, shutdowns{0}, searches{0}, connections{0};
 std::atomic<bool> failInitialize{false}, failRegistration{false};
 std::atomic<bool> holdConnection{false}, enteredConnection{false};
 bool worldCoordinates = false;
+bool rawPinch = true, failPinch = false;
 DisconnectedFromCoreCallback_t onDisconnected = nullptr;
 
 void reset() {
@@ -79,12 +80,29 @@ extern "C" SDKReturnCode __wrap_CoreSdk_LookForHosts(uint32_t, bool) { ++searche
 extern "C" SDKReturnCode __wrap_CoreSdk_GetNumberOfAvailableHostsFound(uint32_t* count) { *count = 0; return ok; }
 extern "C" SDKReturnCode __wrap_CoreSdk_GetAvailableHostsFound(ManusHost*, uint32_t) { assert(false); return failed; }
 extern "C" SDKReturnCode __wrap_CoreSdk_SetRawSkeletonHandMotion(HandMotion) { return ok; }
+extern "C" SDKReturnCode __wrap_CoreSdk_SetRawSkeletonPinchCompensation(bool enabled) {
+    if (failPinch) return failed;
+    rawPinch = enabled;
+    return ok;
+}
+extern "C" SDKReturnCode __wrap_CoreSdk_GetRawSkeletonPinchCompensation(bool* enabled) {
+    if (failPinch) return failed;
+    *enabled = rawPinch;
+    return ok;
+}
 
 int main() {
     using manus_glove::ManusGlove;
     reset();
     {
         ManusGlove glove;
+        auto checkPinchErrors = [&] {
+            try { glove.SetRawPinchCompensation(false); assert(false); }
+            catch (const std::runtime_error&) {}
+            try { glove.GetRawPinchCompensation(); assert(false); }
+            catch (const std::runtime_error&) {}
+        };
+        checkPinchErrors(); // not connected
         bool rejected = false;
         try { ManusGlove second; } catch (const std::runtime_error&) { rejected = true; }
         assert(rejected && ManusGlove::s_Instance.load() == &glove);
@@ -92,9 +110,18 @@ int main() {
         assert(glove.Connect("integrated", true, 1));
         assert(glove.IsConnected() && glove.IsWorldCoordinates() && worldCoordinates);
         assert(initialized == 1 && connections == 1 && searches == 0);
+        assert(glove.GetRawPinchCompensation());
+        glove.SetRawPinchCompensation(false);
+        assert(!rawPinch && !glove.GetRawPinchCompensation());
+        glove.SetRawPinchCompensation(true);
+        assert(rawPinch && glove.GetRawPinchCompensation());
+        failPinch = true;
+        checkPinchErrors(); // SDK failure must not be mistaken for disabled
+        failPinch = false;
         glove.m_LeftSkeleton.valid = true;
         assert(onDisconnected != nullptr);
         onDisconnected(nullptr);
+        checkPinchErrors();
         assert(!glove.IsConnected() && !glove.GetRawSkeleton("left").valid);
         assert(glove.GetGloveId("left") == 0);
         assert(glove.GetDebugEvents().back().typeName == "disconnected");

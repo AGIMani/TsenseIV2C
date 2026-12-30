@@ -1,0 +1,20 @@
+schema_version: 1
+model_id: A3.2_PIP295
+display_name: A3.2 PIP295
+coordinate_space: urdf_radians
+sides:
+  left:
+    urdf: urdf/left.urdf
+    keypoints: robot_keypoints_21.yaml
+    mjcf: mjcf/left.xml
+  right:
+    urdf: urdf/right.urdf
+    keypoints: robot_keypoints_21_right.yaml
+    mjcf: mjcf/right.xml
+fixed_joints: {}
+mirror_axis: y
+collision_scope: different_fingers_only
+retarget_backend: tsensei-retarget
+retarget:
+  pinch_enabled: true
+right_hand_provisional: true

@@ -79,6 +79,12 @@ PYBIND11_MODULE(manus_glove, m)
         .def("request_disconnect", &ManusGlove::RequestDisconnect,
              "Request cooperative cancellation without waiting for the SDK thread.")
         .def("is_connected", &ManusGlove::IsConnected)
+        .def("set_raw_pinch_compensation", &ManusGlove::SetRawPinchCompensation,
+             py::arg("enabled").noconvert(), py::call_guard<py::gil_scoped_release>(),
+             "Set MetaGlove raw-skeleton pinch compensation for the connected SDK.")
+        .def("get_raw_pinch_compensation", &ManusGlove::GetRawPinchCompensation,
+             py::call_guard<py::gil_scoped_release>(),
+             "Read MetaGlove raw-skeleton pinch compensation from the connected SDK.")
         .def("is_world_coordinates", &ManusGlove::IsWorldCoordinates)
         .def("get_glove_id", &ManusGlove::GetGloveId, py::arg("side"))
         .def("vibrate_fingers",

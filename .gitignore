@@ -16,6 +16,8 @@ error_urdf/
 *.mp4
 *.avi
 *.log
+/log.txt
+/assets/hands/*/*.yaml.bak_*
 *.tmp
 *.bat
 *.md

@@ -57,7 +57,7 @@
                 <label for="hand-model">手型</label>
                 <div class="select-wrap">
                   <select id="hand-model">
-                    <option value="A3.2_v1.2">A3.2 v1.2</option>
+                    <option value="A3.2_v1.2">A3.2 v1.2</option><option value="A3.2_PIP295">A3.2 PIP295</option>
                   </select>
                 </div>
               </div>
@@ -162,11 +162,11 @@
               <div>
                 <h3>实时下发</h3>
                 <p class="hardware-note">开始识别后可开启。无反馈时，机械手可能立即移动。</p>
-                <p class="hardware-note">停止下发不会使电机失能，已接收的指令可能继续执行。</p>
+                <p class="hardware-note">关闭实时下发只停止发送新目标。紧急停止会请求关闭电机驱动，抓取的物品可能掉落。</p>
               </div>
               <div class="device-actions">
                 <button id="a32-arm" class="secondary" disabled>开启实时下发</button>
-                <button id="a32-stop" class="danger" disabled>停止下发</button>
+                <button id="a32-stop" class="danger" disabled>紧急停止</button>
               </div>
             </div>
             <div class="device-row">
@@ -254,7 +254,11 @@
           <p class="hardware-note">服务所在 Linux 需安装 Ultraleap Tracking Service 和 LeapC SDK，并能访问 USB 设备。选择与输入手一致的左右手，点击「开始识别」，将手放入设备视野。连接后仅预览骨架与模型；机械手实时下发需手动开启。</p>
         </section>
         <section id="manus-input-panel" class="hardware-panel" hidden aria-label="Manus 数据手套">
-          <div class="hardware-heading"><strong>Manus · 21 点骨架输入</strong><small>Powered by Manus</small><span id="manus-state" role="status">待开始</span></div>
+          <div class="hardware-heading">
+            <strong>Manus · 21 点骨架输入</strong>
+            <small>Powered by Manus</small>
+            <span id="manus-state" role="status">待开始</span>
+          </div>
           <p class="hardware-note">在服务所在 Linux 电脑安装 Manus SDK 并接入手套，选择对应左右手后点击「开始识别」。本地接收 21 点骨架；连接后仅预览，机械手下发需手动开启。SDK 或授权不可用时会显示具体原因。</p>
         </section>
         <section id="wuji-input-panel" class="hardware-panel" hidden aria-label="Wuji 数据手套">

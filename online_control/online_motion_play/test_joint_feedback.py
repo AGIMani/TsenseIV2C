@@ -1,15 +1,12 @@
 """Telemetry display regressions with simulated transports only."""
 import copy
-import sys
-from pathlib import Path
 
 import pytest
 import server
 from joint_feedback import a32_feedback
 from a32_session import A32Session
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
-from test_a32_driver import connected_device
+from simulated_a32 import connected_device
 
 
 @pytest.mark.parametrize("model", ["A3.2_v1.2"])

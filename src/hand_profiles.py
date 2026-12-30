@@ -16,8 +16,11 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 A30_MODEL_IDS = ()
 MODEL_ID = "A3.2_v1.2"
-PROFILE_PATHS = {MODEL_ID: ROOT / "assets/hands" / MODEL_ID / "hand_profile.yaml"}
-A32_MODEL_IDS = tuple(PROFILE_PATHS)
+# Motion Play retains its original model list. Both Track models use the A3.2 SDK.
+A32_MODEL_IDS = (MODEL_ID,)
+PIP295_MODEL_ID = "A3.2_PIP295"
+TRACK_MODEL_IDS = (*A32_MODEL_IDS, PIP295_MODEL_ID)
+PROFILE_PATHS = {name: ROOT / "assets/hands" / name / "hand_profile.yaml" for name in TRACK_MODEL_IDS}
 
 
 class HardwareAdapter(Protocol):
@@ -51,7 +54,7 @@ class HandModelProfile:
                 for j in root.findall("joint") if j.get("type") == "revolute" and j.find("mimic") is None}
 
     def init_pose(self, hand_side: str = "left") -> dict[str, float]:
-        if self.model_id in A32_MODEL_IDS:
+        if self.model_id in TRACK_MODEL_IDS:
             from a32_kinematics.joint_coordinates import initial_pose
             return initial_pose(self.joint_limits(hand_side))
         return {name: min(hi, max(lo, 0.0)) for name, (lo, hi) in self.joint_limits(hand_side).items()}

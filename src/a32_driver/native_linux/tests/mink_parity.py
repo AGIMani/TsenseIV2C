@@ -23,7 +23,24 @@ def verify(side):
     close[f"{side}_hand_pinky_swing_joint"] = .005
     result = guard.project(close, confirmed_pose=start)
     assert guard.diagnostics["iterations"] == 1
-    assert guard.distances(result).min() >= .0005
+    assert np.all(guard.margins == 1e-5)
+    assert guard.diagnostics["margin_mm"] == .01
+    assert guard.distances(result).min() >= 1e-5
+
+    # Two neighbouring ring/pinky poses straddle 10 micrometres.
+    seed = dict(start)
+    for finger, bend in (("ring", .12), ("pinky", .1)):
+        for joint in ("MCP", "PIP", "DIP"):
+            seed[f"{side}_hand_{finger}_{joint}_joint"] = bend
+    near = dict(seed)
+    for ring, pinky, expected in ((.1037887163, .0014866639, .011),
+                                  (.1038191258, .0014870994, .009)):
+        near[f"{side}_hand_ring_swing_joint"] = ring
+        near[f"{side}_hand_pinky_swing_joint"] = pinky
+        np.testing.assert_allclose(guard.distances(near).min()*1000, expected, atol=1e-5)
+        projected = guard.project(near, confirmed_pose=seed)
+        assert (projected == near) == (expected > .01)
+        assert guard.distances(projected).min() >= 1e-5
     device = A32Device(side, model_id=profile.model_id)
     planner = NativeMinkMotion(guard, device)
     zero = dict.fromkeys(start, 0.)

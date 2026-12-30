@@ -1,24 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { buildRobot } from "../static/kinematics.js";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const python =
-  process.env.HAND_PYTHON ||
-  (existsSync("E:/conda/envs/hand_dex/python.exe")
-    ? "E:/conda/envs/hand_dex/python.exe"
-    : "python");
+const python = process.env.HAND_PYTHON || fileURLToPath(new URL("../../../.venvs/track/bin/python", import.meta.url));
 const source = `
 import json, sys
 sys.path[:0]=['.','src']
 from online_control.online_motion_track.main import model_description
-from hand_profiles import load_hand_profile
+from hand_profiles import TRACK_MODEL_IDS, load_hand_profile
 from TsenseI_retargeting.fk.urdf import UrdfModel
 out=[]
-for model_id in ('A3.2_v1.2',):
+for model_id in TRACK_MODEL_IDS:
  profile=load_hand_profile(model_id)
  for side in ('left','right'):
   model=UrdfModel(profile.path('urdf',side))

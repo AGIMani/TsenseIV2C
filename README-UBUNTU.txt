@@ -1,46 +1,24 @@
-hand 原生 Ubuntu 网页版迁移包
-手势工作台、动态标定和动作播放仅使用 A3.2 v1.2 左右手（A3.2_v1.2）。
-模型和 21 点标定来自 AGIMani/hand-models，已随项目提供，无需另行导入。
-动作播放不提供碰撞避让。旧型号和旧碰撞模式的下文记录仅供历史参考。
-模型、标定及关节限位位于 assets/hands/A3.2_v1.2/。
+TsenseIV2C 原生 Ubuntu 网页版
+目标环境为 Ubuntu 24.04 LTS、x86_64 / amd64、Python 3.12。
 
-目标：Ubuntu 24.04 LTS，x86_64 / amd64，Python 3.12。
-制作日期：2026-10-06（Asia/Shanghai）
+一、仓库内容
+手势工作台和动态标定支持 A3.2 v1.2、A3.2 PIP295 的左右手。
+模型、网格、关节限位和 21 点标定位于 assets/hands/ 下的两个手型目录。
+PIP295 右手由左手镜像生成，左右手标定独立，首次使用请核对标定点。
+动作播放仅支持 A3.2 v1.2 左右手。Track 和 Play 不依赖 Qt。
+仓库提供 A3.2 Linux 驱动源码、Retarget 与 Manus 运行库以及依赖清单。
+Python 虚拟环境、网页依赖和本机证书在新电脑生成。
 
-一、包内内容
-- 当前网页源码（包括未提交/未跟踪改动）、模型、网格、标定、motion、
-  网页复用的底层模块、外部源码、现有导出成果。
-- A3.2 Linux liba32_native.so 及完整原生源码/构建与离线测试。
-- three / MediaPipe 浏览器运行资源和 hand_landmarker.task。
-- 当前 Linux 环境导出的 track/play 依赖清单；不含 Python 虚拟环境。
-- Leap Motion Linux 6.2.0 官方安装包、协议、Python 3.12 x86_64 wheels
-  和官方 binding 源码，是重装材料，不是已经复制的 Python 环境。
-- migration/ubuntu/preserved-runtime-data 中保存旧网页的两份动作文件。
-
-按用户要求不含历史运行日志与独立 Qt 桌面界面。
-网页动作播放后台已改为纯 Python 控制会话和事件循环，不需要 Qt/PySide6。
-还排除了 WSL/Windows 桥接及启动脚本、旧部署凭据、Python/测试/构建缓存、
-旧 runtime、Git 元数据与历史备份。
-原工程没有被覆盖。排除明细见 migration/ubuntu/excluded-files.json 和 gui-exclusions.json。
-源版本、原工作目录状态和初始快照哈希见 migration/ubuntu/source-*。
-最终迁移改动清单见 migration/ubuntu/migration-changes.json；最终文件校验见 FILES.sha256。
-这是当前文件快照，不含 Git 提交历史；继续版本管理可在新机自行 git init。
-原功能文档含历史 Qt/Windows/WSL/node0 记录；原生网页版启动以本说明为准。
-
-二、解压和安装
-将 hand-ubuntu24.04-20261006.tar.gz 与 SHA256SUMS 复制到 Ubuntu。
-在存放压缩包的目录运行：
-  sha256sum -c SHA256SUMS
-  mkdir -p ~/projects
-  tar -xzf hand-ubuntu24.04-20261006.tar.gz -C ~/projects
-  cd ~/projects/hand
-如果 ~/projects/hand 已存在，请解压到新的空目录，不要覆盖已有项目。
-
+二、从 GitHub 安装
 先安装系统依赖（需联网）：
   sudo apt update
   sudo apt install -y python3.12 python3.12-venv python3.12-dev build-essential cmake \
     ninja-build ca-certificates git pkg-config libffi-dev libgl1 libegl1 libopengl0 libglib2.0-0t64 \
-    libusb-1.0-0 libudev-dev libzmq5 zlib1g usbutils acl nodejs npm
+    libusb-1.0-0 libudev-dev libzmq5 zlib1g usbutils acl nodejs npm network-manager
+
+获取项目并进入仓库根目录。后续脚本均以普通用户执行。
+  git clone https://github.com/AGIMani/TsenseIV2C.git
+  cd TsenseIV2C
 
 安装两套独立环境：
   bash scripts/install.sh all
@@ -48,11 +26,11 @@ hand 原生 Ubuntu 网页版迁移包
 新环境默认位于项目 .venvs/track、.venvs/play。
 依赖需联网重新下载，这不是完全离线安装包。不要合并两套依赖清单。
 play 已移除 PySide6/shiboken6；当前动作编辑器仅接受对应手别的 A3.2 v1.2 动作文件。
-不再提供桌面 GUI 启动器或 GUI 环境清单。重构范围与测试详见 migration/ubuntu/VALIDATION.txt。
+不再提供桌面 GUI 启动器或 GUI 环境清单。
 
 手势工作台使用本项目随附的 Linux x86_64 版 TsenseIRetarget，版本为 3feab70。
 vendor/sdk-packages/retarget-runtime-3feab70-linux-x86_64.zip 包含动态库、数值依赖、
-C 接口声明和第三方许可。模型和标定已在 assets/hands/A3.2_v1.2/ 中。
+C 接口声明和第三方许可。两种手型的模型和标定均在 assets/hands/ 中。
 安装 track/all、正常启动工作台及网页部署均从本地安装包准备 Retarget，
 无需访问私有仓库。配置 Python 和网页环境时仍需联网下载依赖。
 
@@ -68,7 +46,8 @@ URDF 和 21 点标定；编辑器保存后，新建跟踪会话即可使用。�
 包含 retarget_config 中的 backend、sdk_version 和 sdk_revision。手势工作台的「动态对指」开关
 默认开启，识别前或识别中都可切换，下一帧求解生效。切换会重置求解历史，
 刷新页面恢复 hand_profile.yaml 中 retarget.pinch_enabled 的默认值。开启后，
-SDK 使用左右手各自的标定和末节凸网格自动估算拇指与其余四指的指腹姿态。
+SDK 用多点指腹吸引跟随拇指弯曲，模型贴合目标为 −1.25 mm。
+关闭动态对指时只对原有求解结果限幅，拇指基部旋转和侧摆限位不变。
 连续帧复用同一 SDK 句柄。启用 Mink 时，每帧求解结果都经过避碰检查，再交给后续控制。
 Retarget 的 14 个屈伸角输出在两种对指模式下均限于 0–75° 与模型限位的交集。该范围仅适用于求解输出。
 
@@ -82,7 +61,7 @@ vendor/a3-cpp-sdk/sdk-source.json。
 A3.2 驱动可在新机重新编译：
   bash src/a32_driver/build_native_linux.sh
 附带 .so 是 Ubuntu 24.04 x86_64 构建；ARM64 需重建驱动和 Leap binding。
-前端生产资源已经包含；需要重新安装时：
+安装 track 环境会自动安装前端生产依赖。需要重新安装时可执行以下命令。
   (cd online_control/online_motion_track && npm ci --omit=dev)
 日常运行不需要 Playwright；开发浏览器测试才需要安装开发依赖。
 
@@ -97,6 +76,8 @@ track/all 自动安装 requirements-manus.txt 并编译绑定。已有依赖时�
 之后重新插拔或重启系统都能自动授权。可提前执行 bash scripts/setup-manus-permissions.sh。
 检查 Manus 运行库可用 python3 scripts/install_manus_runtime.py --check。
 入口：https://127.0.0.1:8766/?source=manus（也兼容 manus_glove）。
+Manus 仅提供原始骨架，SDK 原始骨架对指补偿关闭。工作台提取 21 点交给统一的
+TsenseIRetarget 求解，录制保留原始数据。旧版绑定请先执行 bash scripts/build_manus.sh。
 新增「D455f 深度融合 · 21 点」：原生 SDK 同步读取 RGB/深度，MediaPipe
 识别后结合深度、骨长和姿态先验修正21点，工作台与动态标定页均可选择。
 入口：https://127.0.0.1:8766/?source=realsense_rgbd
@@ -157,8 +138,7 @@ start-wuji.sh 和 start-quest.sh 保留为兼容入口，平时只需 start-trac
   nmcli device status
   nmcli -f NAME,UUID,TYPE,DEVICE connection show
   nmcli -f GENERAL,WIRED-PROPERTIES device show eno1
-本机已确认手套网口为 eno1，对应「有线连接 1」；另一个 USB 以太网设备
-是 iPhone 网络，不要误选。换电脑时按实际结果替换下面两个变量，
+以下以 eno1 和「有线连接 1」为例。换电脑时按实际结果替换下面两个变量，
 不能仅凭 ethernet 类型或「有线连接 1」名称判断。
 
 在 Bash 终端执行（配置会持久保存，重启后无需重复填写）：
@@ -273,7 +253,27 @@ WebXR 需要安全上下文；若出现证书错误或无法进入 XR，应先�
   bash scripts/start-play.sh --check
 软件检查不验证真实 USB、骨架精度或机械手动作。
 
-四、USB 机械手
+四、机械手连接
+4.1 网线直连机械手
+支持静态回退的 H7 固件在无法获取 DHCP 租约时会使用 192.168.192.x 地址。
+在电脑上确认专用网口及对应的 NetworkManager 有线连接名称。
+  nmcli device status
+  nmcli -f NAME,UUID,TYPE,DEVICE connection show
+若该网口还没有可用的 IPv4 配置，可在 Ubuntu 网络设置中为专用连接设置手动 IPv4，
+地址 192.168.192.1，子网掩码 255.255.255.0，网关留空。请先确认该地址未被占用。
+已有有线连接时，把下面的示例名称换成实际连接名称，然后启动 Track。
+  HAND_ETH_PROFILE='有线连接 1' bash scripts/start-track.sh
+普通本机启动时，脚本会在指定的有线配置中追加 192.168.192.1/24，保留原有 IP 和网关。
+配置持久保存，重新接入网线后仍有效。未指定时仅查找名为 Wuji Left 的配置。
+--check、--help 和 --public 不更改网络。网口设置需要 NetworkManager 和修改连接的权限。
+在工作台选择 ETH TCP，输入机械手的实际 IPv4 地址，然后点击「连接 SDK」。
+设备地址由控制板决定，可查看 H7 日志中的 eth static ip 或 eth dhcp ip。
+端口固定为 TCP 5001。设备地址栏中的示例不会被自动提交。使用以下命令检查路由，
+将示例地址换成实际设备 IP，确认出口为有线网卡且源地址与机械手同网段。
+  ip route get 192.168.192.228
+通过路由器连接时使用设备的 DHCP 地址。SDK 连接与实时下发分别操作。
+
+4.2 USB 机械手
 原生 Ubuntu 直接插 USB，无需 usbipd-win、WSL 附加或 Windows 计划任务。
 先插入机械手，再以普通用户运行 start-track.sh 或 start-play.sh。
 启动器仅在已连接的 ttyACM/ttyUSB 串口缺少读写权限时调用授权脚本。按终端提示输入 sudo 密码后，
@@ -287,7 +287,7 @@ WebXR 需要安全上下文；若出现证书错误或无法进入 XR，应先�
 串口号可能变化，在页面选择新机实际端口。上述检查不会发送运动指令。
 
 五、Leap Motion 2（可选；使用 Leap 时安装）
-安装提供的官方 Linux 服务：
+从厂商获取 Linux 服务安装包，放入 migration/ubuntu/ultraleap/ 后执行以下命令。
   sudo apt install ./migration/ubuntu/ultraleap/tracking-software-linux-x64-6.2.0.deb
 协议全文在同目录 installer-licenses.txt。阅读安装提示并按官方流程处理 EULA；
 如需重新打开协议流程，运行 leapctl eula。本包不带原机服务配置和已接受状态。
@@ -302,8 +302,6 @@ WebXR 需要安全上下文；若出现证书错误或无法进入 XR，应先�
 启动器会设置当前环境的 LEAPSDK_INSTALL_LOCATION，不依赖旧用户名或旧环境。
 安装完成后按第 3.3 节连接 USB、检查设备并在网页开始识别。
 
-截至制作日，Ultraleap 官方 Linux 文档明确列出的系统仍为 Ubuntu 22.04；
-附带 6.2.0 是项目现有 Ubuntu 24.04 开发环境使用的重装材料。
 新机原生 Ubuntu 24.04 的持续 USB 采集、识别精度和机械手联动仍需实测。
 官方说明：https://docs.ultraleap.com/linux/index.html
 官方 binding：https://github.com/ultraleap/leapc-python-bindings
@@ -320,7 +318,7 @@ motion、网页配置与模型标定原样保留。
 
 Quest HTTPS 证书在新机按新 IP 重新生成；不附旧私钥与信任设置。
 工作台普通摄像头的 MediaPipe 由 Track 后端执行，无需 Qt。
-验收记录见 migration/ubuntu/VALIDATION.txt；软件验证不等同新机硬件验收。
+软件验证不等同新机硬件验收。
 
 GitHub 源码副本说明
 - .venvs 和 runtime 为本机生成内容，不纳入 Git；按上述步骤重建环境与证书。

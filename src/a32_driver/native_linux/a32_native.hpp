@@ -20,6 +20,7 @@ int a32_set_motion_timeout(Context*, int) noexcept;
 int a32_enable_all(Context*, int) noexcept;
 int a32_soft_power(Context*, int restore) noexcept;
 int a32_stop_sending(Context*) noexcept;
+int a32_disable_drivers(Context*) noexcept;
 int a32_home_slot(Context*,int,float) noexcept;
 int a32_home_reset_slot(Context*,int) noexcept;
 }

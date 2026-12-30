@@ -80,16 +80,20 @@ try {
   console.log('MANUS_UI left tracking');
 
   fixture.stdin.write('pause\n');
-  await page.waitForFunction(()=>document.querySelector('#manus-state').textContent.includes('过期'));
-  await page.waitForFunction(()=>!document.querySelector('#tracking-dot').classList.contains('online'));
-  assert(await page.locator('#raw-glove-stage').isHidden());
-  assert(await page.locator('#camera-placeholder').isVisible());
+  await page.waitForFunction(()=>/数据龄期 (?:[5-9]\d{2}|\d{4,}) ms/.test(document.querySelector('#manus-state').textContent));
+  assert(await page.locator('#tracking-dot.online').count());
+  const retained = results.filter(s=>s.age_ms>=250 && s.update.tracking);
+  assert(retained.length>=2);
+  assert.equal(retained.at(-1).raw_manus.sequence,retained.at(-2).raw_manus.sequence);
+  assert.notEqual(retained.at(-1).update.sequence,retained.at(-2).update.sequence);
+  assert(await page.locator('#raw-glove-stage').isVisible());
+  assert(await page.locator('#camera-placeholder').isHidden());
   fixture.stdin.write('resume\n');await running();
   await page.route('**/api/manus/frame',route=>route.abort());
   await page.waitForFunction(()=>document.querySelector('#manus-state').textContent.includes('正在重试'));
   await page.waitForFunction(()=>!document.querySelector('#tracking-dot').classList.contains('online'));
   await page.unroute('**/api/manus/frame');await running();
-  console.log('MANUS_UI stale/network recovery');
+  console.log('MANUS_UI repeated input/network recovery');
 
   await stop();assert.equal(await page.locator('#manus-state').textContent(),'已停止');
   await page.locator('#side').selectOption('right');await ready();

@@ -102,9 +102,10 @@ def files(*, full=False):
         for name in ("__init__.py", "collision.py"):
             path = ROOT / "online_control/online_motion_track/pipeline_v3_0" / name
             yield path, "app/" + path.relative_to(ROOT).as_posix()
-    for path in sorted((ROOT / "assets/hands" / "A3.2_v1.2").rglob("*")):
-        if path.is_file() and path.suffix.lower() in (".urdf", ".stl", ".yaml", ".xml"):
-            yield path, "app/" + path.relative_to(ROOT).as_posix()
+    for model in ("A3.2_v1.2", "A3.2_PIP295"):
+        for path in sorted((ROOT / "assets/hands" / model).rglob("*")):
+            if path.is_file() and path.suffix.lower() in (".urdf", ".stl", ".yaml", ".xml"):
+                yield path, "app/" + path.relative_to(ROOT).as_posix()
     for path in sorted((ROOT / "src/a32_kinematics").glob("*.py")):
         yield path, "app/" + path.relative_to(ROOT).as_posix()
     for name in ("geometry_inferred.mat",):
@@ -124,7 +125,8 @@ def files(*, full=False):
     yield HERE / "quest_adb_input.py", web + "quest_adb_input.py"
     for name in ("wuji_input.py", "wuji_transport.py", "wuji_sdk_source.py", "wuji_process.py", "source_worker.py", "mediapipe_camera.py", "leapmotion_input.py", "leapmotion_source.py", "leap_camera.py",
                  "realsense_source.py", "rgbd_fusion.py", "rgbd_input.py",
-                 "manus_input.py", "manus_source.py", "metric_input.py"):
+                 "manus_input.py", "manus_source.py",
+                 "metric_input.py"):
         yield HERE / name, web + name
     for path in sorted((ROOT / "vendor/realsense-hand-tracking").iterdir()):
         if path.is_file() and path.name not in {'serial-trace.js', 'stream-clock.js'}:
@@ -194,7 +196,7 @@ def build(destination, archive=False, *, full=False):
         for relative, data in payloads(full=full):
             checksums[relative] = hashlib.sha256(data).hexdigest()
             write(relative, data)
-        features = ["A3.2_v1.2", "a32_native_sdk", "tsensei_retarget_3feab70", "manus_3.1.1"]
+        features = ["A3.2_v1.2", "A3.2_PIP295", "a32_native_sdk", "tsensei_retarget_3feab70", "manus_3.1.1"]
         if full:
             features.append("mink")
         write("manifest.json", json.dumps({"application": "TsenseI Hand Web",

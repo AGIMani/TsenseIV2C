@@ -17,7 +17,6 @@ Bytes frame(uint8_t function,const Bytes& payload) {
 Bytes host_info() { return a3::packHostInfo(); }
 
 Bytes enable() {
-    // The project's public stop operations never emit a motor-disable packet.
     return a3::packSelfPwr(a3::kBusAll,a3::kNodeAll,a3::kCmdEnable,a3::kPwrDrvAll);
 }
 
@@ -89,7 +88,6 @@ bool parse_hand(const Bytes& payload,const Firmware& firmware,Hand& value) {
     for (size_t i=0;i<mit.size();++i) {
         const auto& source=mit[i];
         auto& row=decoded.mit[i];
-        if (!firmware.valid) continue;  // External slot layout depends on the firmware reply.
         row={source.pos_out_deg,source.vel_out_rpm,source.iq_a,source.vbus_v,
             source.fault,source.state,source.calib,source.mode,source.valid,source.online};
         if (source.valid && !firmware.rot_abs) {

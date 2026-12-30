@@ -1,7 +1,6 @@
 """Per-browser A3.2 calibration drafts with live native retarget previews."""
 from copy import deepcopy
 from datetime import datetime
-import hashlib
 import os
 import tempfile
 import threading
@@ -10,7 +9,7 @@ import time
 import numpy as np
 import yaml
 
-from hand_profiles import A32_MODEL_IDS, load_hand_profile
+from hand_profiles import TRACK_MODEL_IDS, load_hand_profile
 from keypoint_preview_solver import PreviewSolver
 from keypoint_mediapipe_input import align_world_landmarks, palm_frame
 from keypoint_pose_presets import COMMON_PRESETS, KAPANDJI_LABELS, make_preset, model_flexion_hint
@@ -30,7 +29,7 @@ class CalibrationSession:
     file_lock = threading.Lock()
 
     def __init__(self, side='left', *, model_id='A3.2_v1.2', input_source='mediapipe'):
-        if model_id not in A32_MODEL_IDS or side not in ('left', 'right'):
+        if model_id not in TRACK_MODEL_IDS or side not in ('left', 'right'):
             raise ValueError('动态标定手型或手别无效')
         self.model_id, self.side = model_id, side
         self.input_source, self.input_side = input_source, side
@@ -57,7 +56,7 @@ class CalibrationSession:
         self._validated_rows(data['keypoints'], data['keypoints'])
         data['keypoints'].sort(key=lambda row: row['id'])
         self.data = data
-        self.saved_hash = hashlib.sha256(raw).hexdigest()
+        self.saved_bytes = raw
 
     def _validated_rows(self, rows, baseline):
         if not isinstance(rows, list) or len(rows) != 21:
@@ -227,7 +226,7 @@ class CalibrationSession:
         with self.lock, self.file_lock:
             exported = self.export(data)
             raw = self.path.read_bytes()
-            if hashlib.sha256(raw).hexdigest() != self.saved_hash:
+            if raw != self.saved_bytes:
                 raise ValueError('标定文件已被其他页面或编辑器修改；请先导出当前草稿，再重新加载')
             backup = self.path.with_name(self.path.name + '.bak_' + datetime.now().strftime('%Y%m%d_%H%M%S_%f'))
             backup.write_bytes(raw)
@@ -239,7 +238,7 @@ class CalibrationSession:
             finally:
                 if os.path.exists(temporary):
                     os.unlink(temporary)
-            self.saved_hash = hashlib.sha256(self.path.read_bytes()).hexdigest()
+            self.saved_bytes = self.path.read_bytes()
             return dict(path=str(self.path), backup=str(backup), calibration_rows=deepcopy(self.data['keypoints']))
 
     def reload(self):

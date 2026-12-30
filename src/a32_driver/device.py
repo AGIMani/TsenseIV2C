@@ -507,6 +507,18 @@ class A32Device:
         self._enabled = False
         self._homing_slots.clear()
 
+    def disable_drivers(self):
+        """Explicit driver-off broadcast, separate from all automatic stops."""
+        with self._lock:
+            self._stop_commands()
+            if self._backend is None:
+                raise A32DriverError("未连接机械手")
+            if hasattr(self._backend, "disable_drivers"):
+                self._backend.disable_drivers()
+            else:
+                # SDK-compatible transports expose the broadcast via enable_all.
+                self._backend.enable_all(False)
+
     def emergency_stop(self):
         """Legacy API: stop further targets, never send a motor-disable frame."""
         with self._lock:

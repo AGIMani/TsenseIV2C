@@ -14,7 +14,7 @@ export class A32SdkPanel {
     this.$('a32-transport').addEventListener('change', () => this.render());
   }
   configure(model, side, available) {
-    this.reset(); this.enabled = model === 'A3.2_v1.2';
+    this.reset(); this.enabled = ['A3.2_v1.2', 'A3.2_PIP295'].includes(model);
     this.available = available; this.side = side;
     this.$('a32-sdk-panel').hidden = !this.enabled;
     this.render();
@@ -115,12 +115,20 @@ export class A32SdkPanel {
   }
   async command(action) {
     if (this.busy && action !== 'emergency_stop') return;
+    // Retire pending UI commands and stale status replies, including an arm
+    // still awaiting session creation. The stop itself never creates a session.
+    if (action === 'emergency_stop') {
+      this.serial++;
+      clearTimeout(this.timer);
+    }
     const serial = this.serial;
     if (action === 'soft_off' && !window.confirm('软关机会停止下发并使机械手卸力，抓取的物品可能掉落。确认软关机？')) return;
     this.powerPending = {soft_off: '正在软关机…', restore_load: '正在恢复…'}[action];
     this.busy = true; this.render();
     try {
-      const current = await this.ensureSession();
+      // An emergency stop must use the current device owner immediately.
+      const current = action === 'emergency_stop' ? this.currentSession() : await this.ensureSession();
+      if (!current?.session) throw new Error('当前页面没有机械手控制会话');
       if (serial !== this.serial) return;
       const data = {session: current.session, action, after_tick: this.lastTick};
       if (action === 'connect') {
@@ -135,12 +143,16 @@ export class A32SdkPanel {
       if (action === 'arm') data.enabled = !this.state.armed;
       const state = await this.api('/api/a32/control', data);
       if (serial !== this.serial) return;
-      this.update(state); this.begin(); this.notice();
+      this.update(state); this.begin();
+      if (action === 'emergency_stop') {
+        this.notice(state.driver_off_sent ? '已发送驱动关闭指令，请确认机械手已停止。'
+          : '未确认驱动关闭指令已发送，请检查机械手和 Track 服务版本。');
+      } else this.notice();
       this.record('a32_sdk_action', {action: data.action, hardware: state});
     } catch (error) {
       if (serial === this.serial) {
         this.record('a32_sdk_error', {action,error:error.message,hand_side:this.side});
-        if (this.powerPending) this.begin();
+        if (this.powerPending || action === 'emergency_stop') this.begin();
         this.notice(error.message);
       }
     }

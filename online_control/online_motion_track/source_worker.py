@@ -57,7 +57,7 @@ class SourceWorker:
             if self.cancelled or self.clock()-self.last_client >= self.CLIENT_TIMEOUT:
                 return False
             age = snapshot.get('age_ms')
-            if snapshot.get('hand') is not None and (age is None or
+            if self.relay.stale_after_ms is not None and snapshot.get('hand') is not None and (age is None or
                     age+(self.clock()-observed_at)*1000 >= self.relay.stale_after_ms):
                 return False
             return self.relay.commit_if_current(self.session_id, snapshot, action)
@@ -92,7 +92,7 @@ class SourceWorker:
                 age += (self.clock()-self.result_at)*1000
                 result['age_ms'] = age
                 result.setdefault('source_metadata', {})['age_ms'] = age
-            if age is None or age >= self.relay.stale_after_ms:
+            if self.relay.stale_after_ms is not None and (age is None or age >= self.relay.stale_after_ms):
                 result.update(hand=None, connected=False, tracking=False)
                 result.setdefault('source_metadata', {}).update(tracking=False, stale=True)
                 if result.get('update'):
@@ -154,7 +154,9 @@ class SourceWorker:
                     update['source_age_at_solve_ms'] = snapshot.get('age_ms')
                     self._publish_result(snapshot, update, observed_at)
                 age = snapshot.get('age_ms')
-                stale_wait = max(.001, (self.relay.stale_after_ms-age)/1000) if hand is not None and age is not None else .35
+                stale_wait = .35
+                if self.relay.stale_after_ms is not None and hand is not None and age is not None:
+                    stale_wait = max(.001, (self.relay.stale_after_ms-age)/1000)
                 timeout = min(stale_wait, max(.001, lease_left))
             except Exception as exc:
                 with self.lock:

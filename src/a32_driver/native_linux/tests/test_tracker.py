@@ -118,6 +118,37 @@ class TrackerTest(unittest.TestCase):
             wait_for(lambda: not client.status()["armed"])
             self.assertTrue(client.status()["error"])
 
+    def test_explicit_estop_sends_driver_off_and_retires_writer(self):
+        profile = load_hand_profile("A3.2_v1.2")
+        client = TrackerClient(A32Device("left", model_id=profile.model_id))
+        peer = Device("tcp", reply=False)
+        self.addCleanup(peer.close)
+        self.addCleanup(client.close)
+        client.connect_eth("127.0.0.1", peer.port)
+        self.assertEqual(peer.next(), HOST_QUERY)
+        seed = profile.init_pose("left")
+        client.arm(seed, False, client.epoch)
+        self.assertEqual(peer.next()[5], 0x20)
+        self.assertEqual(peer.next(), ENABLE)
+        epoch = client.epoch
+        client.command("ESTOP")
+        disabled = frame(0x21, bytes([0xff, 0xff, 2, 3]))
+        for _ in range(100):
+            packet = peer.next()
+            if packet[5] != 0x20:
+                break
+        self.assertEqual(packet, disabled)
+        self.assertFalse(client.status()["armed"])
+        self.assertTrue(client.get_state()["connected"])
+        with self.assertRaises(A32DriverError):
+            client.arm(seed, False, epoch)
+        client.stop()
+        with self.assertRaises(queue.Empty):
+            peer.frames.get(timeout=.03)
+        # Explicit stop also works after regular disarm, e.g. during homing.
+        client.command("ESTOP")
+        self.assertEqual(peer.next(), disabled)
+
     def test_stop_cancels_remaining_homing_slot_requests(self):
         profile = load_hand_profile("A3.2_v1.2")
         client = TrackerClient(A32Device("left", model_id=profile.model_id))
@@ -137,6 +168,29 @@ class TrackerTest(unittest.TestCase):
                     client.command(f"{late} {generation}{remaining}")
             with self.assertRaises(queue.Empty):
                 peer.frames.get(timeout=.03)
+
+    def test_segmented_writer_keeps_forecasting_without_firmware_reply(self):
+        profile = load_hand_profile("A3.2_v1.2")
+        device = A32Device("left", model_id=profile.model_id)
+        client = TrackerClient(device)
+        peer = Device("tcp", reply=False)
+        self.addCleanup(peer.close)
+        self.addCleanup(client.close)
+        client.connect_eth("127.0.0.1", peer.port)
+        self.assertEqual(peer.next(), HOST_QUERY)
+        pose = profile.init_pose("left")
+        pose.update(left_hand_thumb_rotaback_joint2=.2, left_hand_thumb_rota_block_joint=.4)
+        expected = device.prepare_targets(pose, clamp=False)["mit_pos"]
+        self.assertTrue(all(expected))
+        client.arm(pose, False, client.epoch, segmented=True)
+        for actual, degrees in zip(struct.unpack_from("<2f", peer.next(), 79), expected, strict=True):
+            self.assertAlmostEqual(actual, degrees * 50, places=3)
+        self.assertEqual(peer.next(), ENABLE)
+        wait_for(lambda: client.status()["tick"] > 51)
+        self.assertFalse(client.get_state()["firmware"]["valid"])
+        self.assertTrue(client.forecast(4)["pose"])
+        self.assertTrue(client.status()["armed"])
+        client.stop()
 
     def test_slot_gains_follow_accepted_frames_only(self):
         profile = load_hand_profile("A3.2_v1.2")

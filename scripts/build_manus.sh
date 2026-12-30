@@ -28,6 +28,8 @@ sys.path.insert(0, sys.argv[1])
 import manus_glove
 assert hasattr(manus_glove.ManusGlove, 'get_raw_skeleton_snapshot')
 glove = manus_glove.ManusGlove()
+assert hasattr(glove, 'set_raw_pinch_compensation')
+assert hasattr(glove, 'get_raw_pinch_compensation')
 snapshot = glove.get_raw_skeleton_snapshot('left')
 assert snapshot['skeleton'].shape == (0, 10)
 assert snapshot['node_ids'] == [] and not snapshot['valid']

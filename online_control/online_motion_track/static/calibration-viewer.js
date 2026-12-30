@@ -15,12 +15,12 @@ export class CalibrationViewer extends HandViewer {
         new THREE.MeshBasicMaterial({color:i ? COLORS[Math.floor((i-1)/4)] : 0x477f93, depthTest:false}));
       node.renderOrder = 5; node.userData.index = i; this.pointGroup.add(node);
       const canvas = document.createElement('canvas'); canvas.width=64; canvas.height=48;
-      const ctx = canvas.getContext('2d'); ctx.font='bold 28px sans-serif'; ctx.textAlign='center';
-      ctx.strokeStyle='white'; ctx.lineWidth=6; ctx.strokeText(String(i),32,33);
-      ctx.fillStyle='#254b5b'; ctx.fillText(String(i),32,33);
-      const texture = new THREE.CanvasTexture(canvas);
-      const label = new THREE.Sprite(new THREE.SpriteMaterial({map:texture,depthTest:false,transparent:true}));
-      label.scale.set(.010,.0075,1); label.position.set(.003,0,.005); label.renderOrder=6; node.add(label);
+      const ctx = canvas.getContext('2d'); ctx.font='bold 34px sans-serif'; ctx.textAlign='center';
+      ctx.fillStyle='rgba(255,255,255,.94)'; ctx.beginPath(); ctx.roundRect(4,1,56,46,11); ctx.fill();
+      ctx.fillStyle='#254b5b'; ctx.fillText(String(i),32,36);
+      const texture = new THREE.CanvasTexture(canvas); texture.colorSpace=THREE.SRGBColorSpace;
+      const label = new THREE.Sprite(new THREE.SpriteMaterial({map:texture,depthTest:false,depthWrite:false,toneMapped:false,transparent:true}));
+      label.scale.set(.012,.009,1); label.position.set(0,0,.0065); label.renderOrder=6; node.add(label);
       return node;
     });
     this.lines = COLORS.map(color => {

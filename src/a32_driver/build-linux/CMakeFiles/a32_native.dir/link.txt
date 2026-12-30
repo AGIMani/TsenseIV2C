@@ -1,1 +1,0 @@
-/usr/bin/c++ -fPIC -O3 -DNDEBUG -shared -Wl,-soname,liba32_native.so -o artifacts/liba32_native.so CMakeFiles/a32_native.dir/a32_native_linux.cpp.o CMakeFiles/a32_native.dir/protocol.cpp.o  a3-cpp-sdk/liba3_sdk.a 

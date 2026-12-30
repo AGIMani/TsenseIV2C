@@ -6,12 +6,11 @@ import {A32SdkPanel} from '../static/a32-sdk-control.js';
 
 const app=readFileSync(new URL('../static/app.js',import.meta.url),'utf8');
 const source=app.slice(app.indexOf('function applyFrameUpdate'),app.indexOf('function offerQuestFrame'));
-function harness({direct=false,a30=false,a32=true}={}){
+function harness({direct=false}={}){
   const poses=[],hardware=[],records=[],tracking=[],skeletons=[],elements=new Map();
   const context={recorder:{record:(type,data)=>records.push({type,data})},
     $:id=>{if(!elements.has(id))elements.set(id,{value:id==='side'?'left':'stop',
       classList:{toggle:(_name,value)=>tracking.push(value)}});return elements.get(id);},
-    isA32Model:()=>false,isA30:()=>a30,isA32:()=>a32,isV2:()=>false,isControlModel:()=>false,
     directMode:()=>direct,showResponsePose:pose=>poses.push(pose),a32Panel:{update:value=>hardware.push(value)},
     renderHardware:value=>hardware.push(value),performance:{now:()=>120},latestWorld:[],
     skeleton:{setPoints:(points,side)=>skeletons.push({points,side})},fpsCount:0,fpsStart:0};
@@ -41,8 +40,8 @@ test('accepted solve still updates the viewer and hardware panel',()=>{
     retarget_joint_angles_rad:{q:.1},hardware:{armed:false}});
   assert.equal(h.poses[0].q,.1);assert.equal(h.hardware.length,1);assert.deepEqual(h.tracking,[true]);
 });
-test('A30 distinguishes tracked left-hand input from a blocked model trajectory',()=>{
-  const h=harness({a30:true,a32:false});
+test('Distinguishes tracked left-hand input from a blocked model trajectory',()=>{
+  const h=harness();
   h.apply({frameId:4,hand:{label:'Left',world:[]},expected:'Left',timestamp_ms:100,
     requestStartedAt:105,inferredAt:100,packet:{source:'wuji_glove'}},
     {tracking:true,solve_ms:1,direct_mode:false,pose:{q:0},optimized_points:Array.from({length:21},(_,i)=>[i*.01,0,0]),

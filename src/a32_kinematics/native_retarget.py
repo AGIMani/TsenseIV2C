@@ -1,4 +1,4 @@
-"""A3.2 v1.2 wrist-frame IK using the TsenseIRetarget C ABI."""
+"""A3.2 wrist-frame IK using the TsenseIRetarget C ABI."""
 from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
@@ -16,7 +16,7 @@ import yaml
 
 from TsenseI_retargeting.fk import RobotKeypointFK
 from TsenseI_retargeting.fk.numpy_kinematics import NumpyKeypointKinematics
-from hand_profiles import MODEL_ID
+from hand_profiles import TRACK_MODEL_IDS
 
 SDK_ROOT = Path(__file__).resolve().parents[2] / "vendor" / "tsensei-retarget"
 
@@ -92,7 +92,7 @@ class NativeRetargeter:
     """Own one hand's SDK history and the matching display calibration."""
 
     def __init__(self, profile, side, *, keypoints=None):
-        if profile.model_id != MODEL_ID or side not in ("left", "right"):
+        if profile.model_id not in TRACK_MODEL_IDS or side not in ("left", "right"):
             raise ValueError(f"Unsupported TsenseIRetarget model/side: {profile.model_id}/{side}")
         self._lib = _library()
         unsupported = sorted(profile.retarget_options.keys() - {"pinch_enabled"})

@@ -6,6 +6,7 @@ import time
 
 class MetricInputRelay:
     supports_background = True
+    keep_alive = False
 
     def __init__(self, client, source, *, stale_after_ms, description, clock=time.monotonic):
         self.clock = clock
@@ -42,7 +43,7 @@ class MetricInputRelay:
         with self.lock:
             self.channels.pop(session, None)
             self.listeners.pop(session, None)
-            if not self.channels:
+            if not self.channels and not self.keep_alive:
                 # The SDK callback may be waiting for this lock. Join only in
                 # explicit process teardown/tests, never while closing a relay.
                 self.client.close(wait=False)
@@ -53,10 +54,13 @@ class MetricInputRelay:
             raise ValueError(f'请先创建 {self.source} 输入会话')
         return channel
 
+    def _snapshot(self, channel):
+        return self.client.latest(channel['side'])
+
     def latest(self, session):
         with self.lock:
             channel = self._channel(session)
-            result = self.client.latest(channel['side'])
+            result = self._snapshot(channel)
             saved = channel['snapshots']
             if result['hand'] is None:
                 saved.clear()
@@ -68,7 +72,7 @@ class MetricInputRelay:
     def consume(self, session, revision):
         with self.lock:
             channel = self._channel(session)
-            current = self.client.latest(channel['side'])
+            current = self._snapshot(channel)
             item = channel['snapshots'].get(revision) if type(revision) is int else None
             valid = item is not None and revision > channel['consumed']
             if valid:

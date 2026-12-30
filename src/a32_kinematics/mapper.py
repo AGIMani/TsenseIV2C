@@ -12,6 +12,7 @@ from numbers import Real
 import time
 from typing import Mapping
 
+from hand_profiles import TRACK_MODEL_IDS
 from .a32_angles_to_inputs import A32Error
 from .joint_coordinates import COORDINATE_VERSION, SWING_AXIS_ALIGNMENT, requested_limits
 from . import sdk_stroke
@@ -23,11 +24,11 @@ SOURCE_TO_PROJECT = {
     "left_hand_pinky_SWING_joint": "left_hand_pinky_swing_joint",
 }
 
-A32_MODEL_IDS = ("TsenseI_v3_2", "A3.2_v1.2")
+A32_MODEL_IDS = ("TsenseI_v3_2", *TRACK_MODEL_IDS)
 
 
 def model_joint_to_source_sign(model_id: str, joint_name: str) -> float:
-    """The v1.2 model uses the SDK's direct signed swing commands."""
+    """Both Track models use the SDK's direct signed swing commands."""
     if model_id not in A32_MODEL_IDS:
         raise ValueError(f"Unsupported A3.2 model: {model_id}")
     return 1.0

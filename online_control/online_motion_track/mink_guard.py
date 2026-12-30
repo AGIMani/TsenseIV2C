@@ -12,7 +12,7 @@ import time
 from numbers import Integral
 
 import numpy as np
-from hand_profiles import A32_MODEL_IDS
+from hand_profiles import TRACK_MODEL_IDS
 
 from online_control.online_motion_track.collision_queries import ConservativePairBounds
 
@@ -54,7 +54,7 @@ class MinkCollisionGuard:
         self.solve_qp = solve_qp
         self.model = mujoco.MjModel.from_xml_path(str(profile.path("mjcf", side)))
         self.configuration = mink.Configuration(self.model)
-        self._fixed_axis_sweep = (profile.model_id in A32_MODEL_IDS
+        self._fixed_axis_sweep = (profile.model_id in TRACK_MODEL_IDS
                                   and not np.any(self.model.jnt_pos)
                                   and np.all(self.model.body_jntnum <= 1)
                                   and np.all(self.model.body_mocapid < 0))
@@ -74,12 +74,12 @@ class MinkCollisionGuard:
         for a, b in sorted(all_pairs):
             names = tuple(self.model.body(self.model.geom_bodyid[g]).name for g in (a, b))
             # All A3.2 finger pairs share one minimum clearance.
-            is_pinch = (profile.model_id not in A32_MODEL_IDS and thumb_tip in names
+            is_pinch = (profile.model_id not in TRACK_MODEL_IDS and thumb_tip in names
                         and any(n.endswith("_DIP_link") for n in names))
             (tips if is_pinch else normal).append(([a], [b]))
         # Match the A3.2 native solver's 0.01 mm minimum. The 15 mm
         # detection distance and other models' margins stay independent.
-        normal_margin = 1e-5 if profile.model_id in A32_MODEL_IDS else .0005
+        normal_margin = 1e-5 if profile.model_id in TRACK_MODEL_IDS else .0005
         self.limits = [EnvelopeCollisionLimit(
             self.model, pairs, gain=1.0, minimum_distance_from_collisions=margin,
             collision_detection_distance=.015, bound_relaxation=0.0)

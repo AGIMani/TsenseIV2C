@@ -92,9 +92,12 @@ class A32WebSession(WebSession):
             if self.closed:
                 raise ValueError("会话已停止")
             # Revoke before logging or waiting for any outstanding solver response.
-            self.control.stop()
+            self.control.stop(emergency=action == "emergency_stop")
             self.control.record_action(action)
-            return self.status(data.get("after_tick"))
+            status = self.status(data.get("after_tick"))
+            if action == "emergency_stop":
+                status["driver_off_sent"] = True
+            return status
         with self.control.lock:
             expected_generation = self.control.generation
         with self.lock:

@@ -59,7 +59,7 @@ export class LocalRecorder {
     this.info = {id: this.id, name: `${this.options.prefix || "hand_control"}_${stamp}.jsonl`, started: Date.now(), ended: false, parts: []};
     const tx = this.db.transaction("sessions", "readwrite"); tx.objectStore("sessions").put(this.info); await complete(tx);
     this.active = true;
-    const a32 = metadata.model_id === "A3.2_v1.2";
+    const a32 = ["A3.2_v1.2", "A3.2_PIP295"].includes(metadata.model_id);
     this.record("session", {schema: this.options.schema || "hand-control-session/v2", session_id:this.id, started_at: new Date().toISOString(),
       joint_unit: "rad", landmark_unit: "m", units: {linear: "mm", rotary: "deg", temperature: "degC", current: a32 ? "per_sample" : "firmware_native"},
       feedback_correlation: "latest successful host write before receive; not a firmware acknowledgement", metadata: {

@@ -95,6 +95,9 @@ class NativeHand:
         if self._can_stop_sending:
             self._dll.a32_stop_sending.argtypes = [ptr]
             self._dll.a32_stop_sending.restype = integer
+        if hasattr(self._dll, "a32_disable_drivers"):
+            self._dll.a32_disable_drivers.argtypes = [ptr]
+            self._dll.a32_disable_drivers.restype = integer
         # Additive ABI-v2 capabilities. Older DLLs keep their functional path;
         # their status explicitly lacks native per-packet measurements.
         self.fast_control = all(hasattr(self._dll, n) for n in ('a32_control_state', 'a32_send_targets'))
@@ -182,6 +185,12 @@ class NativeHand:
 
     def home_reset_slot(self, slot):
         self._call("a32_home_reset_slot", int(slot))
+
+    def disable_drivers(self):
+        if not hasattr(self._dll, "a32_disable_drivers"):
+            self.estop()
+            raise A32DriverError("当前驱动不支持紧急停止，请更新原生 SDK")
+        self._call("a32_disable_drivers")
 
     def estop(self):
         """Compatibility stop: discard pending targets without a disable frame."""

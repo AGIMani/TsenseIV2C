@@ -314,10 +314,6 @@ struct Context : PublishedState {
         { std::lock_guard<std::mutex> lock(stateMutex);
           if (loadState=="off" || loadState=="unconfirmed") throw Failure(6,"请先恢复 12V 负载");
           if (!targetsSet) throw Failure(6,"set explicit targets before sending; connect does not initialize motion");
-          if (!firmware.valid && (targetMit[0]!=0.f || targetMit[1]!=0.f)) {
-              targetsSet=false;
-              throw Failure(6,"awaiting firmware rotary mode before sending a nonzero external position");
-          }
           bytes=a32wire::targets(commandSequence++,targetSelf,targetMit,firmware.rot_abs); }
         const auto started=nowNs();
         { std::lock_guard<std::mutex> lock(stateMutex);
@@ -527,6 +523,14 @@ API int a32_home_reset_slot(Context* c,int slot) noexcept {
         if (slot<0 || slot>=18) throw Failure(5,"invalid self motor slot (0..17)");
         c->requireLoad();
         c->writeAll(a32wire::home(slot,true,0));
+    });
+}
+// Explicit operator action only. The link remains open for feedback. A successful
+// write confirms dispatch, not a physical standstill or a homing reset.
+API int a32_disable_drivers(Context* c) noexcept {
+    return invoke(c,"disable_drivers",[&] {
+        c->stopSending();
+        c->writeAll(a3::packSelfPwr(a3::kBusAll,a3::kNodeAll,a3::kCmdDisable,a3::kPwrDrvAll));
     });
 }
 API int a32_stop_sending(Context* c) noexcept { return invoke(c,"stop_sending",[&] { c->stopSending(); }); }

@@ -62,8 +62,15 @@ needed to rebuild this library after relocation.
   2/5/10/13: 0..19.63 mm; rotary 6/7/14/15: -20..20 degrees.
   External targets use output-axis -180..180 degrees. Firmware reports the
   encoding in `rot_abs`: legacy MIT uses 50:1 and absolute rotary uses 1:1.
-  Until the reply arrives, external feedback is invalid and batches containing
-  nonzero external angles are rejected before writing.
+  Without a reply, both directions use the SDK default for this A3.2 v1.2
+  hand (50:1 MIT). Firmware validity stays false. A late absolute-mode reply
+  clears cached MIT feedback and switches subsequent batches to 1:1.
+  Absolute rotary hardware needs its mode reply before motion because the
+  default would encode external positions at 50 times the expected scale.
+- Track's explicit emergency stop retires the writer generation and calls
+  `a32_disable_drivers` to broadcast SDK driver-off (0x21, FF FF 02 03).
+  This confirms a local write only. It does not reset homing, switch the
+  12 V load or confirm the physical hand has stopped.
 - `a32_stop_sending`, compatibility `a32_estop`, and `a32_enable_all(false)`
   only discard host targets. They never call vendor `estop` or send disable.
   Disconnect/destruction is also silent. These actions do not confirm a

@@ -102,7 +102,10 @@ export class Stage {
       -1,
       0.25,
     ).normalize();
-    if (this.modelId === "A3.2_v1.2") {
+    if (this.modelId === "A3.2_PIP295") {
+      // Both hands face the same direction. The right CAD mirrors Y.
+      direction.set(1, side === "right" ? 0.3 : -0.3, 0.25).normalize();
+    } else if (this.modelId === "A3.2_v1.2") {
       direction.set(side === "right" ? -1 : 1, -0.3, 0.25).normalize();
     }
     this.camera.position.copy(this.center).addScaledVector(direction, distance);
@@ -269,8 +272,8 @@ export function rawGloveFrame(snapshot) {
   const meta = snapshot.source_metadata ?? {};
   const manus = snapshot.source === "manus_glove";
   if (!manus && snapshot.source !== "wuji_glove") return null;
-  if (snapshot.connection_error || meta.stale || !(meta.tracking ?? snapshot.hand) ||
-      snapshot.age_ms >= (meta.stale_after_ms ?? (manus ? 200 : 350))) return null;
+  if (snapshot.connection_error || !(meta.tracking ?? snapshot.hand)) return null;
+  if (!manus && (meta.stale || snapshot.age_ms >= (meta.stale_after_ms ?? 350))) return null;
 
   const raw = manus ? snapshot.raw_manus ?? meta.raw_manus : snapshot.raw_wuji ?? meta.raw_wuji;
   const points = manus ? raw?.skeleton : raw?.positions_xyz;

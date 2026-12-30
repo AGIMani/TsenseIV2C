@@ -26,7 +26,9 @@ struct Firmware {
     bool valid{};
     uint8_t proto_major{}, proto_minor{}, app_major{}, app_minor{}, app_patch{}, app_build{};
     uint8_t hand_side{};
-    bool rot_abs{};
+    // Mirror the A3 SDK's FwInfo default for both commands and feedback.
+    // A3.2 v1.2 uses 50:1 MIT unless a reply selects absolute rotary.
+    bool rot_abs{false};
 };
 struct Board { bool valid{}; int16_t ntc_c{32767}, ntc_b{32767}; uint16_t vin{65535}; int16_t mcu{32767}, mit1{32767}, mit2{32767}; };
 struct Hand {

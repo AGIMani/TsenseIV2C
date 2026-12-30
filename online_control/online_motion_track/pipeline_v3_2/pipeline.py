@@ -6,7 +6,7 @@ import time
 
 import numpy as np
 
-from hand_profiles import A32_MODEL_IDS, HandModelSession
+from hand_profiles import TRACK_MODEL_IDS, HandModelSession
 from a32_kinematics import A32StrokeMapper
 from utils.mediapipe_frame import apply_mediapipe_transformations
 from online_control.online_motion_track.command_compensation import compensation_settings
@@ -81,7 +81,7 @@ class MediaPipeHandPipeline:
                  model_id=MODEL_ID, stroke_mapper=None, collision_guard=None, command_compensation=None):
         if collision_mode not in COLLISION_MODES:
             raise ValueError(f"Invalid collision mode: {collision_mode}")
-        if model_id not in A32_MODEL_IDS:
+        if model_id not in TRACK_MODEL_IDS:
             raise ValueError("未知 A3.2 手型")
         self.session = HandModelSession(model_id, hand_side)
         self.set_command_compensation(command_compensation)

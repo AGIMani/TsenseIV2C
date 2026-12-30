@@ -72,7 +72,7 @@ def requested_limits(name: str, *, model_id: str = "TsenseI_v3_2"):
         if suffix in WITHID_THUMB_LIMITS:
             return WITHID_THUMB_LIMITS[suffix]
         return WITHID_SWING_LIMITS if is_finger_swing(name) else (0., math.pi / 2.)
-    if model_id == "TsenseI_v3_2_withid":
+    if model_id in ("TsenseI_v3_2_withid", "A3.2_PIP295"):
         if suffix in WITHID_THUMB_LIMITS:
             return WITHID_THUMB_LIMITS[suffix]
         if is_finger_swing(name):

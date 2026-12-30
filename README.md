@@ -1,39 +1,41 @@
-# 达显身手 — 原生 Ubuntu 网页版
+# 达显身手 · Ubuntu 网页版
 
-首先阅读 [Ubuntu 安装与启动说明](README-UBUNTU.txt)。此迁移副本面向 Ubuntu 24.04 LTS、x86_64、Python 3.12。
+适用环境为 **Ubuntu 24.04 LTS、x86_64、Python 3.12**。Track 和 Play 使用独立的 Python 环境，均无需 Qt。
 
-网页手势工作台、动作播放和标定仅支持 A3.2 v1.2，左右手均可选择。手势页面提供 Mink 自碰撞避让与关闭保护两种模式；动作播放页面不提供碰撞避让。动作播放的控制后台为纯 Python 会话、线程和事件循环，不依赖 Qt。
+- **Track** 支持 A3.2 v1.2 和 A3.2 PIP295 的左右手跟踪、21 点标定、反馈和下发。PIP295 右手由左手镜像生成，使用独立标定文件。首次使用请在动态标定页核对标定点。
+- **Play** 支持 A3.2 v1.2 左右手动作编辑和播放。碰撞避让仅在 Track 中提供。
 
-## 安装和启动
+## 从 GitHub 安装
 
-按照安装说明准备系统依赖后：
+先安装 Git，再获取项目。在项目目录运行以下命令，查看并安装缺少的系统依赖。
 
-    bash scripts/install.sh all
-    bash scripts/start-track.sh
+```bash
+git clone https://github.com/AGIMani/TsenseIV2C.git
+cd TsenseIV2C
+bash scripts/install.sh --help
+```
 
-只用手势工作台可将 `all` 改为 `track`。V2C 已包含 A3.2 v1.2 的左右手模型、标定和 Linux x86_64 版 Retarget 运行库（`3feab70`）。安装时会从 [本地安装包](vendor/sdk-packages) 校验并加载动态库，分别试算左右手。无需登录 GitHub 或下载其他手型仓库。Python 和网页依赖仍需联网安装。
+按 [Ubuntu 安装说明](README-UBUNTU.txt) 装好系统依赖后，以普通用户安装并自检。自检无需连接设备。
 
-可用 `bash scripts/start-track.sh --check` 离线检查左右手求解，检查时无需接入设备。
+```bash
+bash scripts/install.sh all
+bash scripts/start-track.sh --check
+bash scripts/start-play.sh --check
+```
 
-手势工作台地址：https://127.0.0.1:8766/ 。
+只需一个工作台时，将 `all` 换成 `track` 或 `play`，只运行对应的自检和启动命令。Python 和网页依赖需要联网下载。[运行库安装包](vendor/sdk-packages) 已包含 Retarget `3feab70` 和 Manus 3.1.1，模型和标定随仓库提供，无需访问其他私有仓库。安装器会核对 SDK 包及文件清单。
 
-另一个终端可运行：
+## 启动
 
-    bash scripts/start-play.sh
+| 工作台 | 命令 | 本机地址 |
+| --- | --- | --- |
+| Track | `bash scripts/start-track.sh` | [手势工作台](https://127.0.0.1:8766/) |
+| Play | `bash scripts/start-play.sh` | [动作播放](http://127.0.0.1:8765/) |
 
-动作播放地址：http://127.0.0.1:8765/ 。分别选择新机的实际设备和手别。
+两个服务可在不同终端启动。使用机械手时，同一台手只连接一个控制服务。请先检查模型、手别和标定，再按需手动开启下发。
 
-Wuji、Leap Motion、USB 权限和 A3.2 驱动重建步骤都在安装说明中。环境、历史运行日志和旧部署凭据不包含在包内。
+- **网线直连**。在新电脑上用 `nmcli connection show` 确认专用有线连接名称。启动 Track 时通过 `HAND_ETH_PROFILE` 指定该名称，默认使用 `Wuji Left`。脚本在匹配的有线配置中保留原地址并追加 `192.168.192.1/24`。在网页选择 ETH TCP，填写机械手实际 IP，端口为 5001。详见 [Ubuntu 安装说明第四节](README-UBUNTU.txt)。
+- **Manus**。在[手套页面](https://127.0.0.1:8766/?source=manus)选择手别。Manus 提供原始骨架，工作台提取 21 个关键点交给共用的 Retarget 求解，录制保留原始数据。
+- **其他设备**。Wuji、Quest、相机、Leap Motion 和 USB 权限配置见 [Ubuntu 安装说明](README-UBUNTU.txt)。Leap Motion 还需要单独安装厂商的 Linux 服务。
 
-## 主要目录
-
-- online_control/online_motion_track：手势工作台、标定及浏览器输入。
-- online_control/online_motion_play：动作管理和本机原生 SDK 播放。
-- src：协议、驱动、运动学和重定向接口。
-- vendor/sdk-packages：Retarget 与 Manus 运行库安装包。Retarget 的算法实现仅以动态库提供。
-- assets、profiles、configs、motion：模型、标定、配置和动作。
-- scripts/ 提供安装、启动和设备权限脚本。
-- migration/ubuntu/ 保存依赖清单、设备规则和迁移记录。
-
-[验证记录](migration/ubuntu/VALIDATION.txt) 说明重构范围与软件检查结果。真实设备在新机上的驱动、USB 采集及动作联动需要现场验收。
-根目录的 docs、output、tests 和 tools 仅在开发机保留。安装和启动无需这些目录。
+网页部署请参阅 [Track 部署说明](online_control/online_motion_track/DEPLOY.md)。本机虚拟环境、录制日志、证书和设备权限不会随 Git 迁移。

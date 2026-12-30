@@ -595,12 +595,8 @@ def test_remote_offline_edit_allowed_but_connected_widget_and_import_rejected(br
 @pytest.mark.parametrize("model_id", MODEL_IDS)
 @pytest.mark.parametrize("control", ["realtimeJointControl", "isConnectOffline"])
 def test_real_driver_reconnect_rebases_playback_from_new_feedback(tmp_path, model_id, control):
-    import sys
-    root = Path(__file__).resolve().parents[2]
-    sys.path.insert(0, str(root / "tests"))
-    from test_a32_driver import SimulatedNativeHand
+    from simulated_a32 import SimulatedNativeHand
     from a32_driver import A32Device
-    case = json.loads((root / "tests/fixtures/a32_reconnect_feedback.json").read_text())
     backend = SimulatedNativeHand()
     device = A32Device(model_id=model_id, backend=backend)
     value = A32Session(tmp_path, model_id=model_id, device=device, clock=Clock(), start=False,
@@ -608,12 +604,13 @@ def test_real_driver_reconnect_rebases_playback_from_new_feedback(tmp_path, mode
     try:
         value.dispatch("connect", {})
         widget(value, control, True)
-        device.send_joint_targets(case["previous_pose"], clamp=False)
-        value.pose = dict(case["previous_pose"])
+        # Start flexed, then reconnect to the simulator's straight-hand feedback.
+        previous = {name: (low + high) / 2 for name, (low, high) in device.joint_limits().items()}
+        device.send_joint_targets(previous, clamp=False)
+        value.pose = previous
         value._reset_planner()
         value.dispatch("disconnect", {})
         value.dispatch("connect", {})
-        backend.state = copy.deepcopy(case["feedback"])
         before = len(backend.calls)
         widget(value, control, True)
         seed = dict(value.pose)
@@ -642,9 +639,7 @@ def test_real_driver_reconnect_rebases_playback_from_new_feedback(tmp_path, mode
 @pytest.mark.parametrize("side", ["left", "right"])
 @pytest.mark.parametrize("compensation", [True, False])
 def test_motion_play_motor_compensation_is_opt_in(tmp_path, model_id, side, compensation):
-    import sys
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
-    from test_a32_driver import SimulatedNativeHand
+    from simulated_a32 import SimulatedNativeHand
     from a32_driver import A32Device
 
     backend = SimulatedNativeHand()

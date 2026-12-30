@@ -53,7 +53,8 @@ if(BUILD_TESTING)
             RegisterCallbackForRawSkeletonStream RegisterCallbackForLandscapeStream
             RegisterCallbackForErgonomicsStream InitializeCoordinateSystemWithVUH
             ConnectToHost LookForHosts GetNumberOfAvailableHostsFound
-            GetAvailableHostsFound SetRawSkeletonHandMotion)
+            GetAvailableHostsFound SetRawSkeletonHandMotion
+            SetRawSkeletonPinchCompensation GetRawSkeletonPinchCompensation)
         target_link_options(test_lifecycle PRIVATE "-Wl,--wrap=CoreSdk_${sdk_function}")
     endforeach()
 endif()

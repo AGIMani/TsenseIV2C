@@ -102,6 +102,9 @@ public:
     void RequestDisconnect() { m_StopRequested.store(true); }
 
     bool IsConnected() const { return m_Connected; }
+    /// MetaGlove raw-skeleton setting shared across hands in the connected SDK.
+    void SetRawPinchCompensation(bool enabled);
+    bool GetRawPinchCompensation();
 
     /// @brief Whether the current connection delivers world (global) coordinates.
     bool IsWorldCoordinates() const { return m_WorldCoordinates; }

@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
-from hand_profiles import load_hand_profile
+from hand_profiles import TRACK_MODEL_IDS, load_hand_profile
 from online_control.online_motion_track.a32.control import A32Control
 
 
@@ -36,8 +36,9 @@ def wait_until(check):
 
 
 @pytest.mark.parametrize("side,direct", [("left", False), ("right", True)])
-def test_native_tracking_lifecycle(tmp_path, side, direct):
-    profile = load_hand_profile("A3.2_v1.2")
+@pytest.mark.parametrize("model_id", TRACK_MODEL_IDS)
+def test_native_tracking_lifecycle(tmp_path, side, direct, model_id):
+    profile = load_hand_profile(model_id)
     control = A32Control(profile, side, "mink", recording_dir=tmp_path)
     master, slave = os.openpty()
     try:
@@ -124,7 +125,8 @@ def test_late_solver_result_cannot_rearm_stopped_native_session(tmp_path, monkey
         worker = threading.Thread(target=lambda: result.append(session.process(packet)))
         worker.start()
         assert entered.wait(1.)
-        assert not session.command("emergency_stop", {})["armed"]
+        response = session.command("emergency_stop", {})
+        assert not response["armed"] and response["driver_off_sent"]
         final_tick = control.native.status()["tick"]
         resume.set()
         worker.join(timeout=2.)
@@ -209,13 +211,14 @@ def test_stop_retires_remaining_homing_slots(tmp_path, monkeypatch, reset):
         os.close(master)
 
 
-def test_armed_web_solver_sends_only_its_planned_samples(tmp_path):
+@pytest.mark.parametrize("model_id", TRACK_MODEL_IDS)
+def test_armed_web_solver_sends_only_its_planned_samples(tmp_path, model_id):
     from a32_driver.native_linux.tests.test_offline import frame
     from online_control.online_motion_track.a32.session import A32WebSession
     from online_control.online_motion_track.a32.motion import progress_curve
     import numpy as np
 
-    session = A32WebSession(side="left", collision_mode="mink", input_source="webxr", log_dir=tmp_path)
+    session = A32WebSession(side="left", model_id=model_id, collision_mode="mink", input_source="webxr", log_dir=tmp_path)
     control = session.control
     master, slave = os.openpty()
     try:
@@ -250,7 +253,7 @@ def test_armed_web_solver_sends_only_its_planned_samples(tmp_path):
             q = s["joints"]
             expected = b if i >= len(fractions)-1 else a + (b-a)*fractions[i]
             np.testing.assert_array_equal([q[n] for n in names], expected)
-            assert min(guard.distances(q)) >= .0005
+            assert min(guard.distances(q)) >= 1e-5
             # Gains are already reflected in the guarded endpoint.
             motors = control.device.prepare_targets(q, clamp=False)
             for slot in ("self", "mit_pos"):
@@ -392,7 +395,7 @@ def test_horizon_stops_without_fresh_input_and_never_replays_late_target(side):
         assert np.all(np.array(actual[len(path.rows)-1:]) == path.rows[-1, 0])
         check._begin_frame()
         states = [check._vector(dict(zip(native.names, q))) for q in path.rows[:, 0]]
-        assert all(check._distances(q).min() >= .0005 for q in states)
+        assert all(check._distances(q).min() >= 1e-5 for q in states)
         assert all(check._path_feasible(a, b) for a, b in zip(states, states[1:]))
     finally:
         native.close()

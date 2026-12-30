@@ -1,6 +1,6 @@
-# A3.2 v1.2 手势网页部署
+# A3.2 手势网页部署
 
-手势工作台仅支持 `A3.2_v1.2`，左右手均可选择。碰撞选项为 Mink 自碰撞避让和关闭检测；选择直控时固定关闭碰撞检测。Mink 由网页求解进程调用 C++ 库 `liba32_mink.so` 完成，使用 track 环境的 MuJoCo 和 Ruckig，原生下发进程不加载碰撞模型。动作播放独立运行，不提供碰撞避让。
+手势工作台支持 `A3.2_v1.2` 和 `A3.2_PIP295`，左右手均可选择。碰撞选项为 Mink 自碰撞避让和关闭检测；选择直控时固定关闭碰撞检测。Mink 由网页求解进程调用 C++ 库 `liba32_mink.so` 完成，使用 track 环境的 MuJoCo 和 Ruckig，原生下发进程不加载碰撞模型。动作播放独立运行，不提供碰撞避让。
 
 ## 本机运行
 
@@ -21,7 +21,7 @@ bash src/a32_driver/build_native_linux.sh
 .venvs/track/bin/python online_control/online_motion_track/package.py --stage /tmp/tsensei-hand-full --full
 ```
 
-`--full` 包含 C++ Mink 求解库、随附的 DAQP 源码与许可以及 A3.2 v1.2 左右手模型。新建目标目录后，在部署环境安装包内 `requirements-full.txt`，并运行：
+`--full` 包含 C++ Mink 求解库、随附的 DAQP 源码与许可以及两种手型的左右手模型和标定。新建目标目录后，在部署环境安装包内 `requirements-full.txt`，并运行：
 
 ```bash
 python server.py --check --collision-mode mink

@@ -16,7 +16,7 @@ export class WebXRReceiver {
     const began=this.now();
     const controller=new AbortController();
     this.controller=controller;
-    const deadline=setTimeout(()=>controller.abort(),this.staleAfterMs);
+    const deadline=setTimeout(()=>controller.abort(),this.staleAfterMs ?? 2000);
     try {
       const response=await this.fetcher(this.endpoint,{
         method:'POST',headers:{'Content-Type':'application/json'},
@@ -34,7 +34,7 @@ export class WebXRReceiver {
       if(this.failures)this.onDiagnostic(`${this.source}_transport_recovered`,{failures:this.failures});
       this.failures=0;
       const age=Number.isFinite(snapshot.age_ms)?snapshot.age_ms+this.now()-began:Infinity;
-      const hand=snapshot.connected&&age<this.staleAfterMs?snapshot.hand:null;
+      const hand=snapshot.connected&&(this.staleAfterMs==null || age<this.staleAfterMs)?snapshot.hand:null;
       this.onStatus({...snapshot,hand,age_ms:age});
       // Input can advance before its solve finishes. Only acknowledge a
       // completed result, so a later solve of that input is never skipped.

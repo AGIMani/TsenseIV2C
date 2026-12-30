@@ -32,7 +32,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "src/tracking")]
-from hand_profiles import A32_MODEL_IDS as MODEL_IDS, PROFILE_PATHS, load_hand_profile
+from hand_profiles import TRACK_MODEL_IDS as MODEL_IDS, PIP295_MODEL_ID, PROFILE_PATHS, load_hand_profile
 from wuji_mediapipe import _OneEuroLandmarkFilter
 from online_control.online_motion_track.landmark_filter import A32LandmarkFilter
 from online_control.online_motion_track.webxr_input import WebXRInputRelay
@@ -62,7 +62,7 @@ def origin(element):
 
 
 MODEL_ID = "A3.2_v1.2"
-ASSET_PREFIXES = {MODEL_ID: "/assets-a32-v12/"}
+ASSET_PREFIXES = {MODEL_ID: "/assets-a32-v12/", PIP295_MODEL_ID: "/assets-a32-pip295/"}
 
 
 def model_description(side, model_id=MODEL_ID):
@@ -357,7 +357,9 @@ class Application:
         self.quest_connection = {}
         self.quest_adb_connection = {}
         self.wuji = WujiInputRelay(wuji_url, source=wuji_source, address=wuji_address, serial=wuji_serial)
-        self.manus = ManusInputRelay(**(manus_options or {}))
+        # Manus supplies only raw landmarks. Keep SDK pinch correction off.
+        options = {"raw_pinch_compensation": False, **(manus_options or {})}
+        self.manus = ManusInputRelay(keep_alive=True, **options)
         self.leapmotion = LeapMotionInputRelay()
         self.leap_camera = LeapCameraSource()
         self.realsense = RealSenseSource()
@@ -694,7 +696,6 @@ class Application:
             if session is None or session.closed or session.input_source != 'manus_glove':
                 raise ValueError('请先选择 Manus 手套 并重新开始会话')
             session.last_seen = time.monotonic()
-            session._manus_processed_revision = -1
             session._manus_loss_at = -1.
             previous = self.metric_workers.pop(token, None)
             if previous:
@@ -804,10 +805,7 @@ class Application:
             snapshot = self.manus_latest(data)
             snapshot['update'] = None
             now = time.perf_counter()
-            if snapshot['hand'] is not None:
-                if snapshot['revision'] <= session._manus_processed_revision:
-                    return snapshot
-            elif now - session._manus_loss_at < .1:
+            if snapshot['hand'] is None and now - session._manus_loss_at < .1:
                 return snapshot
             sequence = getattr(session, '_metric_sequence', -1) + 1
             session._metric_sequence = sequence
@@ -817,9 +815,7 @@ class Application:
             if 'input_epoch' in data:
                 packet['input_epoch'] = data['input_epoch']
             snapshot['update'] = self.frame(packet)
-            if snapshot['hand'] is not None:
-                session._manus_processed_revision = snapshot['revision']
-            else:
+            if snapshot['hand'] is None:
                 session._manus_loss_at = now
             snapshot['update']['input_path'] = 'server_manus_frame'
             snapshot['update']['source_age_at_solve_ms'] = snapshot['age_ms']
@@ -905,31 +901,12 @@ class Application:
                     "camera_size": [0, 0]}
         if source == 'manus_glove':
             snapshot = self.manus.consume(data['session'], data.get('manus_revision'))
-            observed_at = time.perf_counter()
             data = {**data, 'hand': snapshot['hand'], 'source_metadata': snapshot['source_metadata'],
                     'raw_manus': snapshot.get('raw_manus'), 'raw_webxr': None,
                     'raw_wuji': None, 'raw_leapmotion': None, 'camera_size': [0, 0]}
             def commit(action):
-                accepted = False
-                def apply_fresh():
-                    nonlocal accepted
-                    age = snapshot.get('age_ms')
-                    if snapshot['hand'] is not None and (age is None or
-                            age + (time.perf_counter() - observed_at) * 1000 >= self.manus.stale_after_ms):
-                        return
-                    action()
-                    accepted = True
-                self.manus.commit_if_current(data['session'], snapshot, apply_fresh)
-                return accepted
-            if hasattr(session, 'process_metric'):
-                return session.process_metric(data, commit)
-            # Calibration owns no hardware target, but a delayed preview must
-            # still be marked obsolete before it reaches the browser.
-            result = session.process(data)
-            if not commit(lambda: None):
-                result.update(tracking=False, display_discarded=True,
-                              discard_reason='source_cancelled_or_expired')
-            return result
+                return self.manus.commit_if_current(data['session'], snapshot, action)
+            return session.process_metric(data, commit)
         if source == 'leapmotion':
             snapshot = self.leapmotion.consume(data['session'], data.get('leapmotion_revision'))
             observed_at = time.perf_counter()
@@ -1521,7 +1498,7 @@ def main():
     parser.add_argument("--allowed-host", action="append", default=[])
     parser.add_argument("--max-sessions", type=int, default=4)
     parser.add_argument("--collision-mode", choices=("off", "mink"), default="off")
-    parser.add_argument("--check", action="store_true", help="Validate A3.2 v1.2 assets and the left/right TsenseIRetarget SDK; exit")
+    parser.add_argument("--check", action="store_true", help="Validate installed A3.2 assets and the left/right TsenseIRetarget SDK; exit")
     args = parser.parse_args()
     try:
         wuji_config = resolve_wuji_config(args.wuji_url, source=args.wuji_source,

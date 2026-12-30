@@ -290,7 +290,7 @@ async function loadModel() {
     const [description] = await Promise.all([viewer.load(side, model), feedbackViewer.load(side, model)]);
     feedbackPreview.configure(model, side, Object.keys(description.initial_pose));
     $("model-caption").textContent = `TSENSEI ${modelLabel()} / ${side.toUpperCase()}${description.calibration?.pending ? " · 21 点待人工确认" : ""}`;
-    $("collision-status").textContent = `原版模型 / ${Object.keys(description.initial_pose).length} 个关节`;
+    $("collision-status").textContent = `${modelLabel()} / ${Object.keys(description.initial_pose).length} 个关节`;
     $("model-loading").hidden = true;
     $("feedback-caption").textContent = `TSENSEI ${modelLabel()} / ${side.toUpperCase()} · 实测关节角`;
     $("feedback-loading").hidden = true;
@@ -1089,6 +1089,7 @@ async function switchModel() {
   await stop({message: "切换模型，原会话已结束"});
   configureModelControls(); await loadModel();
   const url = new URL(location.href); url.searchParams.set("model", $("hand-model").value);
+  url.searchParams.set("side", $("side").value);
   history.replaceState(null, "", url);
 }
 $("side").addEventListener("change", switchModel);

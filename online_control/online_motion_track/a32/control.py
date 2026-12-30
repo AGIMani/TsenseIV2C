@@ -542,7 +542,7 @@ class A32Control(SafeTrajectoryMixin):
                 self.last_error = reason
                 self.phase = "blocked"
 
-    def stop(self, reason=""):
+    def stop(self, reason="", *, emergency=False):
         with self.lock:
             self.generation += 1
             self.armed = False
@@ -554,11 +554,19 @@ class A32Control(SafeTrajectoryMixin):
                 self.phase = "blocked"
             try:
                 self.stop_pending = True
-                if self.native:
+                if emergency:
+                    self.device.disable_drivers()
+                elif self.native:
                     self.device.stop_tracking()
                 elif self.device.is_connected:
                     self.device.stop()
                 self.stop_pending = False
+            except Exception as exc:
+                if emergency:
+                    self.last_error = f"紧急停止指令发送失败，请检查机械手：{exc}"
+                    self.phase = "blocked"
+                    raise ValueError(self.last_error) from exc
+                raise
             finally:
                 if self.native:
                     cached = self._state_cache
