@@ -27,7 +27,7 @@ if [[ ${1:-} == --install-hooks ]]; then
 [ "$1" != amend ] || exit 0
 [ -f scripts/install-retarget-sdk.sh ] || exit 0
 unset $(git rev-parse --local-env-vars)
-bash scripts/install-retarget-sdk.sh </dev/null || echo 'Retarget update failed. Check Git access and retry.' >&2
+bash scripts/install-retarget-sdk.sh </dev/null || echo 'Retarget update failed. Check the bundled SDK and retry.' >&2
 HOOK
     chmod +x "$target"
   done

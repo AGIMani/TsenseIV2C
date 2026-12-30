@@ -1,8 +1,9 @@
-"""Install the verified Linux runtime from TsenseIRetarget main, without its source tree."""
+"""Install the verified Linux runtime from the bundled binary-only SDK package."""
 import argparse
 import ctypes as ct
 import fcntl
 import hashlib
+import io
 import math
 import os
 from pathlib import Path
@@ -12,10 +13,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = ROOT / 'vendor/tsensei-retarget'
-UPSTREAM = 'https://github.com/AGIMani/TsenseIRetarget.git'
+REVISION = '3feab70e7a5cded0101f56e18a9b0e059cb11ca7'
+PACKAGE = ROOT / 'vendor/sdk-packages/retarget-runtime-3feab70-linux-x86_64.zip'
+PACKAGE_SHA256 = '5f747c44222b9742c0abc2fa9c567e851e94756626c14403d2cbedf367a3e413'
 LIB = Path('lib/libtsensei_retarget.so')
 # Recognize verified installations made before the automatic updater.
 LEGACY = {
@@ -62,14 +66,19 @@ def verify(folder):
     return revision
 
 
-def git(*args, timeout=90):
-    return subprocess.check_output(
-        ['git', *args], text=True, timeout=timeout,
-        env=dict(os.environ, GIT_TERMINAL_PROMPT='0')).strip()
+def unpack(target):
+    # Check the exact bytes we will unpack. ZIP checkouts need no symlink support.
+    data = PACKAGE.read_bytes()
+    if hashlib.sha256(data).hexdigest() != PACKAGE_SHA256:
+        raise ValueError(f'Retarget package checksum mismatch: {PACKAGE}')
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        archive.extractall(target)
+    (target / LIB).symlink_to('libtsensei_retarget.so.1')
+    (target / LIB.with_suffix('.so.1')).symlink_to('libtsensei_retarget.so.1.2.0')
 
 
 def stage(source, target, revision):
-    # main also contains calibration pages, samples and source. Export only
+    # An optional local SDK directory may contain other files. Export only
     # checksummed SDK runtime files and the two relative SONAME links.
     rows = []
     for row in (source / 'SHA256SUMS').read_text().splitlines():
@@ -123,14 +132,9 @@ def update(source, installed):
         if source:
             revision = verify(source) if (source / '.revision').exists() else 'offline'
         else:
-            head = git('ls-remote', '--exit-code', UPSTREAM, 'refs/heads/main', timeout=10).split()[0]
-            if installed == head:
-                return installed
-            source = work / 'upstream'
-            git('clone', '--quiet', '--depth=1', '--branch=main', '--no-tags',
-                '--filter=blob:none', '--no-checkout', UPSTREAM, source)
-            git('-C', source, 'checkout', 'HEAD', '--', 'lib', 'include', 'licenses', 'README.md', 'SHA256SUMS')
-            revision = git('-C', source, 'rev-parse', 'HEAD')
+            source = work / 'bundled'
+            unpack(source)
+            revision = REVISION
         target = work / 'sdk'
         target.mkdir()
         stage(source, target, revision)
@@ -163,20 +167,10 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
         installed = verify(SDK) if SDK.exists() or SDK.is_symlink() else None
         if args.check:
-            if not installed:
-                raise ValueError('missing SDK')
-        else:
-            try:
-                installed = update(args.source, installed)
-            except (OSError, ValueError, subprocess.SubprocessError) as exc:
-                if args.source:
-                    raise
-                if not installed:
-                    fallback = os.environ.get('HAND_RETARGET_FALLBACK')
-                    if not fallback:
-                        raise
-                    installed = update(Path(fallback), None)
-                print(f'Cannot update main ({exc}). Using verified local SDK.', file=sys.stderr)
+            if installed != REVISION:
+                raise ValueError(f'expected bundled TsenseIRetarget {REVISION}')
+        elif args.source or installed != REVISION:
+            installed = update(args.source, installed)
         print(f'TsenseIRetarget {(SDK / LIB).resolve().name} ({installed}) verified: {SDK}')
 
 
@@ -184,4 +178,4 @@ if __name__ == '__main__':
     try:
         main()
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        sys.exit(f'Retarget installation failed: {exc}. Check Git access or provide a local SDK directory.')
+        sys.exit(f'Retarget installation failed: {exc}. Check vendor/sdk-packages and the installed SDK files.')

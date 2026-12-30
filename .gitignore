@@ -85,7 +85,7 @@ assets/hands/_backups/
 !src/a32_driver/native_linux/README.md
 /src/a32_driver/build-linux/
 
-# Restored by scripts/install-retarget-sdk.sh from upstream main.
+# Unpacked Retarget runtime and installer state stay local.
 /vendor/tsensei-retarget/
 /vendor/.retarget-install.*/
 /vendor/.retarget-install.lock
@@ -118,5 +118,6 @@ assets/hands/_backups/
 *.[dD][eE][bB]
 *.[rR][pP][mM]
 
-# Retarget comes directly from upstream. Only Manus is packaged here.
+# Pinned runtime packages only.
+!/vendor/sdk-packages/retarget-runtime-3feab70-linux-x86_64.zip
 !/vendor/sdk-packages/manus-runtime-3.1.1-linux-x86_64.zip

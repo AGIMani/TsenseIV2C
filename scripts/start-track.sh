@@ -3,7 +3,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
 source "$SCRIPT_DIR/common.sh"
 hand_require_venv track
-# Normal startup checks main, including after a no-op git pull. Diagnostics stay offline.
+# Install the bundled SDK if needed. Diagnostics only verify the installed copy.
 case " $* " in
   *" --help "*|*" -h "*) ;;
   *" --check "*) bash "$SCRIPT_DIR/install-retarget-sdk.sh" --check ;;

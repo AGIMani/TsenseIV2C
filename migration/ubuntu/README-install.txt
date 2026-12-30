@@ -8,9 +8,9 @@
    按提示自行安装缺失系统依赖后，选择一个或全部环境：
    bash scripts/install.sh all
    # 也可以选择 track 或 play
-   track/all 自动同步 TsenseIRetarget main，首次下载需 Git 读取权限。安装时注册合并与变基钩子。
-   已有 track 环境可执行 bash scripts/install-retarget-sdk.sh 后重启。
-   离线时在命令后附上包含 SHA256SUMS 的完整上游 SDK 目录。
+   track/all 自动校验并安装 vendor/sdk-packages 中的 Retarget 运行库。
+   无需额外下载 Retarget 或提供私有仓库账号。更新 V2C 后重启工作台即可。
+   配置完成后可运行 bash scripts/start-track.sh --check 检查左右手求解。
 
 2. 启动（每个服务各开一个终端；Ctrl+C 停止）：
    bash scripts/start-track.sh

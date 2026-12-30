@@ -38,6 +38,7 @@ def files(*, full=False):
         yield path, 'app/' + path.relative_to(ROOT).as_posix()
     yield ROOT / 'online_control/__init__.py', 'app/online_control/__init__.py'
     shared = ["scripts/install_retarget_sdk.py",
+              "vendor/sdk-packages/retarget-runtime-3feab70-linux-x86_64.zip",
               "assets/retarget/left_fist.xyz", "assets/retarget/right_fist.xyz",
               "scripts/install-retarget-sdk.sh", "scripts/fetch-sdk-package.sh",
               "src/hand_profiles.py", "src/config_path.py", "src/tracking/wuji_mediapipe.py",
@@ -193,7 +194,7 @@ def build(destination, archive=False, *, full=False):
         for relative, data in payloads(full=full):
             checksums[relative] = hashlib.sha256(data).hexdigest()
             write(relative, data)
-        features = ["A3.2_v1.2", "a32_native_sdk", "tsensei_retarget_main", "manus_3.1.1"]
+        features = ["A3.2_v1.2", "a32_native_sdk", "tsensei_retarget_3feab70", "manus_3.1.1"]
         if full:
             features.append("mink")
         write("manifest.json", json.dumps({"application": "TsenseI Hand Web",
@@ -202,12 +203,10 @@ def build(destination, archive=False, *, full=False):
         if bundle:
             bundle.close()
     if not archive:
-        # A source checkout may already have a verified runtime for offline staging.
+        # Retarget is bundled. Manus can also reuse the source checkout archive.
         app = destination / "app"
         source = HERE / "app" if (HERE / "manifest.json").is_file() else ROOT
         env = os.environ.copy()
-        if (source / "vendor/tsensei-retarget/SHA256SUMS").is_file():
-            env.setdefault("HAND_RETARGET_FALLBACK", str(source / "vendor/tsensei-retarget"))
         env.setdefault("HAND_SDK_PACKAGE_DIR", str(source / "vendor/sdk-packages"))
         subprocess.run(["bash", app / "scripts/install-retarget-sdk.sh"], env=env, check=True)
         subprocess.run([sys.executable, app / "scripts/install_manus_runtime.py"], env=env, check=True)

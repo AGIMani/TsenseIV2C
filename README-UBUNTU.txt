@@ -50,22 +50,18 @@ hand 原生 Ubuntu 网页版迁移包
 play 已移除 PySide6/shiboken6；当前动作编辑器仅接受对应手别的 A3.2 v1.2 动作文件。
 不再提供桌面 GUI 启动器或 GUI 环境清单。重构范围与测试详见 migration/ubuntu/VALIDATION.txt。
 
-手势工作台使用 TsenseIRetarget main 分支的 Linux x86_64 动态库。首次下载需有私有仓库
-AGIMani/TsenseIRetarget 的 Git 读取权限，可先用以下命令确认登录状态。
-  git ls-remote https://github.com/AGIMani/TsenseIRetarget.git refs/heads/main
-track/all 安装、正常启动工作台及网页部署会检查 main 最新提交。版本未变时复用本地 SDK。
-安装器核对 SHA-256 和 ABI 1 的动态库链接，在独立进程用左右手 URDF 和标定各求解一帧，
-成功后才替换 vendor/tsensei-retarget。离线或候选版本失败时继续使用校验通过的本地版本。
-旧版保存在 vendor/.retarget-install.previous.*/sdk。SDK 提交和清单摘要见 vendor/tsensei-retarget/.revision。
-Manus 3.1.1 仍使用 vendor/sdk-packages 内的固定归档。
+手势工作台使用本项目随附的 Linux x86_64 版 TsenseIRetarget，版本为 3feab70。
+vendor/sdk-packages/retarget-runtime-3feab70-linux-x86_64.zip 包含动态库、数值依赖、
+C 接口声明和第三方许可。模型和标定已在 assets/hands/A3.2_v1.2/ 中。
+安装 track/all、正常启动工作台及网页部署均从本地安装包准备 Retarget，
+无需访问私有仓库。配置 Python 和网页环境时仍需联网下载依赖。
 
-track/all 会在本项目配置 post-merge 和 post-rewrite 钩子，保留已有自定义钩子。
-git pull 合并、快进或变基后会检查更新。若 Git 提示已是最新，通常不会触发这两个钩子。
-已运行的工作台需要重启才会使用新库。已有 track 环境可手动执行以下命令。
-  bash scripts/install-retarget-sdk.sh --install-hooks
-  bash scripts/install-retarget-sdk.sh
-离线安装可在命令后附上带 SHA256SUMS 的兼容 SDK 目录。运行时从本地加载动态库，
-需要系统 libstdc++6 和 zlib1g，play 环境独立。验证两侧求解可运行：
+安装器检查归档和清单的 SHA-256、ABI 1 的动态库链接，并在独立进程用
+左右手 URDF 和标定各试算一帧。通过后才替换 vendor/tsensei-retarget。
+旧版保存在 vendor/.retarget-install.previous.*/sdk。版本和清单摘要见
+vendor/tsensei-retarget/.revision。重复启动时复用已校验且版本一致的运行库。
+更新 V2C 后重启工作台即可加载配套版本。系统需提供 libstdc++6 和 zlib1g。
+配置完 track 环境后可离线验证左右手求解，检查过程不连接设备。
   bash scripts/start-track.sh --check
 网页跟踪、实机跟踪子进程与标定预览都使用此库。每个会话单独加载所选手的
 URDF 和 21 点标定；编辑器保存后，新建跟踪会话即可使用。角度录制的 session_start
@@ -74,7 +70,7 @@ URDF 和 21 点标定；编辑器保存后，新建跟踪会话即可使用。�
 刷新页面恢复 hand_profile.yaml 中 retarget.pinch_enabled 的默认值。开启后，
 SDK 使用左右手各自的标定和末节凸网格自动估算拇指与其余四指的指腹姿态。
 连续帧复用同一 SDK 句柄。启用 Mink 时，每帧求解结果都经过避碰检查，再交给后续控制。
-上游版本：https://github.com/AGIMani/TsenseIRetarget/tree/main
+Retarget 的 14 个屈伸角输出在两种对指模式下均限于 0–75° 与模型限位的交集。该范围仅适用于求解输出。
 
 A3.2 动作播放和手势跟踪共用 SDK 2.0.0（2026-12-11）。
 源码固定到 AGIMani/a3.2_cpp_sdk_v2 的提交 75068daa34c80b8692ea09bee6e94f0da377564b。

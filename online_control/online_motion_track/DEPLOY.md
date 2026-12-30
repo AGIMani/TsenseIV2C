@@ -27,9 +27,9 @@ bash src/a32_driver/build_native_linux.sh
 python server.py --check --collision-mode mink
 ```
 
-`--stage` 和 `deploy.sh` 检查 TsenseIRetarget 的 `main` 分支，校验运行库并用当前型号的左右手各试算一帧。部署账号需要上游仓库读取权限。使用 sudo 时，管理员账号可能没有普通用户的 Git 凭据。可先以普通用户运行 `bash scripts/install-retarget-sdk.sh`，部署时如无法联网将复用已验证的本地安装。
+`--output` 生成的归档包含配套的 Retarget 二进制安装包。`--stage` 和 `deploy.sh` 在本地校验并安装运行库，用 A3.2 v1.2 左右手各试算一帧。部署账号无需私有仓库权限。
 
-`--output` 生成的归档省略二进制 SDK。离线部署时将已验证的 Retarget 目录放在解压目录的 `app/vendor/tsensei-retarget/`，保留软链接和隐藏文件。Manus 3.1.1 的 ZIP 放在 `app/vendor/sdk-packages/`，缺包时从项目固定提交下载。
+离线部署时还需将 Manus 3.1.1 的 ZIP 放在解压目录的 `app/vendor/sdk-packages/`，缺包时安装器将从 V2C 的固定提交下载。
 
 `deploy.sh` 还会安装系统依赖并在服务虚拟环境中编译 Manus 绑定。手动使用 `--stage` 时，若要启用 Manus，请安装 Python 开发头文件、CMake、C++ 编译器、libudev1、libusb-1.0-0 和 libzmq5，进入生成目录，使用服务环境执行以下命令。
 
